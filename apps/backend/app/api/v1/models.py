@@ -1,6 +1,11 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
-from apps.backend.app.schemas.models_schema import ModelInfo, ModelsResponse
+from app.schemas.models_schema import (
+    ModelInfo,
+    ModelsResponse,
+    SelectModelRequest,
+    SelectModelResponse,
+)
 from app.services.ollama_service import ollama_service
 
 router = APIRouter(
@@ -8,37 +13,27 @@ router = APIRouter(
     tags=["Models"],
 )
 
-# Temporary in-memory active model
-ACTIVE_MODEL = None
-
 
 @router.get("/", response_model=ModelsResponse)
 def get_models():
-    global ACTIVE_MODEL
+    response = ollama_service.list_models()
 
-    try:
-        response = ollama_service.list_models()
+    models = [ModelInfo(**model) for model in response]
 
-        models = []
+    return ModelsResponse(
+        active_model=ollama_service.get_active_model(),
+        models=models,
+    )
 
-        for model in response.models:
-            models.append(
-                ModelInfo(
-                    name=model.model,
-                    size=model.size,
-                )
-            )
 
-        if ACTIVE_MODEL is None and models:
-            ACTIVE_MODEL = models[0].name
+@router.post(
+    "/select",
+    response_model=SelectModelResponse,
+)
+def select_model(request: SelectModelRequest):
+    active_model = ollama_service.set_active_model(request.model)
 
-        return ModelsResponse(
-            active_model=ACTIVE_MODEL,
-            models=models,
-        )
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=str(e),
-        )
+    return SelectModelResponse(
+        message="Active model updated successfully.",
+        active_model=active_model,
+    )

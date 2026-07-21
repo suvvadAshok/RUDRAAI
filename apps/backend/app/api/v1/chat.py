@@ -1,0 +1,20 @@
+from fastapi import APIRouter
+
+from app.schemas.chat_schema import ChatRequest, ChatResponse
+from app.services.ollama_service import ollama_service
+
+router = APIRouter(
+    prefix="/chat",
+    tags=["Chat"],
+)
+
+
+@router.post("/", response_model=ChatResponse)
+def chat(request: ChatRequest):
+
+    result = ollama_service.chat(request.message)
+
+    return ChatResponse(
+        model=result["model"],
+        response=result["response"],
+    )
