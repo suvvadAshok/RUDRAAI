@@ -11,7 +11,9 @@ router = APIRouter(
 
 @router.post("/", response_model=ChatResponse)
 def chat(request: ChatRequest):
-
+    """
+    Generate a response using the active Ollama model.
+    """
     result = ollama_service.chat(request.message)
 
     return ChatResponse(

@@ -14,7 +14,7 @@ router = APIRouter(
 )
 
 
-@router.get("/", response_model=ModelsResponse)
+@router.get("/", summary="List available models", response_model=ModelsResponse)
 def get_models():
     response = ollama_service.list_models()
 

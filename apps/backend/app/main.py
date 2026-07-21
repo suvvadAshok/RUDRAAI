@@ -10,7 +10,14 @@ from app.middleware.logging import logging_middleware
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
-    description="Backend API for RudraAI",
+    description="""
+    RudraAI Backend API
+
+    Features:
+    - Health Check
+    - Ollama Model Management
+    - AI Chat
+    """,
 )
 
 register_exception_handlers(app)
