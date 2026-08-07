@@ -10,6 +10,8 @@ class Settings(BaseSettings):
 
     OLLAMA_HOST: str
 
+    DATABASE_URL: str
+
     DEBUG: bool = False
 
     model_config = SettingsConfigDict(
