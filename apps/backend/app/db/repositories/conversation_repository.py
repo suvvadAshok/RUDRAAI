@@ -10,11 +10,16 @@ class ConversationRepository:
         self.session = session
 
     def create(self, conversation: Conversation) -> Conversation:
-        self.session.add(conversation)
-        self.session.commit()
-        self.session.refresh(conversation)
+        try:
+            self.session.add(conversation)
+            self.session.commit()
+            self.session.refresh(conversation)
 
-        return conversation
+            return conversation
+
+        except Exception:
+            self.session.rollback()
+            raise
 
     def get_by_id(self, conversation_id: str) -> Conversation | None:
         statement = select(Conversation).where(
