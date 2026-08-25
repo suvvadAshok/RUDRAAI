@@ -61,38 +61,26 @@ class OllamaService:
 
         return state.active_model
 
-    def chat(self, message: str) -> dict:
-        model_name = self.get_active_model()
-
-        logger.info(
-            "Generating response using model '%s'.",
-            model_name,
-        )
+    def chat(self, messages: list[dict[str, str]]) -> dict:
+        model = self.get_active_model()
 
         try:
             response = self.client.chat(
-                model=model_name,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": message,
-                    }
-                ],
+                model=model,
+                messages=messages,
             )
+
+            return {
+                "model": response["model"],
+                "response": response["message"]["content"],
+            }
+
         except Exception as e:
             logger.exception(
-                "Failed to generate chat response using model '%s'.",
-                model_name,
+                "Failed to generate response from Ollama."
             )
             raise OllamaConnectionError() from e
-
-        logger.info("Response generated successfully.")
-
-        return {
-            "model": response["model"],
-            "response": response["message"]["content"],
-        }
-    
+        
     def set_active_model(self, model_name: str) -> str:
         models = self.list_models()
 
