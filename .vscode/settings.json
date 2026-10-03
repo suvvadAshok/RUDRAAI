@@ -1,0 +1,14 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/apps/backend/.venv/Scripts/python.exe",
+  "python.analysis.extraPaths": [
+    "${workspaceFolder}/apps/backend",
+    "${workspaceFolder}/packages"
+  ],
+  "python.autoComplete.extraPaths": [
+    "${workspaceFolder}/apps/backend",
+    "${workspaceFolder}/packages"
+  ],
+  "terminal.integrated.env.windows": {
+    "PYTHONPATH": "${workspaceFolder}/apps/backend;${workspaceFolder}/packages"
+  }
+}

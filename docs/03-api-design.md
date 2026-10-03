@@ -46,6 +46,26 @@ Analyze portfolio.
 
 ---
 
+---
+
+POST /agent/chat
+
+Executes natural language prompts through the autonomous Agent with live laptop OS tool execution and persona modes ('jarvis' or 'companion').
+
+---
+
+GET /agent/tools
+
+Returns all registered laptop tools with parameters and capabilities.
+
+---
+
+POST /agent/execute
+
+Directly executes an agent tool by name with arguments.
+
+---
+
 POST /vision/analyze
 
 Analyze screenshots.

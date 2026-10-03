@@ -1,22 +1,50 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.v1.health import router as health_router
 from app.api.v1.models import router as models_router
 from app.api.v1.chat import router as chat_router
+from app.api.v1.agent import router as agent_router
+from app.api.v1.health_monitor import router as health_monitor_router
+from app.api.v1.memory import router as memory_router
+from app.api.v1.voice import router as voice_router
 from app.core.config import settings
 from app.exceptions.handlers import register_exception_handlers
 from app.middleware.logging import logging_middleware
+from app.db.database import engine
+from app.db.base import Base
+from app.services.health_monitor_service import health_monitor_service
+import app.db.models
+import app.tools
+
+# Ensure database tables exist
+Base.metadata.create_all(bind=engine)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: Start health monitor daemon
+    health_monitor_service.start_daemon()
+    yield
+    # Shutdown: Stop health monitor daemon
+    health_monitor_service.stop_daemon()
+
 
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
+    lifespan=lifespan,
     description="""
-    RudraAI Backend API
+    RudraAI Backend API - Jarvis & Companion Desktop Intelligence
 
     Features:
     - Health Check
     - Ollama Model Management
-    - AI Chat
+    - Standard Chat & Vision
+    - Autonomous Jarvis Agent with full Laptop OS Automation
+    - Proactive Health & Screen Monitoring Daemon
+    - Long-Term Memory & Vector Store
+    - Real-time Voice Engine (STT & Persona TTS)
     """,
 )
 
@@ -35,5 +63,25 @@ app.include_router(
 
 app.include_router(
     chat_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    agent_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    health_monitor_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    memory_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    voice_router,
     prefix=settings.API_V1_PREFIX,
 )

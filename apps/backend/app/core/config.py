@@ -1,22 +1,30 @@
 from functools import lru_cache
-
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+ENV_FILE = BACKEND_DIR / ".env"
 
 
 class Settings(BaseSettings):
-    APP_NAME: str
-    APP_VERSION: str
-    API_V1_PREFIX: str
+    APP_NAME: str = "RudraAI API"
+    APP_VERSION: str = "0.1.0"
+    API_V1_PREFIX: str = "/api/v1"
 
-    OLLAMA_HOST: str
+    OLLAMA_HOST: str = "http://localhost:11434"
 
-    DATABASE_URL: str
+    OLLAMA_TEXT_MODEL: str = "qwen2.5:3b"
+    OLLAMA_VISION_MODEL: str = "qwen2.5vl:3b"
+
+    DATABASE_URL: str = "sqlite:///data/rudra.db"
 
     DEBUG: bool = False
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(ENV_FILE), ".env"),
+        env_file_encoding="utf-8",
         case_sensitive=True,
+        extra="ignore",
     )
 
 

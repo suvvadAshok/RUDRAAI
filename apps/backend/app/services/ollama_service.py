@@ -12,6 +12,7 @@ from app.exceptions.custom_exceptions import (
 class OllamaService:
     def __init__(self):
         self.client = ollama.Client(host=settings.OLLAMA_HOST)
+        self.vision_model = settings.OLLAMA_VISION_MODEL
 
     def is_connected(self) -> bool:
         try:
@@ -98,5 +99,27 @@ class OllamaService:
 
         return state.active_model
 
+    def chat_with_image(
+    self,
+    messages: list[dict],
+    ) -> dict:
 
+        try:
+            response = self.client.chat(
+                model=self.vision_model,
+                messages=messages,
+            )
+
+            return {
+                "model": response["model"],
+                "response": response["message"]["content"],
+            }
+
+        except Exception as e:
+            logger.exception(
+                "Failed to generate vision response from Ollama."
+            )
+            raise OllamaConnectionError() from e
+
+        
 ollama_service = OllamaService()

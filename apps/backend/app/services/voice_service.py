@@ -1,0 +1,186 @@
+import io
+import os
+import queue
+import threading
+import time
+import wave
+from pathlib import Path
+from typing import Literal
+
+from app.core.logger import logger
+from app.schemas.voice import VoiceListenResponse, VoiceSpeakResponse, VoiceStatusResponse
+
+
+class VoiceService:
+    def __init__(self):
+        self._tts_queue = queue.Queue()
+        self._tts_thread = threading.Thread(target=self._tts_worker, daemon=True)
+        self._tts_thread.start()
+        
+        self.jarvis_voice_id = None
+        self.companion_voice_id = None
+        self._detect_voices()
+
+        self.whisper_model = None
+        self._init_whisper_deferred()
+
+    def _detect_voices(self):
+        """Scans installed system voices to set optimal Jarvis and Companion voice profiles."""
+        try:
+            import pyttsx3
+            engine = pyttsx3.init()
+            voices = engine.getProperty("voices")
+            
+            male_voices = []
+            female_voices = []
+            
+            for v in voices:
+                v_name = v.name.lower()
+                if any(tag in v_name for tag in ["zira", "hazel", "female", "eva", "catherine", "helen"]):
+                    female_voices.append(v.id)
+                elif any(tag in v_name for tag in ["david", "george", "male", "mark", "richard"]):
+                    male_voices.append(v.id)
+
+            if male_voices:
+                self.jarvis_voice_id = male_voices[0]
+            elif voices:
+                self.jarvis_voice_id = voices[0].id
+
+            if female_voices:
+                self.companion_voice_id = female_voices[0]
+            elif len(voices) > 1:
+                self.companion_voice_id = voices[1].id
+            elif voices:
+                self.companion_voice_id = voices[0].id
+
+            logger.info(f"Detected TTS voices - Jarvis: {self.jarvis_voice_id}, Companion: {self.companion_voice_id}")
+            engine.stop()
+        except Exception as e:
+            logger.warning(f"Voice detection error: {e}")
+
+    def _tts_worker(self):
+        """Background worker consuming TTS speech tasks sequentially without UI freeze."""
+        while True:
+            item = self._tts_queue.get()
+            if not item:
+                break
+            text, persona, rate, volume = item
+            try:
+                import pyttsx3
+                engine = pyttsx3.init()
+                
+                # Select voice
+                voice_id = self.companion_voice_id if persona == "companion" else self.jarvis_voice_id
+                if voice_id:
+                    engine.setProperty("voice", voice_id)
+
+                engine.setProperty("rate", rate)
+                engine.setProperty("volume", volume)
+                
+                logger.info(f"Speaking aloud ({persona}): {text[:50]}...")
+                engine.say(text)
+                engine.runAndWait()
+                engine.stop()
+            except Exception as e:
+                logger.warning(f"TTS playback error: {e}")
+            finally:
+                self._tts_queue.task_done()
+
+    def _init_whisper_deferred(self):
+        """Loads Faster-Whisper model in background."""
+        def loader():
+            try:
+                from faster_whisper import WhisperModel
+                # Use tiny or base model for instant local CPU transcription
+                self.whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
+                logger.info("Faster-Whisper STT model loaded successfully.")
+            except Exception as e:
+                logger.warning(f"Faster-Whisper deferred load: {e}")
+        
+        threading.Thread(target=loader, daemon=True).start()
+
+    def speak(
+        self,
+        text: str,
+        persona: Literal["jarvis", "companion"] = "jarvis",
+        rate: int = 175,
+        volume: float = 1.0,
+    ) -> VoiceSpeakResponse:
+        """Queues text to be spoken aloud by the local voice engine."""
+        if not text.strip():
+            return VoiceSpeakResponse(success=False, message="Empty text.", persona=persona)
+
+        # Persona speech tuning
+        if persona == "companion":
+            rate = 165
+        else:
+            rate = 180
+
+        self._tts_queue.put((text, persona, rate, volume))
+        return VoiceSpeakResponse(
+            success=True,
+            message="Speech queued successfully.",
+            persona=persona,
+        )
+
+    def listen_and_transcribe(self, timeout: int = 6, phrase_time_limit: int = 10) -> VoiceListenResponse:
+        """Listens to user microphone and transcribes speech into text."""
+        # 1. Try SpeechRecognition with Microphone
+        try:
+            import speech_recognition as sr
+            recognizer = sr.Recognizer()
+            recognizer.energy_threshold = 300
+            recognizer.dynamic_energy_threshold = True
+
+            with sr.Microphone() as source:
+                logger.info("Listening to microphone...")
+                recognizer.adjust_for_ambient_noise(source, duration=0.6)
+                audio = recognizer.listen(source, timeout=timeout, phrase_time_limit=phrase_time_limit)
+                
+                # Check Faster-Whisper first
+                if self.whisper_model:
+                    try:
+                        wav_data = audio.get_wav_data()
+                        wav_stream = io.BytesIO(wav_data)
+                        segments, info = self.whisper_model.transcribe(wav_stream, beam_size=3)
+                        text = " ".join([seg.text for seg in segments]).strip()
+                        if text:
+                            logger.info(f"Faster-Whisper transcribed: '{text}'")
+                            return VoiceListenResponse(success=True, transcription=text, confidence=1.0)
+                    except Exception as we:
+                        logger.warning(f"Faster-Whisper transcription fallback: {we}")
+
+                # Fallback to Google speech recognizer or Sphinx
+                try:
+                    text = recognizer.recognize_google(audio)
+                    logger.info(f"Google STT transcribed: '{text}'")
+                    return VoiceListenResponse(success=True, transcription=text, confidence=0.95)
+                except sr.UnknownValueError:
+                    return VoiceListenResponse(success=False, transcription="", error="Could not understand audio.")
+                except sr.RequestError:
+                    return VoiceListenResponse(success=False, transcription="", error="Speech recognition service unavailable.")
+
+        except Exception as e:
+            logger.warning(f"Microphone recording error: {e}")
+            return VoiceListenResponse(success=False, transcription="", error=str(e))
+
+    def get_status(self) -> VoiceStatusResponse:
+        voices_list = []
+        try:
+            import pyttsx3
+            engine = pyttsx3.init()
+            voices_list = [v.name for v in engine.getProperty("voices")]
+            engine.stop()
+        except Exception:
+            pass
+
+        return VoiceStatusResponse(
+            tts_engine="pyttsx3 / Windows SAPI5",
+            voices_available=voices_list,
+            default_jarvis_voice=str(self.jarvis_voice_id or "Default Male"),
+            default_companion_voice=str(self.companion_voice_id or "Default Female"),
+            stt_available=self.whisper_model is not None or True,
+        )
+
+
+voice_service = VoiceService()
