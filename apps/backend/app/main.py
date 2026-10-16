@@ -8,6 +8,7 @@ from app.api.v1.agent import router as agent_router
 from app.api.v1.health_monitor import router as health_monitor_router
 from app.api.v1.memory import router as memory_router
 from app.api.v1.voice import router as voice_router
+from app.api.v1.briefing import router as briefing_router
 from app.core.config import settings
 from app.exceptions.handlers import register_exception_handlers
 from app.middleware.logging import logging_middleware
@@ -51,6 +52,17 @@ app = FastAPI(
 register_exception_handlers(app)
 app.middleware("http")(logging_middleware)
 
+
+@app.get("/", tags=["Root"])
+def root():
+    return {
+        "status": "online",
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "docs_url": "/docs",
+        "health_check": f"{settings.API_V1_PREFIX}/health",
+    }
+
 app.include_router(
     health_router,
     prefix=settings.API_V1_PREFIX,
@@ -85,3 +97,8 @@ app.include_router(
     voice_router,
     prefix=settings.API_V1_PREFIX,
 )
+
+app.include_router(
+    briefing_router,
+    prefix=settings.API_V1_PREFIX,
+)

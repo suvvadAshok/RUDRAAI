@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     DEBUG: bool = False
 
+    GMAIL_EMAIL: str | None = None
+    GMAIL_APP_PASSWORD: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=(str(ENV_FILE), ".env"),
         env_file_encoding="utf-8",

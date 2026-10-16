@@ -97,6 +97,46 @@ class AgentService:
                 })
 
             executed_tools_log = []
+
+            # 4. Check for Direct Screen Vision Intent
+            screen_keywords = [
+                "what i'm looking", "what am i looking", "what's on my screen",
+                "what is on my screen", "look at my screen", "look at the screen",
+                "analyze my screen", "read my screen", "screenshot", "what is on screen",
+                "what's on screen", "see on my screen", "what do you see"
+            ]
+            is_screen_intent = any(kw in user_message.lower() for kw in screen_keywords)
+
+            if is_screen_intent:
+                logger.info("Screen perception intent detected. Capturing screen for vision model.")
+                screen_result = tool_registry.execute_tool("capture_screen", {})
+                if screen_result.get("success"):
+                    img_path = screen_result["result"]["file_path"]
+                    executed_tools_log.append({
+                        "tool": "capture_screen",
+                        "arguments": {},
+                        "result": f"Screenshot captured ({screen_result['result']['width']}x{screen_result['result']['height']})",
+                    })
+                    
+                    vision_resp = self.ollama.chat_with_image(
+                        messages=[{"role": "user", "content": user_message}],
+                        image_path=img_path,
+                    )
+                    final_content = vision_resp.get("response", "I looked at your screen.")
+
+                    # Save and return vision response directly
+                    msg_service.create_message(
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=final_content,
+                    )
+                    return {
+                        "conversation_id": conversation_id,
+                        "response": final_content,
+                        "tools_executed": executed_tools_log,
+                        "model": self.ollama.get_vision_model(),
+                    }
+
             max_iterations = 5
             iteration = 0
             final_content = ""

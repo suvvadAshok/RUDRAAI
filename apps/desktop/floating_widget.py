@@ -108,6 +108,7 @@ class FloatingAssistantWidget:
         # Context Menu
         self.context_menu = tk.Menu(self.root, tearoff=0, bg="#111827", fg="#00f0ff")
         self.context_menu.add_command(label="⚡ Open Rudra HUD", command=self._toggle_expand)
+        self.context_menu.add_command(label="🌅 Morning Briefing", command=self._trigger_briefing)
         self.context_menu.add_command(label="🔄 Toggle Persona (Jarvis/Companion)", command=self._toggle_persona)
         self.context_menu.add_command(label="❤️ Health & Screen Stats", command=lambda: self._quick_action("get_health_status"))
         self.context_menu.add_command(label="📊 Quick System Health", command=lambda: self._quick_action("get_system_status"))
@@ -204,12 +205,28 @@ class FloatingAssistantWidget:
         self.quick_bar = tk.Frame(self.hud_frame, bg=self.theme["bg_dark"])
         self.quick_bar.pack(fill="x", side="top", padx=10, pady=4)
 
+        # Dedicated Morning Briefing Button
+        self.btn_briefing = tk.Button(
+            self.quick_bar,
+            text="🌅 Briefing",
+            font=("Segoe UI", 8, "bold"),
+            bg=self.theme["primary_dark"],
+            fg="#ffffff",
+            activebackground=self.theme["primary"],
+            activeforeground="#000000",
+            relief="flat",
+            bd=0,
+            padx=7,
+            pady=2,
+            command=self._trigger_briefing,
+        )
+        self.btn_briefing.pack(side="left", padx=2)
+
         actions = [
             ("📊 Status", "Give me a quick system and battery status update."),
             ("❤️ Health", "Give me an ergonomics and screen time health update."),
             ("📸 Screen", "Take a screenshot of my screen."),
             ("🎵 Play/Pause", "Toggle media play pause."),
-            ("📁 Files", "Search for recent files on my desktop."),
         ]
         for label, prompt in actions:
             btn = tk.Button(
@@ -343,6 +360,8 @@ class FloatingAssistantWidget:
         self.quick_bar.config(bg=self.theme["bg_dark"])
         self.chat_text.config(bg=self.theme["bg_card"], fg=self.theme["text"])
         self.btn_send.config(bg=self.theme["primary_dark"])
+        if hasattr(self, "btn_briefing"):
+            self.btn_briefing.config(bg=self.theme["primary_dark"])
         self.entry_message.config(bg=self.theme["bg_input"], fg=self.theme["text"], insertbackground=self.theme["primary"])
         self._update_text_tags()
 
@@ -487,7 +506,7 @@ class FloatingAssistantWidget:
 
     def _query_backend(self, message: str):
         try:
-            with httpx.Client(timeout=45.0) as client:
+            with httpx.Client(timeout=90.0) as client:
                 payload = {
                     "message": message,
                     "conversation_id": self.conversation_id,
@@ -577,6 +596,49 @@ class FloatingAssistantWidget:
 
     def _quick_action(self, tool_name: str):
         threading.Thread(target=self._run_tool_direct, args=(tool_name,), daemon=True).start()
+
+    def _trigger_briefing(self):
+        """Fetches and displays the morning/daily executive briefing."""
+        if not self.is_expanded:
+            self._show_hud_mode()
+
+        self.is_thinking = True
+        self.lbl_status.config(text="● Generating Briefing...", fg="#f59e0b")
+        self._append_message("System", "🌅 Assembling live weather, battery vitals, and system telemetry...", is_assistant=True)
+
+        threading.Thread(target=self._fetch_briefing_worker, daemon=True).start()
+
+    def _fetch_briefing_worker(self):
+        try:
+            with httpx.Client(timeout=35.0) as client:
+                res = client.post(f"{API_BASE_URL}/briefing", json={
+                    "persona": self.persona,
+                    "speak": False,
+                })
+                if res.status_code == 200:
+                    data = res.json()
+                    display_text = data.get("display_text", "")
+                    speech_text = data.get("speech_text", "")
+                    title = data.get("title", "Morning Briefing")
+                    self.root.after(0, lambda: self._handle_briefing_response(title, display_text, speech_text))
+                else:
+                    err = f"Briefing failed ({res.status_code}): {res.text}"
+                    self.root.after(0, lambda: self._handle_briefing_error(err))
+        except Exception as e:
+            self.root.after(0, lambda: self._handle_briefing_error(str(e)))
+
+    def _handle_briefing_response(self, title: str, display_text: str, speech_text: str):
+        self.is_thinking = False
+        self.lbl_status.config(text="● Online & Listening", fg="#22c55e")
+        self._append_message("Rudra", display_text, is_assistant=True)
+
+        if self.voice_output_enabled and speech_text:
+            threading.Thread(target=self._speak_aloud_async, args=(speech_text,), daemon=True).start()
+
+    def _handle_briefing_error(self, err: str):
+        self.is_thinking = False
+        self.lbl_status.config(text="● Online & Listening", fg="#22c55e")
+        self._append_message("System", f"⚠️ Briefing Error: {err}", is_assistant=True)
 
     def _run_tool_direct(self, tool_name: str):
         try:

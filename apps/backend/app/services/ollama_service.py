@@ -12,7 +12,6 @@ from app.exceptions.custom_exceptions import (
 class OllamaService:
     def __init__(self):
         self.client = ollama.Client(host=settings.OLLAMA_HOST)
-        self.vision_model = settings.OLLAMA_VISION_MODEL
 
     def is_connected(self) -> bool:
         try:
@@ -44,23 +43,44 @@ class OllamaService:
         ]
 
     def get_active_model(self) -> str:
+        """Returns the primary text & reasoning model that supports tool calling."""
         if state.active_model:
-            logger.debug(
-                "Using active model '%s'.",
-                state.active_model,
-            )
             return state.active_model
 
         models = self.list_models()
+        model_names = [m["name"] for m in models]
 
-        state.active_model = models[0]["name"]
+        # 1. Prefer explicit text model from config
+        if settings.OLLAMA_TEXT_MODEL in model_names:
+            state.active_model = settings.OLLAMA_TEXT_MODEL
+            logger.info(f"Selected configured text model '{state.active_model}'.")
+            return state.active_model
 
-        logger.info(
-            "Selected default model '%s'.",
-            state.active_model,
-        )
+        # 2. Prefer non-vision models for reasoning & tools (exclude 'vl', 'vision', 'llava')
+        text_models = [name for name in model_names if not any(tag in name.lower() for tag in ["vl", "vision", "llava", "moondream"])]
+        if text_models:
+            state.active_model = text_models[0]
+            logger.info(f"Selected text reasoning model '{state.active_model}'.")
+            return state.active_model
 
+        state.active_model = model_names[0]
         return state.active_model
+
+    def get_vision_model(self) -> str:
+        """Returns the vision model for image/screen analysis."""
+        models = self.list_models()
+        model_names = [m["name"] for m in models]
+
+        # 1. Prefer configured vision model
+        if settings.OLLAMA_VISION_MODEL in model_names:
+            return settings.OLLAMA_VISION_MODEL
+
+        # 2. Look for models with 'vl', 'vision', 'llava', 'moondream'
+        vision_models = [name for name in model_names if any(tag in name.lower() for tag in ["vl", "vision", "llava", "moondream"])]
+        if vision_models:
+            return vision_models[0]
+
+        return self.get_active_model()
 
     def chat(self, messages: list[dict[str, str]]) -> dict:
         model = self.get_active_model()
@@ -77,37 +97,49 @@ class OllamaService:
             }
 
         except Exception as e:
-            logger.exception(
-                "Failed to generate response from Ollama."
-            )
+            logger.exception("Failed to generate response from Ollama.")
             raise OllamaConnectionError() from e
-        
+
     def set_active_model(self, model_name: str) -> str:
         models = self.list_models()
 
         if not any(model["name"] == model_name for model in models):
-            raise NoModelsFoundError(
-                f"Model '{model_name}' is not installed."
-            )
+            raise NoModelsFoundError(f"Model '{model_name}' is not installed.")
 
         state.active_model = model_name
-
-        logger.info(
-            "Active model changed to '%s'.",
-            model_name,
-        )
-
+        logger.info(f"Active model changed to '{model_name}'.")
         return state.active_model
 
     def chat_with_image(
-    self,
-    messages: list[dict],
+        self,
+        messages: list[dict],
+        image_path: str | None = None,
     ) -> dict:
+        vision_model = self.get_vision_model()
+        logger.info(f"Analyzing image with vision model '{vision_model}'.")
+
+        # Format messages for vision model
+        formatted_messages = []
+        for msg in messages:
+            item = {
+                "role": msg.get("role", "user"),
+                "content": msg.get("content", ""),
+            }
+            if "images" in msg:
+                item["images"] = msg["images"]
+            formatted_messages.append(item)
+
+        # Attach image to latest user message if provided
+        if image_path and formatted_messages:
+            if "images" not in formatted_messages[-1]:
+                formatted_messages[-1]["images"] = []
+            if image_path not in formatted_messages[-1]["images"]:
+                formatted_messages[-1]["images"].append(image_path)
 
         try:
             response = self.client.chat(
-                model=self.vision_model,
-                messages=messages,
+                model=vision_model,
+                messages=formatted_messages,
             )
 
             return {
@@ -116,10 +148,8 @@ class OllamaService:
             }
 
         except Exception as e:
-            logger.exception(
-                "Failed to generate vision response from Ollama."
-            )
+            logger.exception("Failed to generate vision response from Ollama.")
             raise OllamaConnectionError() from e
 
-        
+
 ollama_service = OllamaService()

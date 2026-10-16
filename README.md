@@ -24,3 +24,8 @@ A local-first AI desktop assistant built with Tauri, React, FastAPI, and Ollama.
 ## Documentation
 
 See the `docs/` directory for architecture, roadmap, API design, and development guides.
+
+
+C:\Users\suvva\OneDrive\Desktop\RUDRA\apps\backend> .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+
+.\apps\backend\.venv\Scripts\python.exe apps\desktop\floating_widget.py

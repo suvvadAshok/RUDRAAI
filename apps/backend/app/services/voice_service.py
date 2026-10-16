@@ -125,7 +125,7 @@ class VoiceService:
 
     def listen_and_transcribe(self, timeout: int = 6, phrase_time_limit: int = 10) -> VoiceListenResponse:
         """Listens to user microphone and transcribes speech into text."""
-        # 1. Try SpeechRecognition with Microphone
+        # 1. Try SpeechRecognition with PyAudio Microphone
         try:
             import speech_recognition as sr
             recognizer = sr.Recognizer()
@@ -133,7 +133,7 @@ class VoiceService:
             recognizer.dynamic_energy_threshold = True
 
             with sr.Microphone() as source:
-                logger.info("Listening to microphone...")
+                logger.info("Listening to microphone via PyAudio...")
                 recognizer.adjust_for_ambient_noise(source, duration=0.6)
                 audio = recognizer.listen(source, timeout=timeout, phrase_time_limit=phrase_time_limit)
                 
@@ -150,7 +150,7 @@ class VoiceService:
                     except Exception as we:
                         logger.warning(f"Faster-Whisper transcription fallback: {we}")
 
-                # Fallback to Google speech recognizer or Sphinx
+                # Fallback to Google speech recognizer
                 try:
                     text = recognizer.recognize_google(audio)
                     logger.info(f"Google STT transcribed: '{text}'")
@@ -161,8 +161,35 @@ class VoiceService:
                     return VoiceListenResponse(success=False, transcription="", error="Speech recognition service unavailable.")
 
         except Exception as e:
-            logger.warning(f"Microphone recording error: {e}")
-            return VoiceListenResponse(success=False, transcription="", error=str(e))
+            logger.warning(f"PyAudio mic recording attempt fallback to sounddevice: {e}")
+            
+            # 2. Sounddevice Direct Recording Fallback
+            try:
+                import sounddevice as sd
+                import wave
+                samplerate = 16000
+                duration = min(6, phrase_time_limit)
+                logger.info(f"Recording {duration}s via sounddevice fallback...")
+                audio_data = sd.rec(int(duration * samplerate), samplerate=samplerate, channels=1, dtype='int16')
+                sd.wait()
+                
+                wav_stream = io.BytesIO()
+                with wave.open(wav_stream, 'wb') as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(samplerate)
+                    wf.writeframes(audio_data.tobytes())
+                wav_stream.seek(0)
+                
+                if self.whisper_model:
+                    segments, info = self.whisper_model.transcribe(wav_stream, beam_size=3)
+                    text = " ".join([seg.text for seg in segments]).strip()
+                    if text:
+                        return VoiceListenResponse(success=True, transcription=text, confidence=1.0)
+                return VoiceListenResponse(success=False, transcription="", error="No speech detected.")
+            except Exception as sde:
+                logger.warning(f"Sounddevice recording error: {sde}")
+                return VoiceListenResponse(success=False, transcription="", error=f"Microphone error: {str(e)}")
 
     def get_status(self) -> VoiceStatusResponse:
         voices_list = []
