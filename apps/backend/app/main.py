@@ -9,6 +9,7 @@ from app.api.v1.health_monitor import router as health_monitor_router
 from app.api.v1.memory import router as memory_router
 from app.api.v1.voice import router as voice_router
 from app.api.v1.briefing import router as briefing_router
+from app.api.v1.email import router as email_router
 from app.core.config import settings
 from app.exceptions.handlers import register_exception_handlers
 from app.middleware.logging import logging_middleware
@@ -101,4 +102,10 @@ app.include_router(
 app.include_router(
     briefing_router,
     prefix=settings.API_V1_PREFIX,
-)
+)
+
+app.include_router(
+    email_router,
+    prefix=settings.API_V1_PREFIX,
+)
+

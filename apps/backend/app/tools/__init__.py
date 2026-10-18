@@ -8,6 +8,7 @@ import app.tools.shell_tools
 import app.tools.memory_tools
 import app.tools.voice_tools
 import app.tools.briefing_tools
+import app.tools.email_tools
 
 __all__ = [
     "BaseTool",

@@ -109,6 +109,7 @@ class FloatingAssistantWidget:
         self.context_menu = tk.Menu(self.root, tearoff=0, bg="#111827", fg="#00f0ff")
         self.context_menu.add_command(label="⚡ Open Rudra HUD", command=self._toggle_expand)
         self.context_menu.add_command(label="🌅 Morning Briefing", command=self._trigger_briefing)
+        self.context_menu.add_command(label="📬 Check Unread Emails", command=self._check_mail_action)
         self.context_menu.add_command(label="🔄 Toggle Persona (Jarvis/Companion)", command=self._toggle_persona)
         self.context_menu.add_command(label="❤️ Health & Screen Stats", command=lambda: self._quick_action("get_health_status"))
         self.context_menu.add_command(label="📊 Quick System Health", command=lambda: self._quick_action("get_system_status"))
@@ -222,11 +223,27 @@ class FloatingAssistantWidget:
         )
         self.btn_briefing.pack(side="left", padx=2)
 
+        # Dedicated Mail Button
+        self.btn_mail = tk.Button(
+            self.quick_bar,
+            text="📬 Mail",
+            font=("Segoe UI", 8),
+            bg=self.theme["bg_card"],
+            fg=self.theme["text"],
+            activebackground=self.theme["primary_dark"],
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            padx=6,
+            pady=2,
+            command=self._check_mail_action,
+        )
+        self.btn_mail.pack(side="left", padx=2)
+
         actions = [
             ("📊 Status", "Give me a quick system and battery status update."),
             ("❤️ Health", "Give me an ergonomics and screen time health update."),
             ("📸 Screen", "Take a screenshot of my screen."),
-            ("🎵 Play/Pause", "Toggle media play pause."),
         ]
         for label, prompt in actions:
             btn = tk.Button(
@@ -639,6 +656,55 @@ class FloatingAssistantWidget:
         self.is_thinking = False
         self.lbl_status.config(text="● Online & Listening", fg="#22c55e")
         self._append_message("System", f"⚠️ Briefing Error: {err}", is_assistant=True)
+
+    def _check_mail_action(self):
+        """Fetches and displays unread emails directly in the HUD."""
+        if not self.is_expanded:
+            self._show_hud_mode()
+
+        self.is_thinking = True
+        self.lbl_status.config(text="● Checking Gmail Inbox...", fg="#f59e0b")
+        self._append_message("System", "📬 Connecting to Gmail over IMAP SSL...", is_assistant=True)
+
+        threading.Thread(target=self._fetch_mail_worker, daemon=True).start()
+
+    def _fetch_mail_worker(self):
+        try:
+            with httpx.Client(timeout=25.0) as client:
+                res = client.get(f"{API_BASE_URL}/email/summary?max_count=5")
+                if res.status_code == 200:
+                    data = res.json()
+                    unread_count = data.get("unread_count", 0)
+                    spoken = data.get("spoken_summary", "")
+                    emails = data.get("emails", [])
+
+                    if unread_count == 0:
+                        msg = "📬 **Gmail Inbox:** All caught up! Zero unread emails. ✨"
+                    else:
+                        msg = f"📬 **Gmail Inbox — {unread_count} Unread Messages Pending:**\n\n"
+                        for i, em in enumerate(emails, 1):
+                            clean_sender = em.get("sender", "Unknown").split("<")[0].strip().replace('"', '')
+                            msg += f"**{i}. {em.get('subject')}**\n   *From:* {clean_sender} • *Date:* {em.get('date')[:16]}\n   *Preview:* {em.get('snippet')[:100]}...\n\n"
+                    
+                    self.root.after(0, lambda: self._handle_mail_response(msg, spoken))
+                else:
+                    err = f"Failed to check mail ({res.status_code}): {res.text}"
+                    self.root.after(0, lambda: self._handle_mail_error(err))
+        except Exception as e:
+            self.root.after(0, lambda: self._handle_mail_error(str(e)))
+
+    def _handle_mail_response(self, display_text: str, spoken_text: str):
+        self.is_thinking = False
+        self.lbl_status.config(text="● Online & Listening", fg="#22c55e")
+        self._append_message("Rudra", display_text, is_assistant=True)
+
+        if self.voice_output_enabled and spoken_text:
+            threading.Thread(target=self._speak_aloud_async, args=(spoken_text,), daemon=True).start()
+
+    def _handle_mail_error(self, err: str):
+        self.is_thinking = False
+        self.lbl_status.config(text="● Online & Listening", fg="#22c55e")
+        self._append_message("System", f"⚠️ Mail Error: {err}", is_assistant=True)
 
     def _run_tool_direct(self, tool_name: str):
         try:

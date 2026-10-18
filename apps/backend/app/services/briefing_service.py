@@ -9,6 +9,7 @@ from app.services.health_monitor_service import health_monitor_service
 from app.services.memory_service import MemoryService
 from app.services.ollama_service import ollama_service
 from app.services.voice_service import voice_service
+from app.services.gmail_service import gmail_service
 
 
 class BriefingService:
@@ -155,6 +156,26 @@ class BriefingService:
         focus = self.fetch_focus_goals()
         focus_text = "; ".join(focus)
 
+        # Gmail Inbox Digest (No GCP required - IMAP SSL)
+        inbox_data = gmail_service.summarize_inbox(max_count=4)
+        unread_count = inbox_data.unread_count
+        if inbox_data.configured:
+            if unread_count > 0:
+                inbox_summary = f"{unread_count} unread emails pending. Latest: '{inbox_data.emails[0].subject}'"
+                email_display_block = (
+                    f"**📬 Gmail Inbox ({unread_count} unread):**\n"
+                    + "\n".join([f"  • **{em.subject[:45]}** *(from {em.sender.split('<')[0].strip()})*" for em in inbox_data.emails[:3]])
+                )
+                email_spoken_note = f"You have {unread_count} unread emails. "
+            else:
+                inbox_summary = "Inbox is clean. Zero unread emails."
+                email_display_block = "**📬 Gmail Inbox:** Zero unread messages ✨"
+                email_spoken_note = "Your inbox is clear. "
+        else:
+            inbox_summary = "Gmail not configured"
+            email_display_block = "**📬 Gmail Inbox:** *(Not connected. Add GMAIL_APP_PASSWORD in .env)*"
+            email_spoken_note = ""
+
         hour = now.hour
         if 5 <= hour < 12:
             period = "Morning"
@@ -173,6 +194,7 @@ class BriefingService:
             speech_text = (
                 f"Good {period.lower()} honey! It's {time_str} in {weather['city']}. "
                 f"Outside it is {weather['condition']} and {weather['temp_c']} degrees. "
+                f"{email_spoken_note}"
                 f"Your laptop battery is at {system['battery_percent']} percent. "
                 f"{health['recommendation']} I'm right here by your side. Let's make today wonderful!"
             )
@@ -182,6 +204,7 @@ class BriefingService:
                 f"**🕒 Time:** {time_str} • {day_str}\n\n"
                 f"**🌤️ Weather in {weather['city']}:** {weather['condition']}, {weather['temp_c']}°C "
                 f"(High: {weather['high_c']}°C • Low: {weather['low_c']}°C • Humidity: {weather['humidity']})\n\n"
+                f"{email_display_block}\n\n"
                 f"**🔋 Laptop Battery:** {system['battery_percent']}% ({system['time_left']})\n"
                 f"**💻 System Load:** CPU {system['cpu_percent']}% • RAM {system['ram_percent']}% ({system['ram_used_gb']}/{system['ram_total_gb']} GB)\n\n"
                 f"**🧘 Health Check:** {health['recommendation']}\n\n"
@@ -195,6 +218,7 @@ class BriefingService:
             speech_text = (
                 f"Good {period.lower()}, Sir. It is {time_str} on {now.strftime('%A')}. "
                 f"Weather in {weather['city']} is {weather['condition']} at {weather['temp_c']} degrees Celsius. "
+                f"{email_spoken_note}"
                 f"Laptop battery is at {system['battery_percent']} percent, {system['time_left']}. "
                 f"{health['recommendation']} All core systems are nominal. Standing by for instructions."
             )
@@ -205,6 +229,7 @@ class BriefingService:
                 f"**🌤️ Weather ({weather['city']}):** {weather['condition']}, **{weather['temp_c']}°C** "
                 f"(Feels like {weather['feels_like_c']}°C • High: {weather['high_c']}°C • Low: {weather['low_c']}°C)\n"
                 f"  • *Wind:* {weather['wind_kmph']} • *Humidity:* {weather['humidity']} • *Sunrise:* {weather['sunrise']}\n\n"
+                f"{email_display_block}\n\n"
                 f"**🔋 Power & Battery:** {system['battery_percent']}% ({system['time_left']})\n"
                 f"**💻 Machine Vitals:** CPU: {system['cpu_percent']}% | RAM: {system['ram_percent']}% ({system['ram_used_gb']}/{system['ram_total_gb']} GB) | Disk Free: {system['disk_free_gb']} GB\n\n"
                 f"**🧘 Ergonomics:** Screen session: {health['session_minutes']} mins • {health['recommendation']}\n\n"
@@ -215,11 +240,13 @@ class BriefingService:
         # Try to refine speech text via Ollama if available for dynamic MCU flavor (quick timeout)
         try:
             if ollama_service.is_connected():
+                email_prompt_line = f"- Unread Emails: {unread_count} pending\n" if inbox_data.configured else ""
                 prompt = (
                     f"You are J.A.R.V.I.S. from Iron Man speaking to Tony Stark.\n"
                     f"Produce an ultra-concise spoken morning brief (maximum 3 sentences) based on:\n"
                     f"- Time: {time_str}\n"
                     f"- Weather: {weather['condition']}, {weather['temp_c']}°C in {weather['city']}\n"
+                    f"{email_prompt_line}"
                     f"- Battery: {system['battery_percent']}%\n"
                     f"- Health Tip: {health['recommendation']}\n"
                     f"Address him as 'Sir'. No emojis, no markdown, just clean natural spoken dialogue."
@@ -228,6 +255,7 @@ class BriefingService:
                     f"Produce a sweet, caring spoken morning greeting (maximum 3 sentences) based on:\n"
                     f"- Time: {time_str}\n"
                     f"- Weather: {weather['condition']}, {weather['temp_c']}°C in {weather['city']}\n"
+                    f"{email_prompt_line}"
                     f"- Battery: {system['battery_percent']}%\n"
                     f"No emojis, no markdown, just clean warm spoken dialogue."
                 )
@@ -260,8 +288,11 @@ class BriefingService:
             weather=weather,
             system=system,
             health=health,
+            unread_emails_count=unread_count,
+            inbox_summary=inbox_summary,
             persona=persona,
         )
+
 
 
 briefing_service = BriefingService()

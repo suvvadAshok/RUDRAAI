@@ -51,4 +51,6 @@ class BriefingResponse(BaseModel):
     weather: dict[str, Any]
     system: dict[str, Any]
     health: dict[str, Any]
+    unread_emails_count: int = 0
+    inbox_summary: str = ""
     persona: str
