@@ -1,0 +1,13 @@
+{
+  "sec_user_agent": "RudraAI PersonalDesk rudra.investor@proton.me",
+  "budget": 5000,
+  "cash_buffer_pct": 10.0,
+  "max_position_pct": 25.0,
+  "max_order_usd": 2000,
+  "min_order_usd": 5,
+  "fractional": true,
+  "broker": "alpaca",
+  "paper": true,
+  "blocked": [],
+  "allow_options": false
+}

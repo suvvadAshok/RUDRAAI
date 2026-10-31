@@ -1,0 +1,67 @@
+{
+  "date": "2026-10-31",
+  "paper": true,
+  "results": [
+    {
+      "index": 1,
+      "symbol": "NVDA",
+      "side": "buy",
+      "amount": "$1,125",
+      "value_usd": 1125.0,
+      "fingerprint": "ca40bd5380824ee6",
+      "verdict": "PASS",
+      "reasons": [],
+      "warnings": []
+    },
+    {
+      "index": 2,
+      "symbol": "MSFT",
+      "side": "buy",
+      "amount": "$990",
+      "value_usd": 990.0,
+      "fingerprint": "2e4d9fb201f42c4c",
+      "verdict": "PASS",
+      "reasons": [],
+      "warnings": []
+    },
+    {
+      "index": 3,
+      "symbol": "AAPL",
+      "side": "buy",
+      "amount": "$900",
+      "value_usd": 900.0,
+      "fingerprint": "92eef020babd7319",
+      "verdict": "PASS",
+      "reasons": [],
+      "warnings": []
+    },
+    {
+      "index": 4,
+      "symbol": "GOOGL",
+      "side": "buy",
+      "amount": "$810",
+      "value_usd": 810.0,
+      "fingerprint": "1f914b168552f07d",
+      "verdict": "PASS",
+      "reasons": [],
+      "warnings": []
+    },
+    {
+      "index": 5,
+      "symbol": "AMZN",
+      "side": "buy",
+      "amount": "$675",
+      "value_usd": 675.0,
+      "fingerprint": "abcf60ec1b140220",
+      "verdict": "PASS",
+      "reasons": [],
+      "warnings": []
+    }
+  ],
+  "pass": 5,
+  "block": 0,
+  "warnings": [],
+  "cash_after": 500.0,
+  "checked_at": "2026-10-31T08:44:07",
+  "orders_file": "C:\\Users\\suvva\\OneDrive\\Desktop\\RUDRA\\apps\\backend\\data\\trader\\orders.json"
+}

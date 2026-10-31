@@ -10,6 +10,8 @@ from app.services.memory_service import MemoryService
 from app.services.ollama_service import ollama_service
 from app.services.voice_service import voice_service
 from app.services.gmail_service import gmail_service
+from app.services.news_service import news_service
+from app.services.organizer_service import organizer_service
 
 
 class BriefingService:
@@ -153,8 +155,32 @@ class BriefingService:
         weather = self.fetch_weather(city)
         system = self.fetch_system_status()
         health = self.fetch_health_status()
+        # Focus & Schedule & News
         focus = self.fetch_focus_goals()
         focus_text = "; ".join(focus)
+
+        schedule_info = organizer_service.get_today_schedule()
+        pending_schedule = [i for i in schedule_info.get("items", []) if i.get("status") != "completed"]
+        if pending_schedule:
+            sched_display_block = (
+                f"**📅 Today's Schedule ({len(pending_schedule)} pending):**\n"
+                + "\n".join([f"  • `[{s.get('scheduled_time', 'Flex')}]` **{s.get('title')}** *({s.get('category')})*" for s in pending_schedule[:4]])
+            )
+            sched_spoken_note = f"You have {len(pending_schedule)} tasks scheduled today, starting with {pending_schedule[0]['title']}. "
+        else:
+            sched_display_block = "**📅 Today's Schedule:** Open day — no tasks scheduled yet."
+            sched_spoken_note = ""
+
+        news_info = news_service.fetch_news(category="top", max_items=3)
+        if news_info.get("headlines"):
+            news_display_block = (
+                "**📰 Top Current Affairs:**\n"
+                + "\n".join([f"  • **{h['title'][:75]}** *({h['source']})*" for h in news_info["headlines"][:3]])
+            )
+            news_spoken_note = f"Top news headline: {news_info['headlines'][0]['title']}. "
+        else:
+            news_display_block = "**📰 Top Current Affairs:** *(Live feed offline)*"
+            news_spoken_note = ""
 
         # Gmail Inbox Digest (No GCP required - IMAP SSL)
         inbox_data = gmail_service.summarize_inbox(max_count=4)
@@ -194,7 +220,7 @@ class BriefingService:
             speech_text = (
                 f"Good {period.lower()} honey! It's {time_str} in {weather['city']}. "
                 f"Outside it is {weather['condition']} and {weather['temp_c']} degrees. "
-                f"{email_spoken_note}"
+                f"{sched_spoken_note}{email_spoken_note}{news_spoken_note}"
                 f"Your laptop battery is at {system['battery_percent']} percent. "
                 f"{health['recommendation']} I'm right here by your side. Let's make today wonderful!"
             )
@@ -204,6 +230,8 @@ class BriefingService:
                 f"**🕒 Time:** {time_str} • {day_str}\n\n"
                 f"**🌤️ Weather in {weather['city']}:** {weather['condition']}, {weather['temp_c']}°C "
                 f"(High: {weather['high_c']}°C • Low: {weather['low_c']}°C • Humidity: {weather['humidity']})\n\n"
+                f"{sched_display_block}\n\n"
+                f"{news_display_block}\n\n"
                 f"{email_display_block}\n\n"
                 f"**🔋 Laptop Battery:** {system['battery_percent']}% ({system['time_left']})\n"
                 f"**💻 System Load:** CPU {system['cpu_percent']}% • RAM {system['ram_percent']}% ({system['ram_used_gb']}/{system['ram_total_gb']} GB)\n\n"
@@ -218,7 +246,7 @@ class BriefingService:
             speech_text = (
                 f"Good {period.lower()}, Sir. It is {time_str} on {now.strftime('%A')}. "
                 f"Weather in {weather['city']} is {weather['condition']} at {weather['temp_c']} degrees Celsius. "
-                f"{email_spoken_note}"
+                f"{sched_spoken_note}{email_spoken_note}{news_spoken_note}"
                 f"Laptop battery is at {system['battery_percent']} percent, {system['time_left']}. "
                 f"{health['recommendation']} All core systems are nominal. Standing by for instructions."
             )
@@ -229,6 +257,8 @@ class BriefingService:
                 f"**🌤️ Weather ({weather['city']}):** {weather['condition']}, **{weather['temp_c']}°C** "
                 f"(Feels like {weather['feels_like_c']}°C • High: {weather['high_c']}°C • Low: {weather['low_c']}°C)\n"
                 f"  • *Wind:* {weather['wind_kmph']} • *Humidity:* {weather['humidity']} • *Sunrise:* {weather['sunrise']}\n\n"
+                f"{sched_display_block}\n\n"
+                f"{news_display_block}\n\n"
                 f"{email_display_block}\n\n"
                 f"**🔋 Power & Battery:** {system['battery_percent']}% ({system['time_left']})\n"
                 f"**💻 Machine Vitals:** CPU: {system['cpu_percent']}% | RAM: {system['ram_percent']}% ({system['ram_used_gb']}/{system['ram_total_gb']} GB) | Disk Free: {system['disk_free_gb']} GB\n\n"

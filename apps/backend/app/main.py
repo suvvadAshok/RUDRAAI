@@ -10,12 +10,15 @@ from app.api.v1.memory import router as memory_router
 from app.api.v1.voice import router as voice_router
 from app.api.v1.briefing import router as briefing_router
 from app.api.v1.email import router as email_router
+from app.api.v1.organizer import router as organizer_router
+from app.api.v1.trader import router as trader_router
 from app.core.config import settings
 from app.exceptions.handlers import register_exception_handlers
 from app.middleware.logging import logging_middleware
 from app.db.database import engine
 from app.db.base import Base
 from app.services.health_monitor_service import health_monitor_service
+from app.services.organizer_service import organizer_service
 import app.db.models
 import app.tools
 
@@ -25,10 +28,12 @@ Base.metadata.create_all(bind=engine)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Start health monitor daemon
+    # Startup: Start health monitor & organizer/alarm/night-shift daemons
     health_monitor_service.start_daemon()
+    organizer_service.start_daemon()
     yield
-    # Shutdown: Stop health monitor daemon
+    # Shutdown: Stop daemons
+    organizer_service.stop_daemon()
     health_monitor_service.stop_daemon()
 
 
@@ -40,10 +45,13 @@ app = FastAPI(
     RudraAI Backend API - Jarvis & Companion Desktop Intelligence
 
     Features:
-    - Health Check
+    - Health Check & System Telemetry
     - Ollama Model Management
     - Standard Chat & Vision
     - Autonomous Jarvis Agent with full Laptop OS Automation
+    - Live News & Current Affairs Engine
+    - Alarms, Wake-Up Briefing, Daily Schedule & Idea Vault
+    - Interactive Learning Buddy & Night-Shift Autonomous Worker
     - Proactive Health & Screen Monitoring Daemon
     - Long-Term Memory & Vector Store
     - Real-time Voice Engine (STT & Persona TTS)
@@ -108,4 +116,13 @@ app.include_router(
     email_router,
     prefix=settings.API_V1_PREFIX,
 )
-
+
+app.include_router(
+    organizer_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    trader_router,
+    prefix=settings.API_V1_PREFIX,
+)

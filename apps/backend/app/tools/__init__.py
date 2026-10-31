@@ -9,6 +9,8 @@ import app.tools.memory_tools
 import app.tools.voice_tools
 import app.tools.briefing_tools
 import app.tools.email_tools
+import app.tools.organizer_tools
+import app.tools.trader_tools
 
 __all__ = [
     "BaseTool",

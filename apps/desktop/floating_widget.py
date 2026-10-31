@@ -55,8 +55,9 @@ class FloatingAssistantWidget:
 
         # Dimensions & Screen Position
         self.orb_size = 76
-        self.hud_width = 410
-        self.hud_height = 600
+        self.hud_width = 430
+        self.hud_height = 640
+        self.wake_word_enabled = False
         
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
@@ -109,10 +110,18 @@ class FloatingAssistantWidget:
         self.context_menu = tk.Menu(self.root, tearoff=0, bg="#111827", fg="#00f0ff")
         self.context_menu.add_command(label="⚡ Open Rudra HUD", command=self._toggle_expand)
         self.context_menu.add_command(label="🌅 Morning Briefing", command=self._trigger_briefing)
+        self.context_menu.add_command(label="📰 Today's Latest News", command=self._fetch_news_action)
+        self.context_menu.add_command(label="📅 Today's Schedule", command=self._show_schedule_action)
+        self.context_menu.add_command(label="⏰ Manage Alarms", command=self._show_alarms_action)
+        self.context_menu.add_command(label="💡 Idea Vault", command=self._show_ideas_action)
+        self.context_menu.add_command(label="🎓 Learning Buddy", command=self._show_learn_action)
+        self.context_menu.add_command(label="📈 Top Stocks Screener (US)", command=lambda: self._show_trader_action("US"))
+        self.context_menu.add_command(label="🇮🇳 Top Stocks Screener (India NSE)", command=lambda: self._show_trader_action("INDIA"))
+        self.context_menu.add_command(label="🏛️ Copy Buffett 13F Portfolio", command=self._show_buffett_13f_action)
+        self.context_menu.add_command(label="🌙 Night-Shift Worker", command=self._show_night_shift_action)
+        self.context_menu.add_command(label="👂 Toggle 'Hey Rudra' Wake Word", command=self._toggle_wake_word)
         self.context_menu.add_command(label="📬 Check Unread Emails", command=self._check_mail_action)
         self.context_menu.add_command(label="🔄 Toggle Persona (Jarvis/Companion)", command=self._toggle_persona)
-        self.context_menu.add_command(label="❤️ Health & Screen Stats", command=lambda: self._quick_action("get_health_status"))
-        self.context_menu.add_command(label="📊 Quick System Health", command=lambda: self._quick_action("get_system_status"))
         self.context_menu.add_command(label="📸 Capture Screenshot", command=lambda: self._quick_action("capture_screen"))
         self.context_menu.add_separator()
         self.context_menu.add_command(label="❌ Exit", command=self._exit_app)
@@ -169,10 +178,26 @@ class FloatingAssistantWidget:
             activeforeground="#000",
             relief="flat",
             bd=0,
-            padx=6,
+            padx=5,
             command=self._toggle_voice_output,
         )
-        self.btn_voice_toggle.pack(side="right", padx=3, pady=6)
+        self.btn_voice_toggle.pack(side="right", padx=2, pady=6)
+
+        # Wake Word ("Hey Rudra") Hands-Free Toggle
+        self.btn_wake_word = tk.Button(
+            self.header,
+            text="👂 Wake OFF",
+            font=("Segoe UI", 8),
+            bg=self.theme["bg_input"],
+            fg="#94a3b8",
+            activebackground=self.theme["primary"],
+            activeforeground="#000",
+            relief="flat",
+            bd=0,
+            padx=5,
+            command=self._toggle_wake_word,
+        )
+        self.btn_wake_word.pack(side="right", padx=2, pady=6)
 
         # Minimize Button
         self.btn_min = tk.Button(
@@ -202,14 +227,13 @@ class FloatingAssistantWidget:
         )
         self.lbl_status.pack(side="left")
 
-        # Quick Action Buttons Bar
+        # Quick Action Buttons Bar (Row 1: Daily Briefing, News, Schedule, Alarms, Mail)
         self.quick_bar = tk.Frame(self.hud_frame, bg=self.theme["bg_dark"])
-        self.quick_bar.pack(fill="x", side="top", padx=10, pady=4)
+        self.quick_bar.pack(fill="x", side="top", padx=10, pady=(3, 1))
 
-        # Dedicated Morning Briefing Button
         self.btn_briefing = tk.Button(
             self.quick_bar,
-            text="🌅 Briefing",
+            text="🌅 Brief",
             font=("Segoe UI", 8, "bold"),
             bg=self.theme["primary_dark"],
             fg="#ffffff",
@@ -217,37 +241,49 @@ class FloatingAssistantWidget:
             activeforeground="#000000",
             relief="flat",
             bd=0,
-            padx=7,
+            padx=6,
             pady=2,
             command=self._trigger_briefing,
         )
         self.btn_briefing.pack(side="left", padx=2)
 
-        # Dedicated Mail Button
-        self.btn_mail = tk.Button(
-            self.quick_bar,
-            text="📬 Mail",
-            font=("Segoe UI", 8),
-            bg=self.theme["bg_card"],
-            fg=self.theme["text"],
-            activebackground=self.theme["primary_dark"],
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            padx=6,
-            pady=2,
-            command=self._check_mail_action,
-        )
-        self.btn_mail.pack(side="left", padx=2)
-
-        actions = [
-            ("📊 Status", "Give me a quick system and battery status update."),
-            ("❤️ Health", "Give me an ergonomics and screen time health update."),
-            ("📸 Screen", "Take a screenshot of my screen."),
+        row1_actions = [
+            ("📰 News", self._fetch_news_action),
+            ("📅 Schedule", self._show_schedule_action),
+            ("⏰ Alarm", self._show_alarms_action),
+            ("📬 Mail", self._check_mail_action),
         ]
-        for label, prompt in actions:
+        for label, cmd in row1_actions:
             btn = tk.Button(
                 self.quick_bar,
+                text=label,
+                font=("Segoe UI", 8),
+                bg=self.theme["bg_card"],
+                fg=self.theme["text"],
+                activebackground=self.theme["primary_dark"],
+                activeforeground="#ffffff",
+                relief="flat",
+                bd=0,
+                padx=6,
+                pady=2,
+                command=cmd,
+            )
+            btn.pack(side="left", padx=2)
+
+        # Quick Action Buttons Bar (Row 2: Idea Vault, Learning Buddy, Night Shift, Status, Screen)
+        self.quick_bar_2 = tk.Frame(self.hud_frame, bg=self.theme["bg_dark"])
+        self.quick_bar_2.pack(fill="x", side="top", padx=10, pady=(1, 3))
+
+        row2_actions = [
+            ("📈 Stocks", lambda: self._show_trader_action("US")),
+            ("💡 Ideas", self._show_ideas_action),
+            ("🎓 Learn", self._show_learn_action),
+            ("🌙 Night", self._show_night_shift_action),
+            ("📸 Screen", lambda: self._send_user_message("Take a screenshot of my screen.")),
+        ]
+        for label, cmd in row2_actions:
+            btn = tk.Button(
+                self.quick_bar_2,
                 text=label,
                 font=("Segoe UI", 8),
                 bg=self.theme["bg_card"],
@@ -256,9 +292,9 @@ class FloatingAssistantWidget:
                 activeforeground="#fff",
                 relief="flat",
                 bd=0,
-                padx=5,
+                padx=6,
                 pady=2,
-                command=lambda p=prompt: self._send_user_message(p),
+                command=cmd,
             )
             btn.pack(side="left", padx=2)
 
@@ -375,6 +411,8 @@ class FloatingAssistantWidget:
         self.lbl_title.config(text=self.theme["title"], bg=self.theme["bg_card"], fg=self.theme["primary"])
         self.status_bar.config(bg=self.theme["bg_dark"])
         self.quick_bar.config(bg=self.theme["bg_dark"])
+        if hasattr(self, "quick_bar_2"):
+            self.quick_bar_2.config(bg=self.theme["bg_dark"])
         self.chat_text.config(bg=self.theme["bg_card"], fg=self.theme["text"])
         self.btn_send.config(bg=self.theme["primary_dark"])
         if hasattr(self, "btn_briefing"):
@@ -670,7 +708,7 @@ class FloatingAssistantWidget:
 
     def _fetch_mail_worker(self):
         try:
-            with httpx.Client(timeout=25.0) as client:
+            with httpx.Client(timeout=60.0) as client:
                 res = client.get(f"{API_BASE_URL}/email/summary?max_count=5")
                 if res.status_code == 200:
                     data = res.json()
@@ -716,6 +754,246 @@ class FloatingAssistantWidget:
         except Exception as e:
             self.root.after(0, lambda: self._append_message("System", f"Failed to execute '{tool_name}': {e}", is_assistant=True))
 
+    # ------------------------------------------------------------------
+    # News, Schedule, Alarms, Ideas, Learning Buddy, Night Shift & Wake Word
+    # ------------------------------------------------------------------
+    def _prefill_input(self, template: str):
+        self.entry_message.delete(0, "end")
+        self.entry_message.insert(0, template)
+        self.entry_message.focus_set()
+
+    def _fetch_news_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self.is_thinking = True
+        self.lbl_status.config(text="● Fetching Latest News...", fg="#f59e0b")
+        self._append_message("System", "📰 Fetching live headlines & current affairs...", is_assistant=True)
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=20.0) as client:
+                    res = client.get(f"{API_BASE_URL}/organizer/news?category=top&max_items=5")
+                    if res.status_code == 200:
+                        data = res.json()
+                        display = data.get("display_text", "No headlines found.")
+                        spoken = data.get("spoken_summary", "")
+                        self.root.after(0, lambda: self._handle_briefing_response("Latest News", display, spoken))
+                    else:
+                        self.root.after(0, lambda: self._handle_briefing_error(res.text))
+            except Exception as e:
+                self.root.after(0, lambda: self._handle_briefing_error(str(e)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_schedule_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self._prefill_input("Add to my schedule today at 10:00 AM: ")
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    res = client.get(f"{API_BASE_URL}/organizer/schedule")
+                    if res.status_code == 200:
+                        data = res.json()
+                        display = data.get("display_text", "")
+                        self.root.after(0, lambda: self._append_message("Rudra", display, is_assistant=True))
+            except Exception as e:
+                self.root.after(0, lambda: self._append_message("System", f"⚠️ Schedule error: {e}", is_assistant=True))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_alarms_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self._prefill_input("Set an alarm for 06:30 AM labeled Morning Wake Up")
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    res = client.get(f"{API_BASE_URL}/organizer/alarms")
+                    if res.status_code == 200:
+                        alarms = res.json().get("alarms", [])
+                        if not alarms:
+                            msg = "⏰ **Active Alarms:** None set yet.\nType or say *'Set an alarm for 06:30 AM'* and I will wake you up with a chime and your morning briefing!"
+                        else:
+                            lines = ["⏰ **YOUR SCHEDULED ALARMS**\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"]
+                            for a in alarms:
+                                state = "🟢 ON" if a.get("enabled") else "⚪ OFF"
+                                lines.append(f"• **{a['time_str']}** — {a['label']} ({a['recurrence']}, {state})")
+                            msg = "\n".join(lines)
+                        self.root.after(0, lambda: self._append_message("Rudra", msg, is_assistant=True))
+            except Exception as e:
+                self.root.after(0, lambda: self._append_message("System", f"⚠️ Alarm error: {e}", is_assistant=True))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_ideas_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self._prefill_input("Save and organize this idea: ")
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    res = client.get(f"{API_BASE_URL}/organizer/ideas")
+                    if res.status_code == 200:
+                        display = res.json().get("display_text", "")
+                        self.root.after(0, lambda: self._append_message("Rudra", display, is_assistant=True))
+            except Exception as e:
+                self.root.after(0, lambda: self._append_message("System", f"⚠️ Ideas error: {e}", is_assistant=True))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_learn_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self._prefill_input("I want to learn about ")
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    res = client.get(f"{API_BASE_URL}/organizer/learn")
+                    if res.status_code == 200:
+                        topics = res.json().get("topics", [])
+                        if not topics:
+                            msg = "🎓 **Learning Buddy Mode:**\nCurious about anything? Just tell me *'I want to learn about [Topic]'* and I'll build a 5-step roadmap and teach you interactively!"
+                        else:
+                            lines = ["🎓 **YOUR LEARNING ROADMAPS**\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"]
+                            for t in topics:
+                                lines.append(f"• **{t['topic']}** *(Module {t['current_module']}/{t['total_modules']} • {t['level'].title()})*")
+                            lines.append("\n*Tell me which topic to continue or ask any question!*")
+                            msg = "\n".join(lines)
+                        self.root.after(0, lambda: self._append_message("Rudra", msg, is_assistant=True))
+            except Exception as e:
+                self.root.after(0, lambda: self._append_message("System", f"⚠️ Learn error: {e}", is_assistant=True))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_night_shift_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self._prefill_input("Queue a night shift task for me: ")
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    res = client.get(f"{API_BASE_URL}/organizer/night-tasks")
+                    if res.status_code == 200:
+                        tasks = res.json().get("tasks", [])
+                        if not tasks:
+                            msg = "🌙 **Night-Shift Autonomous Worker:**\nNo overnight tasks queued yet. Tell me *'Queue a night shift task: research ...'* and I'll prepare a full report for you!"
+                        else:
+                            lines = ["🌙 **NIGHT-SHIFT AUTONOMOUS TASKS**\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"]
+                            for t in tasks[:5]:
+                                badge = "✅ COMPLETED" if t["status"] == "completed" else f"⏳ {t['status'].upper()}"
+                                lines.append(f"**• {t['title']}** [{badge}]")
+                                if t.get("result_summary"):
+                                    lines.append(f"  {t['result_summary'][:260]}...\n")
+                            msg = "\n".join(lines)
+                        self.root.after(0, lambda: self._append_message("Rudra", msg, is_assistant=True))
+            except Exception as e:
+                self.root.after(0, lambda: self._append_message("System", f"⚠️ Night shift error: {e}", is_assistant=True))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_trader_action(self, market: str = "US"):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self._prefill_input("Analyze stock NVDA (or ask: Find top INDIA stocks / Copy Buffett 13F)")
+        self.is_thinking = True
+        self.lbl_status.config(text=f"● Screening {market} Stocks...", fg="#f59e0b")
+        self._append_message("System", f"📈 Running Rudra Trader Screener ({market} Market)...", is_assistant=True)
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=35.0) as client:
+                    res = client.get(f"{API_BASE_URL}/trader/discover?market={market}&top_n=6")
+                    if res.status_code == 200:
+                        data = res.json()
+                        display = data.get("display_text", "")
+                        spoken = data.get("spoken_summary", "")
+                        self.root.after(0, lambda: self._handle_briefing_response("Stock Screener", display, spoken))
+                    else:
+                        self.root.after(0, lambda: self._handle_briefing_error(res.text))
+            except Exception as e:
+                self.root.after(0, lambda: self._handle_briefing_error(str(e)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_buffett_13f_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self.is_thinking = True
+        self.lbl_status.config(text="● Reading SEC EDGAR 13F...", fg="#f59e0b")
+        self._append_message("System", "🏛️ Fetching Berkshire Hathaway (Warren Buffett) latest 13F-HR from SEC EDGAR...", is_assistant=True)
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=45.0) as client:
+                    res = client.get(f"{API_BASE_URL}/trader/copycat?investor=buffett&top_n=5")
+                    if res.status_code == 200:
+                        data = res.json()
+                        display = data.get("display_text", "")
+                        spoken = data.get("spoken_summary", "")
+                        self.root.after(0, lambda: self._handle_briefing_response("13F Copycat", display, spoken))
+                    else:
+                        self.root.after(0, lambda: self._handle_briefing_error(res.text))
+            except Exception as e:
+                self.root.after(0, lambda: self._handle_briefing_error(str(e)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _toggle_wake_word(self):
+        self.wake_word_enabled = not self.wake_word_enabled
+        if self.wake_word_enabled:
+            self.btn_wake_word.config(text="👂 Wake ON", fg="#22c55e")
+            self._append_message(
+                "System",
+                "👂 Hands-Free Wake Word ('Hey Rudra' / 'Rudra') is now ACTIVE. Just call my name anytime!",
+                is_assistant=True,
+            )
+            threading.Thread(target=self._wake_word_loop, daemon=True).start()
+        else:
+            self.btn_wake_word.config(text="👂 Wake OFF", fg="#94a3b8")
+            self._append_message("System", "👂 Hands-Free Wake Word paused.", is_assistant=True)
+
+    def _wake_word_loop(self):
+        """Continuously listens in the background when Wake Word mode is ON for 'Rudra' or 'Hey Rudra'."""
+        while self.wake_word_enabled:
+            if self.is_thinking:
+                time.sleep(1.5)
+                continue
+            try:
+                with httpx.Client(timeout=14.0) as client:
+                    res = client.post(f"{API_BASE_URL}/voice/listen")
+                    if res.status_code == 200:
+                        data = res.json()
+                        text = (data.get("transcription") or "").strip()
+                        lower_t = text.lower()
+                        if any(w in lower_t for w in ["rudra", "jarvis", "wake up", "hey buddy"]):
+                            # Extract command after wake word if spoken in one sentence
+                            cleaned = text
+                            for trig in ["hey rudra", "rudra", "hey jarvis", "jarvis"]:
+                                idx = lower_t.find(trig)
+                                if idx != -1:
+                                    after = text[idx + len(trig):].strip(" ,.!?")
+                                    if len(after) > 3:
+                                        cleaned = after
+                                    else:
+                                        cleaned = ""
+                                    break
+
+                            if cleaned:
+                                self.root.after(0, lambda c=cleaned: self._send_user_message(c))
+                            else:
+                                self._speak_aloud_async("Yes Boss, I am listening. How can I help you?")
+                                self.root.after(0, self._on_mic_click)
+                                time.sleep(6)
+            except Exception:
+                pass
+            time.sleep(1.0)
+
     def _check_backend_status(self):
         seen_alert_ids = set()
         while True:
@@ -735,9 +1013,23 @@ class FloatingAssistantWidget:
                                     seen_alert_ids.add(a_id)
                                     msg = f"🔔 [{a.get('title')}]: {a.get('message')}"
                                     self.root.after(0, lambda m=msg: self._append_message("Rudra (Wellness)", m, is_assistant=True, tag="wellness_alert"))
-                                    # Flash thinking / alert
                                     self.is_thinking = True
                                     self.root.after(3000, lambda: setattr(self, "is_thinking", False))
+
+                        # Check for Alarm Wake-Ups & Completed Night-Shift notifications
+                        org_res = client.get(f"{API_BASE_URL}/organizer/notifications")
+                        if org_res.status_code == 200:
+                            org_alerts = org_res.json()
+                            for oa in org_alerts:
+                                oa_id = oa.get("id")
+                                if oa_id not in seen_alert_ids:
+                                    seen_alert_ids.add(oa_id)
+                                    full_msg = f"{oa.get('title')}\n{oa.get('message')}"
+                                    def _pop_and_show(m=full_msg):
+                                        if not self.is_expanded:
+                                            self._show_hud_mode()
+                                        self._append_message("Rudra (Proactive)", m, is_assistant=True, tag="wellness_alert")
+                                    self.root.after(0, _pop_and_show)
                     else:
                         self.root.after(0, lambda: self.lbl_status.config(text="● Backend Error", fg="#f59e0b"))
             except Exception:
