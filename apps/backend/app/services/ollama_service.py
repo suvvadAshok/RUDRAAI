@@ -82,13 +82,26 @@ class OllamaService:
 
         return self.get_active_model()
 
-    def chat(self, messages: list[dict[str, str]]) -> dict:
+    def unload_model(self, model_name: str) -> None:
+        """Immediately unloads a model from RAM/VRAM by setting keep_alive=0."""
+        try:
+            self.client.generate(model=model_name, prompt="", keep_alive=0)
+            logger.info(f"Unloaded model '{model_name}' from RAM/VRAM.")
+        except Exception as e:
+            logger.debug(f"Model unload skipped for '{model_name}': {e}")
+
+    def chat(self, messages: list[dict[str, str]], num_predict: int = 512) -> dict:
         model = self.get_active_model()
 
         try:
             response = self.client.chat(
                 model=model,
                 messages=messages,
+                options={
+                    "num_ctx": settings.OLLAMA_NUM_CTX,
+                    "num_predict": num_predict,
+                },
+                keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
             )
 
             return {
@@ -116,7 +129,13 @@ class OllamaService:
         image_path: str | None = None,
     ) -> dict:
         vision_model = self.get_vision_model()
-        logger.info(f"Analyzing image with vision model '{vision_model}'.")
+        text_model = self.get_active_model()
+
+        # On 8GB RAM laptops, unload the text model before loading the 3.2GB vision model so both never sit in RAM together
+        if vision_model != text_model:
+            self.unload_model(text_model)
+
+        logger.info(f"Analyzing image with vision model '{vision_model}' (num_ctx={settings.OLLAMA_NUM_CTX}, keep_alive={settings.OLLAMA_VISION_KEEP_ALIVE}).")
 
         # Format messages for vision model
         formatted_messages = []
@@ -140,6 +159,11 @@ class OllamaService:
             response = self.client.chat(
                 model=vision_model,
                 messages=formatted_messages,
+                options={
+                    "num_ctx": settings.OLLAMA_NUM_CTX,
+                    "num_predict": 400,
+                },
+                keep_alive=settings.OLLAMA_VISION_KEEP_ALIVE,
             )
 
             return {

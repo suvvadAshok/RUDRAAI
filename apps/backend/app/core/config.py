@@ -17,6 +17,9 @@ class Settings(BaseSettings):
 
     OLLAMA_TEXT_MODEL: str = "qwen2.5:3b"
     OLLAMA_VISION_MODEL: str = "qwen2.5vl:3b"
+    OLLAMA_NUM_CTX: int = 2048
+    OLLAMA_TEXT_KEEP_ALIVE: str = "3m"
+    OLLAMA_VISION_KEEP_ALIVE: str = "30s"
 
     DATABASE_URL: str = "sqlite:///data/rudra.db"
 

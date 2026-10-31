@@ -2,6 +2,7 @@ import json
 import re
 from typing import Any
 
+from app.core.config import settings
 from app.core.logger import logger
 from app.db.models import Conversation
 from app.db.session import SessionLocal
@@ -64,6 +65,139 @@ class AgentService:
                 pass
         return tools_found
 
+    def _select_relevant_tools_schema(self, user_message: str) -> list[dict[str, Any]]:
+        """Filters the 39 tools down to the most relevant subset so lightweight models (like qwen2.5:3b) execute rapidly and accurately."""
+        msg = user_message.lower()
+        all_schemas = tool_registry.get_ollama_tools_schema()
+        by_name = {s["function"]["name"]: s for s in all_schemas}
+
+        selected = set()
+
+        if any(k in msg for k in ["stock", "invest", "market", "share", "ticker", "buffett", "berkshire", "13f", "pelosi", "congress", "portfolio", "nse", "nifty", "analyze"]):
+            selected.update(["discover_top_stocks", "analyze_stock", "copycat_superinvestor_13f", "track_congress_pelosi_trades", "size_and_risk_check_portfolio"])
+
+        if any(k in msg for k in ["news", "headline", "current affair", "happening", "breaking"]):
+            selected.update(["get_latest_news", "search_web"])
+
+        if any(k in msg for k in ["alarm", "wake", "schedule", "agenda", "plan", "task", "todo", "meeting"]):
+            selected.update(["set_alarm", "list_alarms", "delete_alarm", "add_schedule_item", "get_today_schedule", "complete_schedule_item"])
+
+        if any(k in msg for k in ["idea", "brainstorm", "thought", "vault"]):
+            selected.update(["save_and_organize_idea", "list_ideas"])
+
+        if any(k in msg for k in ["learn", "study", "teach", "curious", "course", "roadmap", "explain"]):
+            selected.update(["learn_topic_with_buddy"])
+
+        if any(k in msg for k in ["night", "overnight", "sleep", "background"]):
+            selected.update(["queue_night_shift_task", "get_night_shift_reports"])
+
+        if any(k in msg for k in ["email", "mail", "gmail", "inbox", "briefing", "morning"]):
+            selected.update(["get_daily_briefing", "check_unread_emails", "get_inbox_summary"])
+
+        if any(k in msg for k in ["remember", "memory", "recall", "my name", "profile", "fact"]):
+            selected.update(["remember_fact", "recall_memory", "get_user_profile"])
+
+        # Always include core laptop OS control tools if few tools matched or OS keywords present
+        if len(selected) < 4 or any(k in msg for k in ["open", "close", "launch", "app", "volume", "brightness", "battery", "cpu", "ram", "system", "health", "file", "folder", "search", "youtube", "google", "play", "pause", "mute"]):
+            selected.update([
+                "get_system_status", "get_health_status", "open_application", "close_application",
+                "set_system_volume", "media_control", "set_screen_brightness",
+                "search_files", "open_folder", "open_url", "search_web",
+            ])
+
+        return [by_name[name] for name in selected if name in by_name]
+
+    def _try_fast_intent_route(self, user_message: str, persona: str) -> tuple[str, list[dict]] | None:
+        """Fast deterministic intent router for lightweight local models (qwen2.5:3b) on complex multi-tool skills."""
+        msg = user_message.strip()
+        lower = msg.lower()
+
+        # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS")
+        m_stock = re.search(r"\b(?:analyze|analyse|check)\s+(?:stock\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
+        if m_stock and m_stock.group(1).lower() not in ("my", "the", "this", "screen", "system", "health", "inbox", "emails"):
+            ticker = m_stock.group(1).upper()
+            res = tool_registry.execute_tool("analyze_stock", {"ticker": ticker})
+            if res.get("success"):
+                data = res["result"]
+                return data.get("display_text", "Done."), [{"tool": "analyze_stock", "arguments": {"ticker": ticker}, "result": f"Analyzed {ticker}"}]
+
+        # 2. Discover / Screen good stocks to invest in
+        if any(k in lower for k in ["good stock", "top stock", "best stock", "stocks to invest", "screen stock", "stock screener", "stocks to watch", "find stock"]):
+            market = "INDIA" if any(w in lower for w in ["india", "indian", "nse", "bse", "nifty"]) else "US"
+            res = tool_registry.execute_tool("discover_top_stocks", {"market": market, "top_n": 6})
+            if res.get("success"):
+                data = res["result"]
+                return data.get("display_text", "Done."), [{"tool": "discover_top_stocks", "arguments": {"market": market}, "result": f"Screened {market} market"}]
+
+        # 3. 13F Superinvestor Copycat
+        if any(k in lower for k in ["buffett", "berkshire", "ackman", "burry", "dalio", "druckenmiller", "pabrai", "13f", "copycat"]):
+            inv = "buffett"
+            for candidate in ["buffett", "ackman", "burry", "dalio", "druckenmiller", "pabrai", "simons", "gates", "marks", "wood", "klarman"]:
+                if candidate in lower:
+                    inv = candidate
+                    break
+            res = tool_registry.execute_tool("copycat_superinvestor_13f", {"investor": inv, "top_n": 5})
+            if res.get("success"):
+                data = res["result"]
+                return data.get("display_text", "Done."), [{"tool": "copycat_superinvestor_13f", "arguments": {"investor": inv}, "result": f"13F loaded for {inv}"}]
+
+        # 4. Pelosi / Congress trades
+        if any(k in lower for k in ["pelosi", "congress trade", "politician trade", "house ptr"]):
+            res = tool_registry.execute_tool("track_congress_pelosi_trades", {"member": "pelosi"})
+            if res.get("success"):
+                data = res["result"]
+                return data.get("display_text", "Done."), [{"tool": "track_congress_pelosi_trades", "arguments": {"member": "pelosi"}, "result": "Fetched PTR index"}]
+
+        # 5. Latest News / Current Affairs
+        if any(k in lower for k in ["latest news", "current affair", "today news", "today's news", "top headlines", "breaking news", "tell me news"]):
+            cat = "top"
+            for c in ["india", "world", "technology", "tech", "business", "science"]:
+                if c in lower:
+                    cat = c
+                    break
+            res = tool_registry.execute_tool("get_latest_news", {"category": cat, "max_items": 5})
+            if res.get("success"):
+                data = res["result"]
+                return data.get("display_text", "Done."), [{"tool": "get_latest_news", "arguments": {"category": cat}, "result": f"Fetched {data.get('count', 0)} headlines"}]
+
+        # 6. Set Alarm
+        m_alarm = re.search(r"(?:set\s+(?:an\s+)?alarm|wake\s+me\s+up)\s+(?:for|at)\s+([0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)?)", lower)
+        if m_alarm:
+            t_str = m_alarm.group(1).strip()
+            res = tool_registry.execute_tool("set_alarm", {"time_str": t_str, "label": "Wake Up & Morning Briefing"})
+            if res.get("success"):
+                data = res["result"]
+                return f"⏰ **{data['message']}**\nI will chime at **{data['alarm']['time_str']}** and read your morning briefing, weather, schedule, and top news!", [{"tool": "set_alarm", "arguments": {"time_str": t_str}, "result": data["message"]}]
+
+        # 7. Save & Organize Idea
+        if lower.startswith("save and organize this idea:") or lower.startswith("save this idea:") or "save idea:" in lower:
+            raw = msg.split(":", 1)[-1].strip() if ":" in msg else msg
+            title = raw[:40]
+            res = tool_registry.execute_tool("save_and_organize_idea", {"title": title, "raw_thought": raw})
+            if res.get("success"):
+                idea = res["result"]["idea"]
+                reply = f"💡 **Idea Saved & Structured: {idea['title']}**\n\n{idea.get('structured_plan', '')}"
+                return reply, [{"tool": "save_and_organize_idea", "arguments": {"title": title}, "result": "Saved to Idea Vault"}]
+
+        # 8. Learning Buddy
+        m_learn = re.search(r"(?:i\s+want\s+to\s+learn|help\s+me\s+learn|teach\s+me)\s+(?:about\s+)?(.+)", msg, re.IGNORECASE)
+        if m_learn:
+            topic = m_learn.group(1).strip(" .?!")
+            res = tool_registry.execute_tool("learn_topic_with_buddy", {"topic": topic})
+            if res.get("success"):
+                data = res["result"]
+                return data.get("display_text", "Done."), [{"tool": "learn_topic_with_buddy", "arguments": {"topic": topic}, "result": f"Roadmap & Lesson for {topic}"}]
+
+        # 9. Queue Night Shift Task
+        if lower.startswith("queue a night shift task") or lower.startswith("queue night shift"):
+            prompt_part = msg.split(":", 1)[-1].strip() if ":" in msg else msg
+            res = tool_registry.execute_tool("queue_night_shift_task", {"title": prompt_part[:45], "prompt": prompt_part, "run_now": True})
+            if res.get("success"):
+                data = res["result"]
+                return f"🌙 **{data['message']}**\nI am researching and preparing your report in the background right now.", [{"tool": "queue_night_shift_task", "arguments": {"title": prompt_part[:45]}, "result": "Queued & Running"}]
+
+        return None
+
     def run_agent(
         self,
         user_message: str,
@@ -75,7 +209,7 @@ class AgentService:
         memory_context = memory_service.get_context_injection_string()
         system_prompt = base_prompt + ("\n" + memory_context if memory_context else "")
         active_model = self.ollama.get_active_model()
-        tools_schema = tool_registry.get_ollama_tools_schema()
+        tools_schema = self._select_relevant_tools_schema(user_message)
 
         with SessionLocal() as db:
             conv_service, msg_service = self._get_services(db)
@@ -109,7 +243,23 @@ class AgentService:
 
             executed_tools_log = []
 
-            # 4. Check for Direct Screen Vision Intent
+            # 4. Check for Fast Deterministic Intent Route (News, Stocks, Alarms, Ideas, Learning, Night Shift)
+            fast_route = self._try_fast_intent_route(user_message, persona)
+            if fast_route:
+                final_content, executed_tools_log = fast_route
+                msg_service.create_message(
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    content=final_content,
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "response": final_content,
+                    "tools_executed": executed_tools_log,
+                    "model": active_model,
+                }
+
+            # 5. Check for Direct Screen Vision Intent
             screen_keywords = [
                 "what i'm looking", "what am i looking", "what's on my screen",
                 "what is on my screen", "look at my screen", "look at the screen",
@@ -155,11 +305,13 @@ class AgentService:
             while iteration < max_iterations:
                 iteration += 1
                 try:
-                    logger.info(f"Agent turn {iteration} sending to Ollama model '{active_model}' with {len(tools_schema)} tools.")
+                    logger.info(f"Agent turn {iteration} sending to Ollama model '{active_model}' with {len(tools_schema)} tools (num_ctx={settings.OLLAMA_NUM_CTX}).")
                     response = self.ollama.client.chat(
                         model=active_model,
                         messages=messages,
                         tools=tools_schema,
+                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 512},
+                        keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
                     )
                 except Exception as e:
                     logger.warning(f"Ollama native tool calling failed: {e}. Retrying without tools parameter.")
@@ -167,6 +319,8 @@ class AgentService:
                     response = self.ollama.client.chat(
                         model=active_model,
                         messages=messages,
+                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 512},
+                        keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
                     )
 
                 response_message = response.get("message", {})
@@ -227,6 +381,8 @@ class AgentService:
                     summary_resp = self.ollama.client.chat(
                         model=active_model,
                         messages=messages,
+                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 400},
+                        keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
                     )
                     final_content = summary_resp.get("message", {}).get("content", "I have executed the requested operations for you.")
                 except Exception:

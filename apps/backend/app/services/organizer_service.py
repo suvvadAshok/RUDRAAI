@@ -334,6 +334,8 @@ class OrganizerService:
             res = ollama_service.client.chat(
                 model=active_model,
                 messages=[{"role": "user", "content": prompt}],
+                options={"num_ctx": 2048, "num_predict": 350},
+                keep_alive="3m",
             )
             reply = res.get("message", {}).get("content", "").strip()
             if reply:
@@ -453,6 +455,8 @@ class OrganizerService:
             res = ollama_service.client.chat(
                 model=active_model,
                 messages=[{"role": "user", "content": prompt}],
+                options={"num_ctx": 2048, "num_predict": 300},
+                keep_alive="3m",
             )
             text = res.get("message", {}).get("content", "").strip()
             if text:
@@ -488,6 +492,8 @@ class OrganizerService:
             res = ollama_service.client.chat(
                 model=active_model,
                 messages=[{"role": "user", "content": prompt}],
+                options={"num_ctx": 2048, "num_predict": 300},
+                keep_alive="3m",
             )
             text = res.get("message", {}).get("content", "").strip()
             if text:
@@ -603,6 +609,8 @@ class OrganizerService:
             res = ollama_service.client.chat(
                 model=active_model,
                 messages=[{"role": "user", "content": full_prompt}],
+                options={"num_ctx": 2048, "num_predict": 600},
+                keep_alive="1m",
             )
             result_text = res.get("message", {}).get("content", "").strip()
             if not result_text:
