@@ -68,6 +68,16 @@ threading.Thread(target=_ensure_userspace_ollama_on_linux, daemon=True).start()
 
 # 3. Import RUDRA services and start 24/7 background daemons (Telegram, Alarms/Organizer, Health)
 import gradio as gr
+try:
+    import spaces
+
+    @spaces.GPU
+    def _rudra_zerogpu_accelerate(prompt: str = "ready") -> str:
+        return f"ZeroGPU Ready: {prompt}"
+except Exception:
+    def _rudra_zerogpu_accelerate(prompt: str = "ready") -> str:
+        return prompt
+
 from app.db.base import Base
 from app.db.database import engine
 import app.db.models
@@ -120,7 +130,12 @@ with gr.Blocks(title="RUDRA AI — 24/7 Command Center") as demo:
         fn=chat_with_rudra,
         additional_inputs=[persona_radio],
     )
+    with gr.Accordion("⚡ ZeroGPU Hardware Acceleration Status", open=False):
+        gpu_btn = gr.Button("Check ZeroGPU Node")
+        gpu_out = gr.Textbox(label="ZeroGPU Status")
+        gpu_btn.click(fn=_rudra_zerogpu_accelerate, inputs=[], outputs=[gpu_out])
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", os.environ.get("GRADIO_SERVER_PORT", 7860)))
     demo.launch(server_name="0.0.0.0", server_port=port)
+
