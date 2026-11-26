@@ -20,13 +20,35 @@ NIGHT_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def normalize_time_24h(raw_time: str) -> str:
-    """Converts strings like '6:30 AM', '07:15', '9pm', '18:45' into 'HH:MM' 24h format."""
-    s = raw_time.strip().upper()
-    is_pm = "PM" in s
-    is_am = "AM" in s
-    clean = re.sub(r"[^0-9:]", "", s)
+    """Converts strings like '6:30 AM', '07:15', 'after 10min', 'in 5 minutes', '1 hour' into 'HH:MM' 24h format."""
+    s = raw_time.strip().lower()
+    now = datetime.datetime.now()
+
+    # 1. Check relative duration first (e.g., "after 10min", "in 5 minutes", "10 mins", "2 hours", "1h 30m")
+    rel_hours = 0
+    rel_mins = 0
+    m_hr = re.search(r"(\d+)\s*(?:hour|hr|hrs|h)\b", s)
+    m_min = re.search(r"(\d+)\s*(?:minute|minutes|min|mins|m)\b", s)
+    if m_hr or m_min or any(w in s for w in ["after", "in ", "from now", "later"]):
+        if m_hr:
+            rel_hours = int(m_hr.group(1))
+        if m_min:
+            rel_mins = int(m_min.group(1))
+        if not m_hr and not m_min:
+            m_any = re.search(r"(\d+)", s)
+            if m_any:
+                rel_mins = int(m_any.group(1))
+        if rel_hours > 0 or rel_mins > 0:
+            target = now + datetime.timedelta(hours=rel_hours, minutes=rel_mins)
+            return target.strftime("%H:%M")
+
+    # 2. Absolute time (e.g., "6:30 AM", "07:15", "9pm", "18:45")
+    s_up = raw_time.strip().upper()
+    is_pm = "PM" in s_up
+    is_am = "AM" in s_up
+    clean = re.sub(r"[^0-9:]", "", s_up)
     if not clean:
-        return "07:00"
+        return (now + datetime.timedelta(minutes=5)).strftime("%H:%M")
 
     if ":" in clean:
         parts = clean.split(":")
@@ -83,6 +105,11 @@ class OrganizerService:
             "category": category,
             "timestamp": datetime.datetime.now().isoformat(),
         })
+        try:
+            from app.services.telegram_service import telegram_service
+            telegram_service.send_push_notification(title=title, message=message)
+        except Exception:
+            pass
 
     def _play_alarm_chime(self):
         """Plays an energetic multi-tone wake-up chime on Windows."""
@@ -123,7 +150,7 @@ class OrganizerService:
                 .all()
             )
             for alarm in due_alarms:
-                if alarm.last_triggered_date == today_str:
+                if alarm.recurrence == "daily" and alarm.last_triggered_date == today_str:
                     continue
 
                 # Mark triggered today
@@ -137,7 +164,18 @@ class OrganizerService:
 
     def _trigger_wake_up_routine(self, label: str, include_briefing: bool = True):
         self._play_alarm_chime()
-        now_str = datetime.datetime.now().strftime("%I:%M %p")
+        now_dt = datetime.datetime.now()
+        now_str = now_dt.strftime("%I:%M %p")
+        hour = now_dt.hour
+        if 5 <= hour < 12:
+            period_greeting = "Good morning"
+            period_label = "Morning"
+        elif 12 <= hour < 17:
+            period_greeting = "Good afternoon"
+            period_label = "Afternoon"
+        else:
+            period_greeting = "Good evening"
+            period_label = "Evening"
 
         # Gather today's schedule, night tasks, and top headline
         schedule_data = self.get_today_schedule()
@@ -160,21 +198,22 @@ class OrganizerService:
             news = news_service.fetch_news(category="top", max_items=2)
             if news.get("headlines"):
                 top_title = news["headlines"][0]["title"]
-                news_snippet = f"Top headline this morning: {top_title}."
+                news_snippet = f"Top headline right now: {top_title}."
 
         speech = (
-            f"Good morning Sir! It is {now_str}. Your alarm '{label}' is ringing. "
-            f"Time to wake up and seize the day! {schedule_line} {night_line} {news_snippet}"
+            f"{period_greeting} Sir! It is {now_str}. Your alarm '{label}' is ringing. "
+            f"{schedule_line} {night_line} {news_snippet}"
         )
         display_msg = (
             f"⏰ **ALARM TRIGGERED: {label.upper()} ({now_str})**\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"• **Greeting:** {period_greeting}, Sir!\n"
             f"• **Schedule Today:** {schedule_line}\n"
             + (f"• **Night Shift Ready:** {night_line}\n" if night_line else "")
-            + (f"• **Morning Headline:** {news_snippet}\n" if news_snippet else "")
+            + (f"• **{period_label} Headline:** {news_snippet}\n" if news_snippet else "")
         )
 
-        self._push_notification(title=f"⏰ Wake Up: {label}", message=display_msg, category="alarm")
+        self._push_notification(title=f"⏰ Alarm ({now_str}): {label}", message=display_msg, category="alarm")
         voice_service.speak(speech, persona=self._persona)
 
     # ------------------------------------------------------------------
@@ -183,7 +222,7 @@ class OrganizerService:
     def create_alarm(
         self,
         time_str: str,
-        label: str = "Morning Wake Up",
+        label: str = "Reminder Alarm",
         recurrence: str = "daily",
         wake_up_briefing: bool = True,
     ) -> dict[str, Any]:

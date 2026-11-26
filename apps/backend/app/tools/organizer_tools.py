@@ -13,11 +13,11 @@ def get_latest_news(category: str = "top", query: str | None = None, max_items: 
 
 @tool_registry.register(
     name="set_alarm",
-    description="Sets a wake-up or reminder alarm for the user (e.g., time_str='06:30' or '6:30 AM', label='Wake up & Morning Briefing'). Rings with a chime and speaks the morning briefing when due.",
+    description="Sets an alarm or timer for the user (e.g., time_str='06:30', '6:30 AM', or 'after 5 minutes', label='Reminder'). Rings with a chime and speaks the briefing when due.",
 )
 def set_alarm(
     time_str: str,
-    label: str = "Morning Wake Up",
+    label: str = "Reminder Alarm",
     recurrence: str = "daily",
     wake_up_briefing: bool = True,
 ) -> dict:

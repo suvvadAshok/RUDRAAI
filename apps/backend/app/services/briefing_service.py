@@ -273,8 +273,8 @@ class BriefingService:
                 email_prompt_line = f"- Unread Emails: {unread_count} pending\n" if inbox_data.configured else ""
                 prompt = (
                     f"You are J.A.R.V.I.S. from Iron Man speaking to Tony Stark.\n"
-                    f"Produce an ultra-concise spoken morning brief (maximum 3 sentences) based on:\n"
-                    f"- Time: {time_str}\n"
+                    f"Produce an ultra-concise spoken {period.lower()} brief (maximum 3 sentences) starting with 'Good {period.lower()}, Sir' based on:\n"
+                    f"- Current Time: {time_str} ({period})\n"
                     f"- Weather: {weather['condition']}, {weather['temp_c']}°C in {weather['city']}\n"
                     f"{email_prompt_line}"
                     f"- Battery: {system['battery_percent']}%\n"
@@ -282,8 +282,8 @@ class BriefingService:
                     f"Address him as 'Sir'. No emojis, no markdown, just clean natural spoken dialogue."
                 ) if persona == "jarvis" else (
                     f"You are a loving AI companion speaking to your partner.\n"
-                    f"Produce a sweet, caring spoken morning greeting (maximum 3 sentences) based on:\n"
-                    f"- Time: {time_str}\n"
+                    f"Produce a sweet, caring spoken {period.lower()} greeting (maximum 3 sentences) starting with 'Good {period.lower()}' based on:\n"
+                    f"- Current Time: {time_str} ({period})\n"
                     f"- Weather: {weather['condition']}, {weather['temp_c']}°C in {weather['city']}\n"
                     f"{email_prompt_line}"
                     f"- Battery: {system['battery_percent']}%\n"

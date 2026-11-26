@@ -119,6 +119,7 @@ class FloatingAssistantWidget:
         self.context_menu.add_command(label="🇮🇳 Top Stocks Screener (India NSE)", command=lambda: self._show_trader_action("INDIA"))
         self.context_menu.add_command(label="🏛️ Copy Buffett 13F Portfolio", command=self._show_buffett_13f_action)
         self.context_menu.add_command(label="🌙 Night-Shift Worker", command=self._show_night_shift_action)
+        self.context_menu.add_command(label="📱 Connect Phone (Telegram Bot)", command=self._show_telegram_action)
         self.context_menu.add_command(label="👂 Toggle 'Hey Rudra' Wake Word", command=self._toggle_wake_word)
         self.context_menu.add_command(label="📬 Check Unread Emails", command=self._check_mail_action)
         self.context_menu.add_command(label="🔄 Toggle Persona (Jarvis/Companion)", command=self._toggle_persona)
@@ -941,6 +942,37 @@ class FloatingAssistantWidget:
                         self.root.after(0, lambda: self._handle_briefing_error(res.text))
             except Exception as e:
                 self.root.after(0, lambda: self._handle_briefing_error(str(e)))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_telegram_action(self):
+        if not self.is_expanded:
+            self._show_hud_mode()
+        self._prefill_input("Connect Telegram token: PASTE_YOUR_BOTFATHER_TOKEN_HERE")
+
+        def _worker():
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    res = client.get(f"{API_BASE_URL}/telegram/status")
+                    if res.status_code == 200:
+                        data = res.json()
+                        if data.get("configured") and data.get("bot_username"):
+                            msg = (
+                                f"📱 **Telegram Phone Bridge: ONLINE (`@{data['bot_username']}`)**\n"
+                                f"Open Telegram on your phone, search `@{data['bot_username']}`, and tap **/start** to access RUDRA from anywhere!"
+                            )
+                        else:
+                            msg = (
+                                "📱 **Connect RUDRA to Your Phone via Telegram (60-Second Setup):**\n"
+                                "1. Open Telegram on your phone and search **`@BotFather`**\n"
+                                "2. Send `/newbot`, give it a name (e.g. `My Rudra AI`) and username (e.g. `suvva_rudra_bot`)\n"
+                                "3. Copy the HTTP API Token (`123456:ABC...`) and either:\n"
+                                "   • Paste it in the input box below (`Connect Telegram token: YOUR_TOKEN`) and hit Send, OR\n"
+                                "   • Add `TELEGRAM_BOT_TOKEN=YOUR_TOKEN` to `apps/backend/.env`"
+                            )
+                        self.root.after(0, lambda: self._append_message("Rudra", msg, is_assistant=True))
+            except Exception as e:
+                self.root.after(0, lambda: self._append_message("System", f"⚠️ Telegram check error: {e}", is_assistant=True))
 
         threading.Thread(target=_worker, daemon=True).start()
 

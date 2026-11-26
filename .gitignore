@@ -1,0 +1,56 @@
+# ==========================
+# Environment Variables (All .env files)
+# ==========================
+.env
+*.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# ==========================
+# Python & Virtual Environments
+# ==========================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+**/.venv/
+**/venv/
+
+# ==========================
+# Local Data, Databases & Tools
+# ==========================
+*.db
+*.sqlite3
+chroma/
+data/
+apps/backend/data/
+
+# ==========================
+# Logs, Coverage & Build
+# ==========================
+*.log
+.coverage
+htmlcov/
+dist/
+build/
+node_modules/
+src-tauri/target/
+
+# ==========================
+# OS & IDE
+# ==========================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+

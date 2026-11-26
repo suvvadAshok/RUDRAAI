@@ -209,5 +209,52 @@ class VoiceService:
             stt_available=self.whisper_model is not None or True,
         )
 
+    @staticmethod
+    def clean_text_for_speech(text: str) -> str:
+        """Strips markdown symbols, tool badges, URLs, and emojis for smooth natural TTS speech."""
+        import re
+        if not text:
+            return "Done."
+        cleaned = re.sub(r"⚙️\s*_Executed.*?_\n*", "", text)
+        cleaned = re.sub(r"https?://\S+", "", cleaned)
+        cleaned = re.sub(r"[*_`#~>|━─•]", " ", cleaned)
+        cleaned = re.sub(r"[^\x00-\x7F°%]+", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        return cleaned[:900] or "Done."
+
+    def synthesize_to_wav(
+        self,
+        text: str,
+        persona: Literal["jarvis", "companion"] = "jarvis",
+    ) -> str | None:
+        """Synthesizes speech into a temporary WAV file for sending to the user's phone on Telegram."""
+        import tempfile
+        spoken_text = self.clean_text_for_speech(text)
+        if not spoken_text:
+            return None
+        try:
+            import comtypes
+            comtypes.CoInitialize()
+        except Exception:
+            pass
+        try:
+            import pyttsx3
+            fd, wav_path = tempfile.mkstemp(suffix=".wav")
+            os.close(fd)
+            engine = pyttsx3.init()
+            voice_id = self.companion_voice_id if persona == "companion" else self.jarvis_voice_id
+            if voice_id:
+                engine.setProperty("voice", voice_id)
+            engine.setProperty("rate", 165 if persona == "companion" else 180)
+            engine.setProperty("volume", 1.0)
+            engine.save_to_file(spoken_text, wav_path)
+            engine.runAndWait()
+            engine.stop()
+            if os.path.isfile(wav_path) and os.path.getsize(wav_path) > 100:
+                return wav_path
+        except Exception as e:
+            logger.warning(f"TTS file synthesis error: {e}")
+        return None
+
 
 voice_service = VoiceService()

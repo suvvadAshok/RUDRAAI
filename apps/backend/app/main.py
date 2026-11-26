@@ -12,6 +12,8 @@ from app.api.v1.briefing import router as briefing_router
 from app.api.v1.email import router as email_router
 from app.api.v1.organizer import router as organizer_router
 from app.api.v1.trader import router as trader_router
+from app.api.v1.telegram import router as telegram_router
+from app.api.v1.phone import router as phone_router
 from app.core.config import settings
 from app.exceptions.handlers import register_exception_handlers
 from app.middleware.logging import logging_middleware
@@ -19,6 +21,7 @@ from app.db.database import engine
 from app.db.base import Base
 from app.services.health_monitor_service import health_monitor_service
 from app.services.organizer_service import organizer_service
+from app.services.telegram_service import telegram_service
 import app.db.models
 import app.tools
 
@@ -28,11 +31,13 @@ Base.metadata.create_all(bind=engine)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Start health monitor & organizer/alarm/night-shift daemons
+    # Startup: Start health monitor, organizer/alarm/night-shift, & Telegram phone bridge daemons
     health_monitor_service.start_daemon()
     organizer_service.start_daemon()
+    telegram_service.start_daemon()
     yield
     # Shutdown: Stop daemons
+    telegram_service.stop_daemon()
     organizer_service.stop_daemon()
     health_monitor_service.stop_daemon()
 
@@ -124,5 +129,15 @@ app.include_router(
 
 app.include_router(
     trader_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    telegram_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    phone_router,
     prefix=settings.API_V1_PREFIX,
 )

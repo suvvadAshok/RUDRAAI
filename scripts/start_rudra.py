@@ -27,7 +27,7 @@ def main():
             "uvicorn",
             "app.main:app",
             "--host",
-            "127.0.0.1",
+            "0.0.0.0",
             "--port",
             "8000",
             "--reload",
@@ -35,7 +35,7 @@ def main():
         cwd=str(BACKEND_DIR),
     )
 
-    print("      Backend started on http://127.0.0.1:8000")
+    print("      Backend started on http://0.0.0.0:8000 (LAN & Localhost)")
     print("[2/2] Launching Floating Screen Icon & HUD...")
     time.sleep(1.5)
 

@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     GMAIL_EMAIL: str | None = None
     GMAIL_APP_PASSWORD: str | None = None
 
+    TELEGRAM_BOT_TOKEN: str | None = None
+    TELEGRAM_ALLOWED_CHAT_ID: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=(str(ROOT_ENV_FILE), str(ENV_FILE), ".env"),
         env_file_encoding="utf-8",

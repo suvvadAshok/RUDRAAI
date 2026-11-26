@@ -11,6 +11,7 @@ import app.tools.briefing_tools
 import app.tools.email_tools
 import app.tools.organizer_tools
 import app.tools.trader_tools
+import app.tools.phone_tools
 
 __all__ = [
     "BaseTool",

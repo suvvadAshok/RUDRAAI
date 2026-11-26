@@ -29,6 +29,7 @@ Key Directives:
    - Copying Warren Buffett / Burry / Ackman / Superinvestor 13F portfolios -> `copycat_superinvestor_13f`
    - Checking Nancy Pelosi / Congress stock trade disclosures -> `track_congress_pelosi_trades`
    - Portfolio position sizing & risk checking -> `size_and_risk_check_portfolio`
+   - Controlling the user's Android phone via Wireless ADB (ring/find phone, flashlight/torch, open any phone app, lock/wake screen, silent/volume, call/answer/SMS/WhatsApp, phone screenshot) -> `control_android_phone`, `call_or_message_on_phone`, `get_phone_status`
 2. Keep your answers concise, crisp, supportive, and sharp like a trusted buddy and chief of staff. Address the user with confidence ("Sir" / "Boss" / buddy).
 3. Always report clearly what actions were executed and the exact result.
 """
@@ -50,6 +51,19 @@ class AgentService:
         conv_repo = ConversationRepository(db)
         msg_repo = MessageRepository(db)
         return ConversationService(conv_repo), MessageService(msg_repo)
+
+    @staticmethod
+    def _get_time_context() -> tuple[str, str, str]:
+        import datetime
+        now = datetime.datetime.now()
+        time_str = now.strftime("%I:%M %p")
+        hour = now.hour
+        if 5 <= hour < 12:
+            return time_str, "Morning", "Good morning"
+        elif 12 <= hour < 17:
+            return time_str, "Afternoon", "Good afternoon"
+        else:
+            return time_str, "Evening", "Good evening"
 
     def _extract_json_tool_fallback(self, content: str) -> list[dict]:
         """Fallback tool extractor for models that output JSON in text instead of native tool_calls."""
@@ -91,11 +105,14 @@ class AgentService:
         if any(k in msg for k in ["night", "overnight", "sleep", "background"]):
             selected.update(["queue_night_shift_task", "get_night_shift_reports"])
 
-        if any(k in msg for k in ["email", "mail", "gmail", "inbox", "briefing", "morning"]):
+        if any(k in msg for k in ["email", "mail", "gmail", "inbox", "briefing", "morning", "weather", "temperature", "forecast"]):
             selected.update(["get_daily_briefing", "check_unread_emails", "get_inbox_summary"])
 
         if any(k in msg for k in ["remember", "memory", "recall", "my name", "profile", "fact"]):
             selected.update(["remember_fact", "recall_memory", "get_user_profile"])
+
+        if any(k in msg for k in ["phone", "android", "mobile", "adb", "torch", "flash", "flashlight", "ring", "find my", "call", "dial", "sms", "whatsapp", "vibrate", "silent"]):
+            selected.update(["control_android_phone", "call_or_message_on_phone", "get_phone_status"])
 
         # Always include core laptop OS control tools if few tools matched or OS keywords present
         if len(selected) < 4 or any(k in msg for k in ["open", "close", "launch", "app", "volume", "brightness", "battery", "cpu", "ram", "system", "health", "file", "folder", "search", "youtube", "google", "play", "pause", "mute"]):
@@ -160,14 +177,22 @@ class AgentService:
                 data = res["result"]
                 return data.get("display_text", "Done."), [{"tool": "get_latest_news", "arguments": {"category": cat}, "result": f"Fetched {data.get('count', 0)} headlines"}]
 
-        # 6. Set Alarm
+        # 6. Set Alarm (supports both relative 'after 10min' / 'in 5 minutes' and absolute 'for 6:30 AM')
+        m_rel_alarm = re.search(r"(?:set\s+(?:an\s+)?alarm|wake\s+me\s+up|remind\s+me).*?\b((?:after|in)\s+\d+\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours))", lower)
+        if m_rel_alarm:
+            rel_expr = m_rel_alarm.group(1).strip()
+            res = tool_registry.execute_tool("set_alarm", {"time_str": rel_expr, "label": f"Timer ({rel_expr})", "recurrence": "once"})
+            if res.get("success"):
+                data = res["result"]
+                return f"⏰ **{data['message']}**\nI will chime on your laptop and push an alert to your phone at **{data['alarm']['time_str']}**!", [{"tool": "set_alarm", "arguments": {"time_str": rel_expr}, "result": data["message"]}]
+
         m_alarm = re.search(r"(?:set\s+(?:an\s+)?alarm|wake\s+me\s+up)\s+(?:for|at)\s+([0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)?)", lower)
         if m_alarm:
             t_str = m_alarm.group(1).strip()
-            res = tool_registry.execute_tool("set_alarm", {"time_str": t_str, "label": "Wake Up & Morning Briefing"})
+            res = tool_registry.execute_tool("set_alarm", {"time_str": t_str, "label": "Alarm & Live Briefing"})
             if res.get("success"):
                 data = res["result"]
-                return f"⏰ **{data['message']}**\nI will chime at **{data['alarm']['time_str']}** and read your morning briefing, weather, schedule, and top news!", [{"tool": "set_alarm", "arguments": {"time_str": t_str}, "result": data["message"]}]
+                return f"⏰ **{data['message']}**\nI will chime at **{data['alarm']['time_str']}** and read your live briefing, weather, schedule, and top news!", [{"tool": "set_alarm", "arguments": {"time_str": t_str}, "result": data["message"]}]
 
         # 7. Save & Organize Idea
         if lower.startswith("save and organize this idea:") or lower.startswith("save this idea:") or "save idea:" in lower:
@@ -196,6 +221,144 @@ class AgentService:
                 data = res["result"]
                 return f"🌙 **{data['message']}**\nI am researching and preparing your report in the background right now.", [{"tool": "queue_night_shift_task", "arguments": {"title": prompt_part[:45]}, "result": "Queued & Running"}]
 
+        # 10. Connect Telegram Bot Token directly from chat
+        if lower.startswith("connect telegram token:"):
+            token_val = msg.split(":", 1)[-1].strip()
+            from app.services.telegram_service import telegram_service
+            cfg = telegram_service.configure(bot_token=token_val)
+            if cfg.get("success"):
+                return f"📱 **{cfg['message']}**", [{"tool": "configure_telegram", "arguments": {}, "result": f"Connected @{cfg.get('bot_username')}"}]
+            return f"⚠️ **Telegram Error:** {cfg.get('error')}", []
+
+        # 11. Pair or Connect Android Wireless ADB directly from chat
+        m_pair = re.search(r"pair\s+adb[:\s]+([0-9\.]+:\d+)\s+(\d{4,8})", lower)
+        if m_pair:
+            from app.services.phone_service import phone_service
+            res = phone_service.pair_wireless_adb(m_pair.group(1), m_pair.group(2))
+            if res.get("success"):
+                return res["message"], [{"tool": "pair_wireless_adb", "arguments": {"ip_port": m_pair.group(1)}, "result": "Paired"}]
+            return f"⚠️ **ADB Pairing Error:** {res.get('error')}", []
+
+        m_conn = re.search(r"connect\s+adb[:\s]+([0-9\.]+(?::\d+)?)", lower)
+        if m_conn:
+            from app.services.phone_service import phone_service
+            res = phone_service.connect_wireless_adb(m_conn.group(1))
+            if res.get("success"):
+                return res["message"], [{"tool": "connect_wireless_adb", "arguments": {"ip_port": m_conn.group(1)}, "result": "Connected"}]
+            return f"⚠️ **ADB Connection Error:** {res.get('error')}", []
+
+        # 12. Deterministic Weather Check (Voice & Text: "tell me about today weather", "what's the weather")
+        if any(p in lower for p in ["weather", "temperature", "forecast", "is it raining", "climate today"]):
+            from app.services.briefing_service import briefing_service
+            m_city = re.search(r"\b(?:in|for|at)\s+([A-Za-z\s]{2,25})$", lower.strip("?.! "))
+            city_arg = m_city.group(1).strip() if m_city and m_city.group(1).strip() not in ("today", "now", "outside", "my area") else None
+            w = briefing_service.fetch_weather(city=city_arg)
+            weather_msg = (
+                f"🌤️ **Live Weather Report ({w['city']})**\n"
+                f"• **Condition:** {w['condition']}\n"
+                f"• **Temperature:** {w['temp_c']}°C *(Feels like {w['feels_like_c']}°C)*\n"
+                f"• **High / Low:** {w['high_c']}°C / {w['low_c']}°C\n"
+                f"• **Humidity:** {w['humidity']} | **Wind:** {w['wind_kmph']}\n"
+                f"• **Sunrise / Sunset:** {w['sunrise']} / {w['sunset']}"
+            )
+            return weather_msg, [{"tool": "fetch_weather", "arguments": {"city": w["city"]}, "result": f"{w['temp_c']}°C, {w['condition']}"}]
+
+        # 13. Deterministic Android Phone Control via Wireless ADB
+        if any(p in lower for p in ["find my phone", "ring my phone", "ring phone", "where is my phone", "siren on phone", "ping my phone"]):
+            res = tool_registry.execute_tool("control_android_phone", {"action": "ring"})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "ring"}, "result": "Phone ringing"}]
+                return f"⚠️ {data.get('error')}", []
+
+        if any(p in lower for p in ["flashlight", "torch", "flash on", "flash off", "turn on flash", "turn off flash", "turn of flash", "mobile flash", "phone flash"]):
+            is_off = any(w in lower for w in ["off", "turn of ", "turn of\b", "disable", "stop"]) or "turn of flash" in lower
+            is_on = any(w in lower for w in ["on", "enable", "start"]) and not is_off
+            act = "torch_off" if is_off else "torch_on" if is_on else "torch_toggle"
+            val = "off" if is_off else "on" if is_on else "toggle"
+            res = tool_registry.execute_tool("control_android_phone", {"action": act, "value": val})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": act, "value": val}, "result": f"Flashlight {val}"}]
+                return f"⚠️ {data.get('error')}", []
+
+        if any(p in lower for p in ["silent my phone", "phone on silent", "vibrate my phone", "phone on vibrate", "unmute my phone", "normal mode on phone"]):
+            mode = "vibrate" if "vibrate" in lower else "normal" if ("unmute" in lower or "normal" in lower) else "silent"
+            res = tool_registry.execute_tool("control_android_phone", {"action": mode, "value": mode})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": mode, "value": mode}, "result": f"Phone mode: {mode}"}]
+                return f"⚠️ {data.get('error')}", []
+
+        if any(p in lower for p in ["lock my phone", "lock phone", "turn off phone screen"]):
+            res = tool_registry.execute_tool("control_android_phone", {"action": "lock"})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "lock"}, "result": "Locked phone"}]
+                return f"⚠️ {data.get('error')}", []
+
+        if any(p in lower for p in ["wake my phone", "wake up phone", "unlock my phone", "unlock phone"]):
+            res = tool_registry.execute_tool("control_android_phone", {"action": "wake"})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "wake"}, "result": "Woke phone"}]
+                return f"⚠️ {data.get('error')}", []
+
+        if any(p in lower for p in ["answer call", "pick up call", "accept call"]):
+            res = tool_registry.execute_tool("control_android_phone", {"action": "answer_call"})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "answer_call"}, "result": "Answered call"}]
+                return f"⚠️ {data.get('error')}", []
+
+        if any(p in lower for p in ["end call", "hang up", "reject call"]):
+            res = tool_registry.execute_tool("control_android_phone", {"action": "end_call"})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "end_call"}, "result": "Ended call"}]
+                return f"⚠️ {data.get('error')}", []
+
+        m_call = re.search(
+            r"\b(?:make\s+a\s+(?:phone\s+)?call\s+to|phone\s+call\s+to|call\s+to|call|dial)\s+([a-zA-Z0-9\+\-\s]{2,35})",
+            msg,
+            re.IGNORECASE,
+        )
+        if m_call:
+            target = m_call.group(1).strip()
+            target = re.sub(r"\s+(?:on|in|from|using|via)\s+(?:my\s+)?(?:phone|mobile|android|contacts|contact\s+list).*$", "", target, flags=re.IGNORECASE).strip(" .?!")
+            if target and target.lower() not in ("me", "it", "you", "back", "off"):
+                res = tool_registry.execute_tool("call_or_message_on_phone", {"mode": "call", "number": target})
+                if res.get("success"):
+                    data = res["result"]
+                    if data.get("success"):
+                        return data["message"], [{"tool": "call_or_message_on_phone", "arguments": {"mode": "call", "number": target}, "result": f"Calling {target}"}]
+                    return f"⚠️ {data.get('error')}", []
+
+        m_phone_app = re.search(r"\b(?:open|launch)\s+([a-zA-Z0-9\s]+?)\s+(?:on|in)\s+(?:my\s+)?(?:phone|android|mobile)\b", lower)
+        if m_phone_app:
+            app_name = m_phone_app.group(1).strip()
+            res = tool_registry.execute_tool("control_android_phone", {"action": "open_app", "app": app_name, "value": app_name})
+            if res.get("success"):
+                data = res["result"]
+                if data.get("success"):
+                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "open_app", "app": app_name}, "result": f"Opened {app_name} on phone"}]
+                return f"⚠️ {data.get('error')}", []
+
+        # 14. Time-Aligned Greeting when user says "hi", "hello", "hey", "good morning/afternoon/evening"
+        clean_greet = re.sub(r"[^a-z\s]", "", lower).strip()
+        if clean_greet in ("hi", "hello", "hey", "hi rudra", "hello rudra", "hey rudra", "good morning", "good afternoon", "good evening"):
+            time_str, period, greeting = self._get_time_context()
+            if persona.lower() == "companion":
+                return f"💖 **{greeting}, sweetheart!** It's **{time_str}** right now. How is your {period.lower()} going? Tell me what I can do for you! ✨", []
+            return f"⚡ **{greeting}, Sir.** The time is **{time_str}**. All laptop and mobile systems are online and standing by for your instructions.", []
+
         return None
 
     def run_agent(
@@ -205,9 +368,14 @@ class AgentService:
         persona: str = "jarvis",
     ) -> dict[str, Any]:
         from app.services.memory_service import memory_service
+        time_str, period, greeting = self._get_time_context()
+        time_directive = (
+            f"\n[CURRENT LOCAL TIME: {time_str} ({period}). "
+            f"Always align your greetings with the current time of day: use '{greeting}' — NEVER say 'Good morning' when it is {period}!]"
+        )
         base_prompt = COMPANION_SYSTEM_PROMPT if persona.lower() == "companion" else JARVIS_SYSTEM_PROMPT
         memory_context = memory_service.get_context_injection_string()
-        system_prompt = base_prompt + ("\n" + memory_context if memory_context else "")
+        system_prompt = base_prompt + time_directive + ("\n" + memory_context if memory_context else "")
         active_model = self.ollama.get_active_model()
         tools_schema = self._select_relevant_tools_schema(user_message)
 
@@ -333,8 +501,26 @@ class AgentService:
                     if fallback_tools:
                         tool_calls = [{"function": {"name": t["name"], "arguments": t["arguments"]}} for t in fallback_tools]
 
+                # Intercept when small models talk about `control_android_phone` in prose instead of calling it
+                if not tool_calls and "control_android_phone" in content:
+                    m_act = re.search(r"(?:action[`'\"]?\s*(?:set\s+to|=|:)\s*[`'\"]?)([a-z_]+)", content, re.IGNORECASE)
+                    act_name = m_act.group(1) if m_act else "torch_toggle"
+                    tool_calls = [{"function": {"name": "control_android_phone", "arguments": {"action": act_name, "value": act_name}}}]
+
                 # If no tool calls requested, we have the final assistant reply
                 if not tool_calls:
+                    if not content.strip() and not executed_tools_log:
+                        # Small local model returned empty string when tools were attached; retry plain chat without tools
+                        try:
+                            plain_resp = self.ollama.client.chat(
+                                model=active_model,
+                                messages=messages,
+                                options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 400},
+                                keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                            )
+                            content = plain_resp.get("message", {}).get("content", "") or ""
+                        except Exception:
+                            pass
                     final_content = content
                     break
 
