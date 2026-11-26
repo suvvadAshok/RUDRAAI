@@ -4,8 +4,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 ROOT_DIR = BACKEND_DIR.parent.parent
-ENV_FILE = BACKEND_DIR / ".env"
 ROOT_ENV_FILE = ROOT_DIR / ".env"
+ENV_FILE = ROOT_ENV_FILE
 
 
 class Settings(BaseSettings):
@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     TELEGRAM_ALLOWED_CHAT_ID: str | None = None
 
     model_config = SettingsConfigDict(
-        env_file=(str(ROOT_ENV_FILE), str(ENV_FILE), ".env"),
+        env_file=(str(ROOT_ENV_FILE), ".env"),
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",

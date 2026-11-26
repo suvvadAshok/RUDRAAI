@@ -260,7 +260,7 @@ class TelegramBotService:
         if self.allowed_chat_id and chat_id != str(self.allowed_chat_id).strip():
             self.send_message(
                 chat_id,
-                f"⛔ *Unauthorized Device.*\nYour Telegram Chat ID is `{chat_id}`.\nAdd `TELEGRAM_ALLOWED_CHAT_ID={chat_id}` in `apps/backend/.env` if this is your phone.",
+                f"⛔ *Unauthorized Device.*\nYour Telegram Chat ID is `{chat_id}`.\nAdd `TELEGRAM_ALLOWED_CHAT_ID={chat_id}` in `.env` if this is your phone.",
                 with_keyboard=False,
             )
             return
