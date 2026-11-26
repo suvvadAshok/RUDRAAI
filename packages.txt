@@ -1,0 +1,5 @@
+ffmpeg
+espeak-ng
+libespeak1
+zstd
+

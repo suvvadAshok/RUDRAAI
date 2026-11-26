@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+*.env
+.env.*
+**/.env
+**/.venv
+**/venv
+**/__pycache__
+*.pyc
+*.db
+apps/backend/data/
+data/
+node_modules/
+src-tauri/target/
+

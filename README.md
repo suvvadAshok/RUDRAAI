@@ -1,31 +1,30 @@
+---
+title: RudraAI
+emoji: ⚡
+colorFrom: blue
+colorTo: indigo
+sdk: gradio
+sdk_version: 5.9.1
+app_file: app.py
+pinned: false
+---
+
 # RudraAI
 
-A local-first AI desktop assistant built with Tauri, React, FastAPI, and Ollama.
+A local-first & 24/7 cloud-capable AI assistant built with FastAPI, Gradio, Ollama, Telegram Voice Bridge, and Termux Android Phone Control.
 
 ## Features
 
-- 💬 AI Chat
-- 🧠 Memory
-- 📸 Screenshot Analysis
-- 📁 File Search
-- 📈 Portfolio Assistant
-- 🔌 Plugin System
+- 💬 AI Chat (Jarvis & Companion Personas)
+- 📱 Android Phone Control via Termux (Calls, Contacts, Flashlight, Ring, WhatsApp, SMS)
+- 🎙️ 2-Way Telegram Voice & Remote Command Center
+- 📈 Stock Screener (US & India NSE), Superinvestor 13F Copycat & Pelosi Tracker
+- ⏰ Time-Aligned Alarms, Daily Schedule, Idea Vault & Night-Shift Worker
+- 🧠 Long-Term Memory (SQLite & ChromaDB)
 
-## Tech Stack
+## Local Development
 
-- Tauri
-- React
-- TypeScript
-- FastAPI
-- Ollama
-- SQLite
-- ChromaDB
-
-## Documentation
-
-See the `docs/` directory for architecture, roadmap, API design, and development guides.
-
-
-C:\Users\suvva\OneDrive\Desktop\RUDRA\apps\backend> .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
-
+```powershell
+.\apps\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 .\apps\backend\.venv\Scripts\python.exe apps\desktop\floating_widget.py
+```
