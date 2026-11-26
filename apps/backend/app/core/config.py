@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str | None = None
     TELEGRAM_ALLOWED_CHAT_ID: str | None = None
 
+    AUTOMATE_SECRET: str | None = None
+    AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
+
     model_config = SettingsConfigDict(
         env_file=(str(ROOT_ENV_FILE), ".env"),
         env_file_encoding="utf-8",

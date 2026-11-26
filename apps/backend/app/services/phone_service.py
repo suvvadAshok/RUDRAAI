@@ -368,8 +368,26 @@ class PhoneControlService:
                     content=json.dumps(cmd_obj),
                 )
                 ok_push = r.status_code == 200
+
+                # Also push to LlamaLab Automate Free Cloud Endpoint if AUTOMATE_SECRET is configured
+                from app.core.config import settings
+                import os
+                auto_secret = (settings.AUTOMATE_SECRET or os.environ.get("AUTOMATE_SECRET") or "").strip()
+                auto_to = (settings.AUTOMATE_TO_EMAIL or os.environ.get("AUTOMATE_TO_EMAIL") or settings.GMAIL_EMAIL or "suvvada03@gmail.com").strip()
+                if auto_secret and auto_to:
+                    r_auto = client.post(
+                        "https://llamalab.com/automate/cloud/message",
+                        json={
+                            "secret": auto_secret,
+                            "to": auto_to,
+                            "device": None,
+                            "priority": "high",
+                            "payload": act,
+                        },
+                    )
+                    ok_push = ok_push or (r_auto.status_code == 200)
         except Exception as e:
-            logger.warning(f"Termux relay push error: {e}")
+            logger.warning(f"Phone relay push error: {e}")
 
         with self._cond:
             self._queue.append(cmd_obj)
