@@ -51,3 +51,33 @@ def size_and_risk_check_portfolio(
         max_position_pct=max_position_pct,
     )
 
+
+@tool_registry.register(
+    name="execute_stock_trade",
+    description=(
+        "Executes a BUY or SELL stock trade order at live market prices (supports both US tickers like NVDA, AAPL "
+        "and Indian NSE tickers like RELIANCE.NS, TCS.NS). Records the fill in the live portfolio ledger and forwards to Alpaca if configured."
+    ),
+)
+def execute_stock_trade(
+    side: str,
+    ticker: str,
+    quantity: float = 1.0,
+    notional_usd: float = 0.0,
+) -> dict:
+    return trader_service.execute_trade(
+        side=side,
+        ticker=ticker,
+        quantity=quantity,
+        notional_usd=notional_usd,
+    )
+
+
+@tool_registry.register(
+    name="get_portfolio_summary",
+    description="Returns the user's current stock portfolio holdings, live market valuation, unrealized P&L, cash balance, and recent trades.",
+)
+def get_portfolio_summary() -> dict:
+    return trader_service.get_portfolio_summary()
+
+

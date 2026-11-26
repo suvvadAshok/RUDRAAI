@@ -515,5 +515,221 @@ class TraderService:
             "display_text": f"🔔 **NYSE Market Clock (`trader-alerts`):**\n```\n{out}\n```",
         }
 
+    # ------------------------------------------------------------------
+    # 7. Trade Execution & Live Portfolio Tracker (Buy / Sell / Portfolio P&L)
+    # ------------------------------------------------------------------
+    def _load_portfolio(self) -> dict[str, Any]:
+        pf_path = TRADER_DATA_DIR / "portfolio_ledger.json"
+        if pf_path.exists():
+            try:
+                return json.loads(pf_path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        default_pf = {
+            "cash_usd": 25000.0,
+            "holdings": {},
+            "trades": [],
+        }
+        pf_path.write_text(json.dumps(default_pf, indent=2), encoding="utf-8")
+        return default_pf
+
+    def _save_portfolio(self, pf: dict[str, Any]):
+        pf_path = TRADER_DATA_DIR / "portfolio_ledger.json"
+        pf_path.write_text(json.dumps(pf, indent=2), encoding="utf-8")
+
+    def execute_trade(
+        self,
+        side: str,
+        ticker: str,
+        quantity: float = 0.0,
+        notional_usd: float = 0.0,
+    ) -> dict[str, Any]:
+        """Executes a BUY or SELL order at live market price (via Alpaca API if configured + RUDRA Portfolio Ledger)."""
+        side_clean = side.strip().upper()
+        if side_clean not in ("BUY", "SELL"):
+            return {"success": False, "error": "Side must be 'BUY' or 'SELL'."}
+
+        sym = ticker.strip().upper()
+        metrics = self._fetch_chart_metrics(sym, range_str="3mo")
+        if not metrics or not metrics.get("price"):
+            # Try .NS suffix if user gave an Indian ticker like RELIANCE or TCS without .NS
+            if "." not in sym:
+                metrics = self._fetch_chart_metrics(f"{sym}.NS", range_str="3mo")
+                if metrics and metrics.get("price"):
+                    sym = f"{sym}.NS"
+
+        if not metrics or not metrics.get("price"):
+            return {
+                "success": False,
+                "error": f"Could not fetch a live market quote for `{sym}`. Check the ticker symbol.",
+            }
+
+        price = float(metrics["price"])
+        currency = metrics.get("currency", "USD")
+        curr_sym = "₹" if currency == "INR" else "$"
+
+        if quantity <= 0 and notional_usd > 0:
+            quantity = round(notional_usd / price, 4)
+        if quantity <= 0:
+            quantity = 1.0
+
+        total_cost = round(quantity * price, 2)
+        pf = self._load_portfolio()
+        holdings = pf.setdefault("holdings", {})
+
+        if side_clean == "BUY":
+            if total_cost > pf.get("cash_usd", 25000.0):
+                return {
+                    "success": False,
+                    "display_text": (
+                        f"🛑 **RISK BLOCK // INSUFFICIENT BUYING POWER**\n"
+                        f"• **Order:** BUY {quantity} `{sym}` @ {curr_sym}{price:,.2f} ({curr_sym}{total_cost:,.2f})\n"
+                        f"• **Available Cash:** ${pf.get('cash_usd', 0):,.2f}"
+                    ),
+                }
+            pos = holdings.get(sym, {"qty": 0.0, "avg_cost": 0.0, "currency": currency})
+            old_qty = float(pos["qty"])
+            old_avg = float(pos["avg_cost"])
+            new_qty = round(old_qty + quantity, 4)
+            new_avg = round(((old_qty * old_avg) + total_cost) / new_qty, 2) if new_qty > 0 else price
+            holdings[sym] = {"qty": new_qty, "avg_cost": new_avg, "currency": currency}
+            pf["cash_usd"] = round(float(pf.get("cash_usd", 25000.0)) - total_cost, 2)
+        else:
+            pos = holdings.get(sym)
+            if not pos or float(pos.get("qty", 0)) < quantity:
+                held = float(pos.get("qty", 0)) if pos else 0.0
+                return {
+                    "success": False,
+                    "display_text": (
+                        f"🛑 **RISK BLOCK // INSUFFICIENT SHARES TO SELL**\n"
+                        f"• **Order:** SELL {quantity} `{sym}`\n"
+                        f"• **Currently Held:** {held} shares"
+                    ),
+                }
+            new_qty = round(float(pos["qty"]) - quantity, 4)
+            if new_qty <= 0.0001:
+                holdings.pop(sym, None)
+            else:
+                pos["qty"] = new_qty
+            pf["cash_usd"] = round(float(pf.get("cash_usd", 25000.0)) + total_cost, 2)
+
+        # Optional: Forward to Alpaca Paper/Live Broker API if ALPACA_API_KEY is set
+        broker_mode = "RUDRA Live-Quote Paper Ledger"
+        alpaca_key = os.environ.get("ALPACA_API_KEY", "").strip()
+        alpaca_secret = os.environ.get("ALPACA_SECRET_KEY", "").strip()
+        if alpaca_key and alpaca_secret and not sym.endswith(".NS"):
+            try:
+                with httpx.Client(timeout=8.0) as client:
+                    r_alp = client.post(
+                        "https://paper-api.alpaca.markets/v2/orders",
+                        headers={
+                            "APCA-API-KEY-ID": alpaca_key,
+                            "APCA-API-SECRET-KEY": alpaca_secret,
+                        },
+                        json={
+                            "symbol": sym,
+                            "qty": str(quantity),
+                            "side": side_clean.lower(),
+                            "type": "market",
+                            "time_in_force": "day",
+                        },
+                    )
+                    if r_alp.status_code in (200, 201):
+                        broker_mode = "Alpaca Paper Brokerage API (FILLED)"
+            except Exception as e:
+                logger.debug(f"Alpaca API forward note: {e}")
+
+        trade_entry = {
+            "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "side": side_clean,
+            "symbol": sym,
+            "qty": quantity,
+            "price": price,
+            "total": total_cost,
+            "currency": currency,
+            "broker": broker_mode,
+        }
+        pf.setdefault("trades", []).insert(0, trade_entry)
+        pf["trades"] = pf["trades"][:50]
+        self._save_portfolio(pf)
+
+        badge = "🟢 **BUY ORDER EXECUTED**" if side_clean == "BUY" else "🔴 **SELL ORDER EXECUTED**"
+        display = (
+            f"{badge} // `{sym}`\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"• **Action:** {side_clean} **{quantity}** shares of **{metrics.get('name', sym)} (`{sym}`)**\n"
+            f"• **Fill Price:** **{curr_sym}{price:,.2f}** *(RSI: {metrics['rsi_14']} | {metrics['trend']})*\n"
+            f"• **Order Value:** **{curr_sym}{total_cost:,.2f}**\n"
+            f"• **Execution Venue:** {broker_mode}\n"
+            f"• **Remaining Cash Balance:** **${pf['cash_usd']:,.2f}**"
+        )
+        return {
+            "success": True,
+            "trade": trade_entry,
+            "cash_usd": pf["cash_usd"],
+            "display_text": display,
+        }
+
+    def get_portfolio_summary(self) -> dict[str, Any]:
+        """Values all portfolio holdings at live market prices and computes unrealized P&L."""
+        pf = self._load_portfolio()
+        holdings = pf.get("holdings", {})
+        cash = float(pf.get("cash_usd", 25000.0))
+
+        lines = [
+            "💼 **RUDRA // LIVE PORTFOLIO & TRADE LEDGER**",
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        ]
+        total_equity = 0.0
+        total_cost_basis = 0.0
+
+        if not holdings:
+            lines.append("• **Active Positions:** None yet *(Try: `Buy 5 shares of NVDA` or `Buy 10 shares of RELIANCE.NS`)*")
+        else:
+            lines.append("**📊 Open Positions (Live Market Valuation):**")
+            for sym, pos in holdings.items():
+                qty = float(pos.get("qty", 0))
+                avg = float(pos.get("avg_cost", 0))
+                m = self._fetch_chart_metrics(sym, range_str="1mo")
+                curr_price = float(m["price"]) if m and m.get("price") else avg
+                curr_sym = "₹" if pos.get("currency") == "INR" else "$"
+                mkt_val = round(qty * curr_price, 2)
+                cost_val = round(qty * avg, 2)
+                pnl = round(mkt_val - cost_val, 2)
+                pnl_pct = round((pnl / cost_val * 100.0), 2) if cost_val > 0 else 0.0
+                total_equity += mkt_val
+                total_cost_basis += cost_val
+                icon = "🟢" if pnl >= 0 else "🔴"
+                sign = "+" if pnl >= 0 else ""
+                lines.append(
+                    f"• {icon} **`{sym}`** — **{qty}** sh @ {curr_sym}{curr_price:,.2f} *(Avg: {curr_sym}{avg:,.2f})*\n"
+                    f"   Value: **{curr_sym}{mkt_val:,.2f}** | P&L: **{sign}{curr_sym}{pnl:,.2f} ({sign}{pnl_pct}%)**"
+                )
+
+        total_pnl = round(total_equity - total_cost_basis, 2)
+        sign_tot = "+" if total_pnl >= 0 else ""
+        lines.append(
+            f"\n**💰 Account Summary:**\n"
+            f"• **Cash Balance:** `${cash:,.2f}`\n"
+            f"• **Holdings Value:** `${total_equity:,.2f}`\n"
+            f"• **Unrealized P&L:** `{sign_tot}${total_pnl:,.2f}`"
+        )
+
+        recent_trades = pf.get("trades", [])[:4]
+        if recent_trades:
+            lines.append("\n**🧾 Recent Trade Executions:**")
+            for t in recent_trades:
+                cs = "₹" if t.get("currency") == "INR" else "$"
+                lines.append(f"• `{t['timestamp'][5:16]}` — **{t['side']} {t['qty']} `{t['symbol']}`** @ {cs}{t['price']:,.2f}")
+
+        return {
+            "success": True,
+            "cash_usd": cash,
+            "holdings": holdings,
+            "total_equity": total_equity,
+            "unrealized_pnl": total_pnl,
+            "display_text": "\n".join(lines),
+        }
+
 
 trader_service = TraderService()

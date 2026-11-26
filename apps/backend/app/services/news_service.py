@@ -126,6 +126,81 @@ class NewsService:
 
         return items_list
 
+    def analyze_news_deep(
+        self,
+        category: str = "business",
+        query: str | None = None,
+        max_items: int = 6,
+    ) -> dict[str, Any]:
+        """Fetches live news and performs sentiment, sector impact, and market/trading intelligence analysis."""
+        raw = self.fetch_news(category=category, query=query, max_items=max_items)
+        headlines = raw.get("headlines", [])
+        if not headlines:
+            return raw
+
+        bull_words = {"surge", "jump", "gain", "rally", "record", "growth", "profit", "beat", "deal", "launch", "boost", "rise", "up", "bull", "expand", "approve", "win"}
+        bear_words = {"fall", "drop", "crash", "loss", "down", "cut", "layoff", "ban", "fine", "warn", "inflation", "war", "tariff", "decline", "miss", "risk", "probe"}
+
+        analyzed_lines = [
+            f"🧠 **RUDRA // DEEP NEWS & MARKET IMPACT ANALYSIS ({(query or category).upper()})**",
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        ]
+        bull_count = 0
+        bear_count = 0
+
+        for idx, h in enumerate(headlines, 1):
+            title = h["title"]
+            low = title.lower()
+            b_hits = sum(1 for w in bull_words if w in low)
+            r_hits = sum(1 for w in bear_words if w in low)
+            if b_hits > r_hits:
+                tag = "🟢 **BULLISH / POSITIVE**"
+                bull_count += 1
+            elif r_hits > b_hits:
+                tag = "🔴 **BEARISH / RISK**"
+                bear_count += 1
+            else:
+                tag = "🟡 **NEUTRAL / WATCH**"
+
+            analyzed_lines.append(f"**{idx}. {title}**\n   • *Signal:* {tag} | *Source:* {h.get('source', 'Wire')}")
+
+        overall = (
+            "🟢 **RISK-ON / BULLISH BIAS**" if bull_count > bear_count
+            else "🔴 **CAUTIOUS / DEFENSIVE BIAS**" if bear_count > bull_count
+            else "⚖️ **BALANCED / MIXED SENTIMENT**"
+        )
+        analyzed_lines.append(
+            f"\n**📊 Executive Intelligence Synthesis:**\n"
+            f"• **Macro Sentiment:** {overall} *(Positive: {bull_count} | Risk: {bear_count})*\n"
+            f"• **Actionable Takeaway:** Monitor momentum leaders via `📈 US Stocks` / `🇮🇳 India Stocks` before sizing new entries."
+        )
+
+        # Optional AI summary enrichment if Ollama is online
+        try:
+            from app.services.ollama_service import ollama_service
+            if ollama_service.is_connected():
+                titles_blob = "\n".join([f"- {h['title']}" for h in headlines[:5]])
+                ai_resp = ollama_service.chat(
+                    messages=[{
+                        "role": "user",
+                        "content": f"Summarize the market and strategic impact of these headlines in 3 crisp bullet points:\n{titles_blob}",
+                    }],
+                    num_predict=180,
+                )
+                ai_text = (ai_resp.get("response") or "").strip()
+                if len(ai_text) > 25:
+                    analyzed_lines.append(f"\n**🤖 AI Chief-of-Staff Brief:**\n{ai_text}")
+        except Exception:
+            pass
+
+        return {
+            "success": True,
+            "topic": raw.get("topic"),
+            "sentiment": overall,
+            "headlines": headlines,
+            "display_text": "\n\n".join(analyzed_lines),
+        }
+
 
 news_service = NewsService()
 

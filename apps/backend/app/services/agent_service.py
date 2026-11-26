@@ -87,11 +87,14 @@ class AgentService:
 
         selected = set()
 
-        if any(k in msg for k in ["stock", "invest", "market", "share", "ticker", "buffett", "berkshire", "13f", "pelosi", "congress", "portfolio", "nse", "nifty", "analyze"]):
-            selected.update(["discover_top_stocks", "analyze_stock", "copycat_superinvestor_13f", "track_congress_pelosi_trades", "size_and_risk_check_portfolio"])
+        if any(k in msg for k in ["stock", "invest", "market", "share", "ticker", "buffett", "berkshire", "13f", "pelosi", "congress", "portfolio", "nse", "nifty", "analyze", "buy", "sell", "trade"]):
+            selected.update(["discover_top_stocks", "analyze_stock", "copycat_superinvestor_13f", "track_congress_pelosi_trades", "size_and_risk_check_portfolio", "execute_stock_trade", "get_portfolio_summary"])
 
         if any(k in msg for k in ["news", "headline", "current affair", "happening", "breaking"]):
-            selected.update(["get_latest_news", "search_web"])
+            selected.update(["get_latest_news", "analyze_news_and_market_impact", "search_web"])
+
+        if any(k in msg for k in ["code", "build", "create", "deploy", "test", "script", "project", "fix", "git", "github", "push"]):
+            selected.update(["build_test_and_deploy_code", "write_or_edit_code_file", "deploy_workspace_to_cloud"])
 
         if any(k in msg for k in ["alarm", "wake", "schedule", "agenda", "plan", "task", "todo", "meeting"]):
             selected.update(["set_alarm", "list_alarms", "delete_alarm", "add_schedule_item", "get_today_schedule", "complete_schedule_item"])
@@ -129,9 +132,52 @@ class AgentService:
         msg = user_message.strip()
         lower = msg.lower()
 
+        # 1a. Execute Buy / Sell Trade (e.g. "Buy 10 shares of NVDA", "Sell 5 RELIANCE.NS", "Buy $500 of AAPL")
+        m_trade_usd = re.search(r"\b(buy|sell)\s+\$(\d+(?:\.\d+)?)\s+(?:of\s+|in\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
+        if m_trade_usd:
+            side = m_trade_usd.group(1).upper()
+            amt = float(m_trade_usd.group(2))
+            tkr = m_trade_usd.group(3).upper()
+            res = tool_registry.execute_tool("execute_stock_trade", {"side": side, "ticker": tkr, "quantity": 0.0, "notional_usd": amt})
+            if res.get("success"):
+                return res["result"].get("display_text", "Trade executed."), [{"tool": "execute_stock_trade", "arguments": {"side": side, "ticker": tkr, "notional_usd": amt}, "result": f"{side} ${amt} {tkr}"}]
+
+        m_trade = re.search(r"\b(buy|sell)\s+(?:(\d+(?:\.\d+)?)\s+(?:shares?\s+(?:of\s+)?)?)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
+        if m_trade and m_trade.group(3).lower() not in ("it", "them", "some", "more", "stock", "stocks", "now", "me", "a", "the"):
+            side = m_trade.group(1).upper()
+            qty = float(m_trade.group(2)) if m_trade.group(2) else 1.0
+            tkr = m_trade.group(3).upper()
+            res = tool_registry.execute_tool("execute_stock_trade", {"side": side, "ticker": tkr, "quantity": qty})
+            if res.get("success"):
+                return res["result"].get("display_text", "Trade executed."), [{"tool": "execute_stock_trade", "arguments": {"side": side, "ticker": tkr, "quantity": qty}, "result": f"{side} {qty} {tkr}"}]
+
+        # 1b. View Portfolio & Trades
+        if any(k in lower for k in ["my portfolio", "show portfolio", "check portfolio", "my holdings", "my trades", "portfolio summary", "check my p&l"]):
+            res = tool_registry.execute_tool("get_portfolio_summary", {})
+            if res.get("success"):
+                return res["result"].get("display_text", "Done."), [{"tool": "get_portfolio_summary", "arguments": {}, "result": "Loaded portfolio"}]
+
+        # 1c. Analyze News & Market Impact (before single-ticker regex so "analyze news" doesn't match ticker "NEWS")
+        if any(k in lower for k in ["analyze news", "analyse news", "analyze the news", "analyse the news", "news analysis", "market news", "news impact"]):
+            cat = "business"
+            for c in ["india", "world", "technology", "tech", "business", "science"]:
+                if c in lower:
+                    cat = c
+                    break
+            res = tool_registry.execute_tool("analyze_news_and_market_impact", {"category": cat})
+            if res.get("success"):
+                return res["result"].get("display_text", "Done."), [{"tool": "analyze_news_and_market_impact", "arguments": {"category": cat}, "result": f"Analyzed {cat} news"}]
+
+        # 1d. Write Code, Build, Test & Deploy (DevPilot)
+        if any(lower.startswith(p) for p in ["write code", "build code", "create code", "build and deploy", "create and test", "build a project", "create a python", "write a python", "deploy code"]):
+            task_desc = msg.split(":", 1)[-1].strip() if ":" in msg else msg
+            res = tool_registry.execute_tool("build_test_and_deploy_code", {"task_description": task_desc, "auto_deploy": "deploy" in lower})
+            if res.get("success"):
+                return res["result"].get("display_text", "Done."), [{"tool": "build_test_and_deploy_code", "arguments": {"task_description": task_desc[:50]}, "result": "Built & Tested"}]
+
         # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS")
         m_stock = re.search(r"\b(?:analyze|analyse|check)\s+(?:stock\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
-        if m_stock and m_stock.group(1).lower() not in ("my", "the", "this", "screen", "system", "health", "inbox", "emails"):
+        if m_stock and m_stock.group(1).lower() not in ("my", "the", "this", "screen", "system", "health", "inbox", "emails", "news", "code", "portfolio"):
             ticker = m_stock.group(1).upper()
             res = tool_registry.execute_tool("analyze_stock", {"ticker": ticker})
             if res.get("success"):

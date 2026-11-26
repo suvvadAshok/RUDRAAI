@@ -12,6 +12,14 @@ def get_latest_news(category: str = "top", query: str | None = None, max_items: 
 
 
 @tool_registry.register(
+    name="analyze_news_and_market_impact",
+    description="Analyzes live news headlines for market sentiment (Bullish/Bearish/Neutral), sector impact, and strategic takeaways.",
+)
+def analyze_news_and_market_impact(category: str = "business", query: str | None = None) -> dict:
+    return news_service.analyze_news_deep(category=category, query=query)
+
+
+@tool_registry.register(
     name="set_alarm",
     description="Sets an alarm or timer for the user (e.g., time_str='06:30', '6:30 AM', or 'after 5 minutes', label='Reminder'). Rings with a chime and speaks the briefing when due.",
 )

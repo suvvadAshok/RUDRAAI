@@ -22,12 +22,13 @@ class TelegramBotService:
     # Persistent bottom button pad on the user's phone inside Telegram
     MAIN_REPLY_KEYBOARD = {
         "keyboard": [
-            [{"text": "🌅 Briefing"}, {"text": "📰 News"}, {"text": "📸 Screen"}],
-            [{"text": "📈 US Stocks"}, {"text": "🇮🇳 India Stocks"}, {"text": "🏛️ Buffett 13F"}],
+            [{"text": "🌅 Briefing"}, {"text": "🧠 Analyze News"}, {"text": "📸 Screen"}],
+            [{"text": "📈 US Stocks"}, {"text": "🇮🇳 India Stocks"}, {"text": "💼 Portfolio"}],
+            [{"text": "💻 Build & Deploy"}, {"text": "🏛️ Buffett 13F"}, {"text": "📬 Mail"}],
             [{"text": "📅 Schedule"}, {"text": "⏰ Alarms"}, {"text": "💡 Ideas"}],
-            [{"text": "🎓 Learn"}, {"text": "🌙 Night Shift"}, {"text": "📬 Mail"}],
-            [{"text": "📱 Ring Phone"}, {"text": "🔦 Phone Torch"}, {"text": "📊 Laptop Status"}],
-            [{"text": "🔊 Voice Reply"}, {"text": "🔄 Switch Persona"}],
+            [{"text": "🎓 Learn"}, {"text": "🌙 Night Shift"}, {"text": "📊 Laptop Status"}],
+            [{"text": "📱 Ring Phone"}, {"text": "🔦 Phone Torch"}, {"text": "🔊 Voice Reply"}],
+            [{"text": "🔄 Switch Persona"}],
         ],
         "resize_keyboard": True,
         "is_persistent": True,
@@ -359,10 +360,36 @@ class TelegramBotService:
             self.send_message(chat_id, b.display_text)
             return
 
-        # 5. Latest News
-        if lower in ("📰 news", "/news"):
-            n = news_service.fetch_news(category="top", max_items=5)
+        # 5. Latest News & Deep Market Impact Analysis
+        if lower in ("📰 news", "🧠 analyze news", "/news"):
+            self.send_message(chat_id, "🧠 *Analyzing live news headlines & market impact...*")
+            n = news_service.analyze_news_deep(category="business", max_items=5)
             self.send_message(chat_id, n.get("display_text", "No news found."))
+            return
+
+        # 5b. Live Portfolio & Trade Execution Menu
+        if lower in ("💼 portfolio", "/portfolio"):
+            pf = trader_service.get_portfolio_summary()
+            help_footer = (
+                "\n\n*To execute a trade from your phone, reply with:*\n"
+                "• `Buy 10 shares of NVDA` or `Buy $500 of AAPL`\n"
+                "• `Buy 5 shares of RELIANCE.NS` or `Sell 5 NVDA`"
+            )
+            self.send_message(chat_id, pf.get("display_text", "") + help_footer)
+            return
+
+        # 5c. DevPilot Build, Test & Deploy Menu
+        if lower in ("💻 build & deploy", "/build", "/code"):
+            guide = (
+                "💻 *RUDRA DEVPILOT // AUTONOMOUS CODE BUILDER & DEPLOYER*\n"
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                "Send any coding, testing, or deployment command from your phone:\n"
+                "• `Write code: Python script to track NIFTY 50 top gainers`\n"
+                "• `Build and deploy: FastAPI webhook endpoint for stock alerts`\n"
+                "• `Create and test: RSI momentum calculator`\n\n"
+                "_I will write the code, auto-install missing requirements, run unit tests, ask you immediately on Telegram if any API key/clarification is needed, and deploy it!_"
+            )
+            self.send_message(chat_id, guide)
             return
 
         # 6. US Stocks Screener
