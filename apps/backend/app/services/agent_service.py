@@ -327,6 +327,8 @@ class AgentService:
             res = tool_registry.execute_tool("get_system_status", {})
             if res.get("success") and isinstance(res.get("result"), dict):
                 s = res["result"]
+                if s.get("status") == "error":
+                    return f"⚠️ {s.get('message', 'Laptop is currently offline.')}", []
                 batt = s.get("battery", {})
                 batt_str = f"{batt.get('percent')}% ({'Plugged in' if batt.get('power_plugged') else batt.get('time_left_minutes', 'On battery')})" if "percent" in batt else batt.get("status", "N/A")
                 reply = (
@@ -395,6 +397,8 @@ class AgentService:
         if any(p in lower for p in ["running apps", "list running apps", "what apps are running", "what apps are open", "show running apps", "check running apps"]):
             res = tool_registry.execute_tool("list_running_applications", {})
             data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if data.get("status") == "error":
+                return f"⚠️ {data.get('message', 'Laptop is currently offline.')}", []
             apps = data.get("apps", [])
             return f"🖥️ **Running Laptop Apps ({len(apps)}):**\n`{', '.join(apps[:25])}`", [{"tool": "list_running_applications", "arguments": {}, "result": f"{len(apps)} apps"}]
 

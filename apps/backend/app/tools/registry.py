@@ -42,6 +42,16 @@ class ToolRegistry:
             }
 
         try:
+            from app.services.laptop_bridge_service import LAPTOP_REMOTE_TOOLS, laptop_bridge_service
+
+            if name in LAPTOP_REMOTE_TOOLS and laptop_bridge_service.is_cloud_relay_mode():
+                logger.info(f"Forwarding laptop tool '{name}' to remote Windows agent with arguments: {arguments}")
+                result = laptop_bridge_service.dispatch_command(name, arguments)
+                return {
+                    "success": True,
+                    "result": result,
+                }
+
             logger.info(f"Executing tool '{name}' with arguments: {arguments}")
             result = tool.execute(**arguments)
             return {

@@ -140,10 +140,11 @@ class TelegramBotService:
     def send_photo(self, chat_id: str | int, image_path: str, caption: str = "") -> bool:
         if not self.is_configured() or not os.path.isfile(image_path):
             return False
+        mime = "image/jpeg" if image_path.lower().endswith((".jpg", ".jpeg")) else "image/png"
         try:
             with httpx.Client(timeout=30.0) as client:
                 with open(image_path, "rb") as img_file:
-                    files = {"photo": (os.path.basename(image_path), img_file, "image/png")}
+                    files = {"photo": (os.path.basename(image_path), img_file, mime)}
                     data = {"chat_id": str(chat_id), "caption": caption[:950]}
                     res = client.post(f"{self._get_base_url()}/sendPhoto", data=data, files=files)
                     return res.status_code == 200
@@ -318,10 +319,24 @@ class TelegramBotService:
 
         # 1. Start / Menu
         if lower in ("/start", "/menu", "/help", "menu", "help"):
+            from app.services.laptop_bridge_service import laptop_bridge_service
+
+            if laptop_bridge_service.is_cloud_relay_mode():
+                st = laptop_bridge_service.get_status()
+                host = st["telemetry"].get("hostname") or "Windows Laptop"
+                laptop_line = (
+                    f"🟢 ONLINE (`{host}` via Cloud Bridge)"
+                    if st["online"]
+                    else "🔴 OFFLINE (Run `start_laptop_agent.bat` on your laptop)"
+                )
+            else:
+                laptop_line = "🟢 ONLINE (Direct Local Mode)"
+
             welcome = (
                 f"⚡ *RUDRA // LAPTOP REMOTE COMMAND CENTER ONLINE*\n"
                 f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
                 f"Control your Windows laptop directly from your phone! 📱➡️💻\n"
+                f"• *Laptop Link:* {laptop_line}\n"
                 f"• *Your Chat ID:* `{chat_id}`\n"
                 f"• *Active Persona:* `{self.persona.upper()}`\n\n"
                 f"*Quick Laptop Remote Controls:*\n"
@@ -503,15 +518,25 @@ class TelegramBotService:
                 self.send_message(chat_id, "\n\n".join(lines))
             return
 
-        # 15. Laptop Vitals
+        # 15. Laptop Vitals (routes through laptop_bridge_service automatically in cloud mode!)
         if lower in ("📊 laptop status", "/status"):
-            sys_info = briefing_service.fetch_system_status()
+            res = tool_registry.execute_tool("get_system_status", {})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if not res.get("success") or data.get("status") == "error":
+                err = data.get("message") or res.get("error") or "Laptop is offline."
+                self.send_message(chat_id, f"⚠️ *Laptop Status:* {err}")
+                return
+            batt = data.get("battery", {})
+            if isinstance(batt, dict) and "percent" in batt:
+                batt_str = f"{batt.get('percent')}% ({'Plugged in' if batt.get('power_plugged') else str(batt.get('time_left_minutes', 'On battery')) + ' min left'})"
+            else:
+                batt_str = batt.get("status", "N/A") if isinstance(batt, dict) else str(batt)
             msg = (
-                f"💻 *LAPTOP SYSTEM VITALS*\n"
-                f"• *Battery:* {sys_info['battery_percent']}% ({sys_info['time_left']})\n"
-                f"• *CPU Usage:* {sys_info['cpu_percent']}%\n"
-                f"• *RAM Usage:* {sys_info['ram_percent']}% ({sys_info['ram_used_gb']} / {sys_info['ram_total_gb']} GB)\n"
-                f"• *Free Disk:* {sys_info['disk_free_gb']} GB"
+                f"💻 *LAPTOP SYSTEM VITALS ({data.get('os', 'Windows')})*\n"
+                f"• *Battery:* {batt_str}\n"
+                f"• *CPU Usage:* {data.get('cpu_usage_percent')}%\n"
+                f"• *RAM Usage:* {data.get('ram_percent')}% ({data.get('ram_used_gb')} / {data.get('ram_total_gb')} GB)\n"
+                f"• *Free Disk:* {data.get('disk_free_gb')} / {data.get('disk_total_gb')} GB"
             )
             self.send_message(chat_id, msg)
             return
@@ -520,6 +545,9 @@ class TelegramBotService:
         if lower in ("🖥️ running apps", "/apps", "running apps"):
             res = tool_registry.execute_tool("list_running_applications", {})
             data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if data.get("status") == "error":
+                self.send_message(chat_id, f"⚠️ {data.get('message')}")
+                return
             apps = data.get("apps", [])
             if apps:
                 app_list = ", ".join(apps[:25])

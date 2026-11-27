@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str | None = None
     TELEGRAM_ALLOWED_CHAT_ID: str | None = None
 
+    LAPTOP_BRIDGE_SECRET: str | None = None
+    HF_SPACE_URL: str = "https://suvvada1403-rudra-ai.hf.space"
+
     AUTOMATE_SECRET: str | None = None
     AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
 

@@ -67,6 +67,9 @@ def _ensure_userspace_ollama_on_linux():
 threading.Thread(target=_ensure_userspace_ollama_on_linux, daemon=True).start()
 
 # 3. Import RUDRA services and start 24/7 background daemons (Telegram, Alarms/Organizer, Health)
+from typing import Any
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel
 import gradio as gr
 try:
     import spaces
@@ -84,17 +87,64 @@ import app.db.models
 import app.tools
 from app.services.agent_service import agent_service
 from app.services.health_monitor_service import health_monitor_service
+from app.services.laptop_bridge_service import laptop_bridge_service
 from app.services.organizer_service import organizer_service
-from app.services.phone_service import phone_service
 from app.services.telegram_service import telegram_service
 
 Base.metadata.create_all(bind=engine)
 health_monitor_service.start_daemon()
 organizer_service.start_daemon()
-# Do NOT poll Telegram from the Linux cloud Space by default — otherwise it causes HTTP 409 Conflict
-# and hijacks Telegram commands meant for the local Windows laptop!
-if os.environ.get("ENABLE_CLOUD_TELEGRAM", "").strip().lower() == "true":
-    telegram_service.start_daemon()
+telegram_service.start_daemon()
+
+
+# 4. FastAPI Cloud-to-Laptop Bridge Endpoints (authenticated with shared bridge secret)
+fastapi_app = FastAPI(title="RUDRA AI — 24/7 Cloud & Laptop Remote Bridge")
+
+
+class LaptopResultPayload(BaseModel):
+    id: str
+    result: dict[str, Any]
+
+
+def _require_bridge_auth(x_bridge_secret: str | None):
+    if not laptop_bridge_service.verify_secret(x_bridge_secret):
+        raise HTTPException(status_code=401, detail="Invalid laptop bridge secret.")
+
+
+@fastapi_app.get("/api/laptop/status")
+def laptop_bridge_status(x_bridge_secret: str | None = Header(default=None)):
+    _require_bridge_auth(x_bridge_secret)
+    return laptop_bridge_service.get_status()
+
+
+@fastapi_app.get("/api/laptop/poll")
+def laptop_bridge_poll(
+    hostname: str | None = None,
+    os_info: str | None = None,
+    battery_percent: float | None = None,
+    power_plugged: bool | None = None,
+    wait: float = 18.0,
+    x_bridge_secret: str | None = Header(default=None),
+):
+    _require_bridge_auth(x_bridge_secret)
+    cmd = laptop_bridge_service.poll_next_command(
+        hostname=hostname,
+        os_info=os_info,
+        battery_percent=battery_percent,
+        power_plugged=power_plugged,
+        wait_seconds=wait,
+    )
+    return {"command": cmd}
+
+
+@fastapi_app.post("/api/laptop/result")
+def laptop_bridge_result(
+    payload: LaptopResultPayload,
+    x_bridge_secret: str | None = Header(default=None),
+):
+    _require_bridge_auth(x_bridge_secret)
+    laptop_bridge_service.submit_result(payload.id, payload.result)
+    return {"ok": True}
 
 
 def chat_with_rudra(message: str, history: list, persona_choice: str):
@@ -113,16 +163,25 @@ def chat_with_rudra(message: str, history: list, persona_choice: str):
 def get_system_bridge_status():
     tg_ok = telegram_service.is_configured()
     tg_user = f"@{telegram_service.bot_username}" if telegram_service.bot_username else "Active"
+    lp = laptop_bridge_service.get_status()
+    lp_host = lp["telemetry"].get("hostname") or "Windows Laptop"
+    lp_batt = lp["telemetry"].get("battery_percent")
+    batt_txt = f", Battery {lp_batt}%" if lp_batt is not None else ""
+    lp_line = (
+        f"🟢 ONLINE (`{lp_host}`{batt_txt})"
+        if lp["online"]
+        else "⚪ OFFLINE (Run `scripts/start_laptop_agent.bat` on your laptop)"
+    )
     return (
-        f"### ⚡ RUDRA 24/7 Cloud & Mobile Status\n"
-        f"- **Telegram Phone Bridge:** {'🟢 ONLINE (' + tg_user + ')' if tg_ok else '⚪ Add TELEGRAM_BOT_TOKEN in Space Secrets'}\n"
-        f"- **Termux Android Phone Bridge:** 🟢 ONLINE (Topic: `{phone_service.topic}`)\n"
+        f"### ⚡ RUDRA 24/7 Cloud & Laptop Remote Status\n"
+        f"- **Telegram Bot (Phone ➡️ Laptop):** {'🟢 ONLINE (' + tg_user + ')' if tg_ok else '⚪ Add TELEGRAM_BOT_TOKEN in Space Secrets'}\n"
+        f"- **Windows Laptop Bridge:** {lp_line}\n"
         f"- **Timezone:** `Asia/Kolkata (IST)`"
     )
 
 
 with gr.Blocks(title="RUDRA AI — 24/7 Command Center") as demo:
-    gr.Markdown("# ⚡ RUDRA AI — 24/7 Personal Chief of Staff & Android Phone Controller")
+    gr.Markdown("# ⚡ RUDRA AI — 24/7 Personal Chief of Staff & Remote Laptop Controller")
     gr.Markdown(get_system_bridge_status)
     persona_radio = gr.Radio(
         choices=["Jarvis (Tactical Chief of Staff)", "Companion (Warm Best Friend)"],
@@ -138,7 +197,11 @@ with gr.Blocks(title="RUDRA AI — 24/7 Command Center") as demo:
         gpu_out = gr.Textbox(label="ZeroGPU Status")
         gpu_btn.click(fn=_rudra_zerogpu_accelerate, inputs=[], outputs=[gpu_out])
 
+app = gr.mount_gradio_app(fastapi_app, demo, path="/")
+
 if __name__ == "__main__":
+    import uvicorn
+
     port = int(os.environ.get("PORT", os.environ.get("GRADIO_SERVER_PORT", 7860)))
-    demo.launch(server_name="0.0.0.0", server_port=port)
+    uvicorn.run(app, host="0.0.0.0", port=port)
 
