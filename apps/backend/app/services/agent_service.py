@@ -29,7 +29,7 @@ Key Directives:
    - Copying Warren Buffett / Burry / Ackman / Superinvestor 13F portfolios -> `copycat_superinvestor_13f`
    - Checking Nancy Pelosi / Congress stock trade disclosures -> `track_congress_pelosi_trades`
    - Portfolio position sizing & risk checking -> `size_and_risk_check_portfolio`
-   - Controlling the user's Android phone via Wireless ADB (ring/find phone, flashlight/torch, open any phone app, lock/wake screen, silent/volume, call/answer/SMS/WhatsApp, phone screenshot) -> `control_android_phone`, `call_or_message_on_phone`, `get_phone_status`
+   - Controlling the user's Windows laptop (launch/close/list apps, volume, mute, media play/pause/next/prev, screen brightness, lock screen, open folders/websites, capture screenshot, system vitals) -> `open_application`, `close_application`, `list_running_applications`, `set_system_volume`, `media_control`, `set_screen_brightness`, `lock_laptop`, `open_folder`, `open_url`, `search_web`, `capture_screen`, `get_system_status`
 2. Keep your answers concise, crisp, supportive, and sharp like a trusted buddy and chief of staff. Address the user with confidence ("Sir" / "Boss" / buddy).
 3. Always report clearly what actions were executed and the exact result.
 """
@@ -114,15 +114,13 @@ class AgentService:
         if any(k in msg for k in ["remember", "memory", "recall", "my name", "profile", "fact"]):
             selected.update(["remember_fact", "recall_memory", "get_user_profile"])
 
-        if any(k in msg for k in ["phone", "android", "mobile", "adb", "torch", "flash", "flashlight", "ring", "find my", "call", "dial", "sms", "whatsapp", "vibrate", "silent"]):
-            selected.update(["control_android_phone", "call_or_message_on_phone", "get_phone_status"])
-
         # Always include core laptop OS control tools if few tools matched or OS keywords present
-        if len(selected) < 4 or any(k in msg for k in ["open", "close", "launch", "app", "volume", "brightness", "battery", "cpu", "ram", "system", "health", "file", "folder", "search", "youtube", "google", "play", "pause", "mute"]):
+        if len(selected) < 4 or any(k in msg for k in ["open", "close", "launch", "start", "kill", "app", "volume", "brightness", "battery", "cpu", "ram", "system", "health", "file", "folder", "search", "youtube", "google", "play", "pause", "mute", "unmute", "lock", "laptop", "pc", "computer", "screen", "running"]):
             selected.update([
                 "get_system_status", "get_health_status", "open_application", "close_application",
-                "set_system_volume", "media_control", "set_screen_brightness",
-                "search_files", "open_folder", "open_url", "search_web",
+                "list_running_applications", "set_system_volume", "media_control",
+                "set_screen_brightness", "lock_laptop", "search_files", "open_folder",
+                "open_url", "search_web",
             ])
 
         return [by_name[name] for name in selected if name in by_name]
@@ -176,8 +174,16 @@ class AgentService:
                 return res["result"].get("display_text", "Done."), [{"tool": "build_test_and_deploy_code", "arguments": {"task_description": task_desc[:50]}, "result": "Built & Tested"}]
 
         # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS")
+        non_ticker_words = {
+            "my", "the", "this", "screen", "system", "health", "inbox", "emails", "email",
+            "mail", "gmail", "news", "code", "portfolio", "battery", "laptop", "pc",
+            "computer", "cpu", "ram", "disk", "storage", "volume", "brightness", "apps",
+            "app", "processes", "running", "status", "wifi", "network", "weather", "time",
+            "alarm", "alarms", "schedule", "ideas", "files", "folder", "downloads",
+            "desktop", "documents", "chrome", "spotify", "notepad", "youtube", "google",
+        }
         m_stock = re.search(r"\b(?:analyze|analyse|check)\s+(?:stock\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
-        if m_stock and m_stock.group(1).lower() not in ("my", "the", "this", "screen", "system", "health", "inbox", "emails", "news", "code", "portfolio"):
+        if m_stock and m_stock.group(1).lower() not in non_ticker_words:
             ticker = m_stock.group(1).upper()
             res = tool_registry.execute_tool("analyze_stock", {"ticker": ticker})
             if res.get("success"):
@@ -309,93 +315,144 @@ class AgentService:
             )
             return weather_msg, [{"tool": "fetch_weather", "arguments": {"city": w["city"]}, "result": f"{w['temp_c']}°C, {w['condition']}"}]
 
-        # 13. Deterministic Android Phone Control via Wireless ADB
-        if any(p in lower for p in ["find my phone", "ring my phone", "ring phone", "where is my phone", "siren on phone", "ping my phone"]):
-            res = tool_registry.execute_tool("control_android_phone", {"action": "ring"})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "ring"}, "result": "Phone ringing"}]
-                return f"⚠️ {data.get('error')}", []
+        # 13. Deterministic Windows Laptop Control (Fast & Reliable for Telegram Remote Control)
+        if any(p in lower for p in ["lock laptop", "lock my laptop", "lock screen", "lock my screen", "lock pc", "lock computer", "lock my pc", "lock my computer"]):
+            res = tool_registry.execute_tool("lock_laptop", {})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"🔒 **{data['message']}**", [{"tool": "lock_laptop", "arguments": {}, "result": data["message"]}]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
 
-        if any(p in lower for p in ["flashlight", "torch", "flash on", "flash off", "turn on flash", "turn off flash", "turn of flash", "mobile flash", "phone flash"]):
-            is_off = any(w in lower for w in ["off", "turn of ", "turn of\b", "disable", "stop"]) or "turn of flash" in lower
-            is_on = any(w in lower for w in ["on", "enable", "start"]) and not is_off
-            act = "torch_off" if is_off else "torch_on" if is_on else "torch_toggle"
-            val = "off" if is_off else "on" if is_on else "toggle"
-            res = tool_registry.execute_tool("control_android_phone", {"action": act, "value": val})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": act, "value": val}, "result": f"Flashlight {val}"}]
-                return f"⚠️ {data.get('error')}", []
+        if any(p in lower for p in ["laptop status", "system status", "check battery", "battery status", "battery level", "check laptop", "cpu usage", "ram usage", "pc status"]):
+            res = tool_registry.execute_tool("get_system_status", {})
+            if res.get("success") and isinstance(res.get("result"), dict):
+                s = res["result"]
+                batt = s.get("battery", {})
+                batt_str = f"{batt.get('percent')}% ({'Plugged in' if batt.get('power_plugged') else batt.get('time_left_minutes', 'On battery')})" if "percent" in batt else batt.get("status", "N/A")
+                reply = (
+                    f"💻 **Laptop System Status ({s.get('os', 'Windows')})**\n"
+                    f"• **Battery:** {batt_str}\n"
+                    f"• **CPU:** {s.get('cpu_usage_percent')}%\n"
+                    f"• **RAM:** {s.get('ram_percent')}% ({s.get('ram_used_gb')} / {s.get('ram_total_gb')} GB)\n"
+                    f"• **Free Disk:** {s.get('disk_free_gb')} / {s.get('disk_total_gb')} GB"
+                )
+                return reply, [{"tool": "get_system_status", "arguments": {}, "result": "Fetched laptop vitals"}]
 
-        if any(p in lower for p in ["silent my phone", "phone on silent", "vibrate my phone", "phone on vibrate", "unmute my phone", "normal mode on phone"]):
-            mode = "vibrate" if "vibrate" in lower else "normal" if ("unmute" in lower or "normal" in lower) else "silent"
-            res = tool_registry.execute_tool("control_android_phone", {"action": mode, "value": mode})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": mode, "value": mode}, "result": f"Phone mode: {mode}"}]
-                return f"⚠️ {data.get('error')}", []
+        m_vol = re.search(r"\b(?:set\s+)?(?:laptop\s+|system\s+)?volume\s+(?:to\s+|at\s+)?(\d{1,3})\s*%?\b", lower)
+        if m_vol:
+            lvl = max(0, min(100, int(m_vol.group(1))))
+            res = tool_registry.execute_tool("set_system_volume", {"level": lvl})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"🔊 **{data['message']}**", [{"tool": "set_system_volume", "arguments": {"level": lvl}, "result": data["message"]}]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
 
-        if any(p in lower for p in ["lock my phone", "lock phone", "turn off phone screen"]):
-            res = tool_registry.execute_tool("control_android_phone", {"action": "lock"})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "lock"}, "result": "Locked phone"}]
-                return f"⚠️ {data.get('error')}", []
+        if any(p in lower for p in ["volume up", "increase volume", "turn up volume", "louder"]):
+            res = tool_registry.execute_tool("media_control", {"action": "volume_up"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🔊 **{data.get('message', 'Increased laptop volume.')}**", [{"tool": "media_control", "arguments": {"action": "volume_up"}, "result": "volume_up"}]
 
-        if any(p in lower for p in ["wake my phone", "wake up phone", "unlock my phone", "unlock phone"]):
-            res = tool_registry.execute_tool("control_android_phone", {"action": "wake"})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "wake"}, "result": "Woke phone"}]
-                return f"⚠️ {data.get('error')}", []
+        if any(p in lower for p in ["volume down", "decrease volume", "lower volume", "quieter"]):
+            res = tool_registry.execute_tool("media_control", {"action": "volume_down"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🔉 **{data.get('message', 'Decreased laptop volume.')}**", [{"tool": "media_control", "arguments": {"action": "volume_down"}, "result": "volume_down"}]
 
-        if any(p in lower for p in ["answer call", "pick up call", "accept call"]):
-            res = tool_registry.execute_tool("control_android_phone", {"action": "answer_call"})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "answer_call"}, "result": "Answered call"}]
-                return f"⚠️ {data.get('error')}", []
+        if lower in ("mute", "unmute", "mute laptop", "unmute laptop", "mute audio", "unmute audio", "mute volume", "unmute volume"):
+            act = "unmute" if "unmute" in lower else "mute"
+            res = tool_registry.execute_tool("media_control", {"action": act})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🔇 **{data.get('message', 'Toggled laptop mute.')}**", [{"tool": "media_control", "arguments": {"action": act}, "result": act}]
 
-        if any(p in lower for p in ["end call", "hang up", "reject call"]):
-            res = tool_registry.execute_tool("control_android_phone", {"action": "end_call"})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "end_call"}, "result": "Ended call"}]
-                return f"⚠️ {data.get('error')}", []
+        m_bright = re.search(r"\b(?:set\s+)?(?:screen\s+|laptop\s+)?brightness\s+(?:to\s+|at\s+)?(\d{1,3})\s*%?\b", lower)
+        if m_bright:
+            lvl = max(0, min(100, int(m_bright.group(1))))
+            res = tool_registry.execute_tool("set_screen_brightness", {"level": lvl})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"🔆 **{data['message']}**", [{"tool": "set_screen_brightness", "arguments": {"level": lvl}, "result": data["message"]}]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
 
-        m_call = re.search(
-            r"\b(?:make\s+a\s+(?:phone\s+)?call\s+to|phone\s+call\s+to|call\s+to|call|dial)\s+([a-zA-Z0-9\+\-\s]{2,35})",
-            msg,
-            re.IGNORECASE,
-        )
-        if m_call:
-            target = m_call.group(1).strip()
-            target = re.sub(r"\s+(?:on|in|from|using|via)\s+(?:my\s+)?(?:phone|mobile|android|contacts|contact\s+list).*$", "", target, flags=re.IGNORECASE).strip(" .?!")
-            if target and target.lower() not in ("me", "it", "you", "back", "off"):
-                res = tool_registry.execute_tool("call_or_message_on_phone", {"mode": "call", "number": target})
-                if res.get("success"):
-                    data = res["result"]
-                    if data.get("success"):
-                        return data["message"], [{"tool": "call_or_message_on_phone", "arguments": {"mode": "call", "number": target}, "result": f"Calling {target}"}]
-                    return f"⚠️ {data.get('error')}", []
+        if lower in ("play", "pause", "play pause", "play/pause", "pause music", "resume music", "pause video", "resume video", "play music"):
+            res = tool_registry.execute_tool("media_control", {"action": "play_pause"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"⏯️ **{data.get('message', 'Toggled playback on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "play_pause"}, "result": "play_pause"}]
 
-        m_phone_app = re.search(r"\b(?:open|launch)\s+([a-zA-Z0-9\s]+?)\s+(?:on|in)\s+(?:my\s+)?(?:phone|android|mobile)\b", lower)
-        if m_phone_app:
-            app_name = m_phone_app.group(1).strip()
-            res = tool_registry.execute_tool("control_android_phone", {"action": "open_app", "app": app_name, "value": app_name})
-            if res.get("success"):
-                data = res["result"]
-                if data.get("success"):
-                    return data["message"], [{"tool": "control_android_phone", "arguments": {"action": "open_app", "app": app_name}, "result": f"Opened {app_name} on phone"}]
-                return f"⚠️ {data.get('error')}", []
+        if any(p in lower for p in ["next song", "next track", "skip song", "skip track"]):
+            res = tool_registry.execute_tool("media_control", {"action": "next"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"⏭️ **{data.get('message', 'Skipped to next track on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "next"}, "result": "next"}]
+
+        if any(p in lower for p in ["previous song", "previous track", "prev song", "prev track"]):
+            res = tool_registry.execute_tool("media_control", {"action": "previous"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"⏮️ **{data.get('message', 'Went to previous track on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "previous"}, "result": "previous"}]
+
+        if any(p in lower for p in ["stop music", "stop playback", "stop media"]):
+            res = tool_registry.execute_tool("media_control", {"action": "stop"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"⏹️ **{data.get('message', 'Stopped media playback on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "stop"}, "result": "stop"}]
+
+        if any(p in lower for p in ["running apps", "list running apps", "what apps are running", "what apps are open", "show running apps", "check running apps"]):
+            res = tool_registry.execute_tool("list_running_applications", {})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            apps = data.get("apps", [])
+            return f"🖥️ **Running Laptop Apps ({len(apps)}):**\n`{', '.join(apps[:25])}`", [{"tool": "list_running_applications", "arguments": {}, "result": f"{len(apps)} apps"}]
+
+        m_folder = re.search(r"\bopen\s+(?:the\s+)?(desktop|downloads|documents|pictures|music|videos|home)(?:\s+folder)?\b", lower)
+        if m_folder:
+            folder = m_folder.group(1)
+            res = tool_registry.execute_tool("open_folder", {"folder_name": folder})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"📁 **{data['message']}**", [{"tool": "open_folder", "arguments": {"folder_name": folder}, "result": data["message"]}]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
+
+        m_yt = re.search(r"\b(?:search\s+youtube\s+for|play\s+on\s+youtube|youtube\s+search)\s+(.+)", msg, re.IGNORECASE)
+        if m_yt:
+            q = m_yt.group(1).strip(" .?!")
+            res = tool_registry.execute_tool("search_web", {"query": q, "platform": "youtube"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"▶️ **{data.get('message', f'Searched YouTube for {q}')}**", [{"tool": "search_web", "arguments": {"query": q, "platform": "youtube"}, "result": f"YouTube: {q}"}]
+
+        m_google = re.search(r"\b(?:search\s+google\s+for|google\s+search|search\s+web\s+for)\s+(.+)", msg, re.IGNORECASE)
+        if m_google:
+            q = m_google.group(1).strip(" .?!")
+            res = tool_registry.execute_tool("search_web", {"query": q, "platform": "google"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🔎 **{data.get('message', f'Searched Google for {q}')}**", [{"tool": "search_web", "arguments": {"query": q, "platform": "google"}, "result": f"Google: {q}"}]
+
+        m_open = re.search(r"^(?:please\s+)?(?:open|launch|start)\s+(.+?)(?:\s+on\s+(?:my\s+)?(?:laptop|pc|computer))?$", msg, re.IGNORECASE)
+        if m_open:
+            target_raw = m_open.group(1).strip(" .?!")
+            target_low = target_raw.lower()
+            web_shortcuts = {
+                "youtube": "https://www.youtube.com",
+                "google": "https://www.google.com",
+                "gmail": "https://mail.google.com",
+                "github": "https://github.com",
+                "chatgpt": "https://chatgpt.com",
+                "linkedin": "https://www.linkedin.com",
+                "netflix": "https://www.netflix.com",
+            }
+            if target_low in web_shortcuts or target_low.startswith(("http://", "https://", "www.")) or re.match(r"^[a-z0-9\-]+\.(com|org|net|io|in|ai|dev|co)(/.*)?$", target_low):
+                url = web_shortcuts.get(target_low, target_raw)
+                res = tool_registry.execute_tool("open_url", {"url": url})
+                data = res.get("result") if isinstance(res.get("result"), dict) else {}
+                return f"🌐 **{data.get('message', f'Opened {url}')}**", [{"tool": "open_url", "arguments": {"url": url}, "result": f"Opened {url}"}]
+            else:
+                res = tool_registry.execute_tool("open_application", {"app_name": target_raw})
+                data = res.get("result") if isinstance(res.get("result"), dict) else {}
+                if res.get("success") and data.get("status") == "success":
+                    return f"🚀 **{data['message']}**", [{"tool": "open_application", "arguments": {"app_name": target_raw}, "result": data["message"]}]
+                return f"⚠️ {data.get('message') or res.get('error')}", []
+
+        m_close = re.search(r"^(?:please\s+)?(?:close|kill|exit|terminate|quit)\s+(.+?)(?:\s+on\s+(?:my\s+)?(?:laptop|pc|computer))?$", msg, re.IGNORECASE)
+        if m_close:
+            app_name = m_close.group(1).strip(" .?!")
+            res = tool_registry.execute_tool("close_application", {"app_name": app_name})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            icon = "✅" if data.get("status") == "success" else "ℹ️"
+            return f"{icon} **{data.get('message', f'Closed {app_name}')}**", [{"tool": "close_application", "arguments": {"app_name": app_name}, "result": data.get("message", "")}]
 
         # 14. Time-Aligned Greeting when user says "hi", "hello", "hey", "good morning/afternoon/evening"
         clean_greet = re.sub(r"[^a-z\s]", "", lower).strip()
@@ -546,12 +603,6 @@ class AgentService:
                     fallback_tools = self._extract_json_tool_fallback(content)
                     if fallback_tools:
                         tool_calls = [{"function": {"name": t["name"], "arguments": t["arguments"]}} for t in fallback_tools]
-
-                # Intercept when small models talk about `control_android_phone` in prose instead of calling it
-                if not tool_calls and "control_android_phone" in content:
-                    m_act = re.search(r"(?:action[`'\"]?\s*(?:set\s+to|=|:)\s*[`'\"]?)([a-z_]+)", content, re.IGNORECASE)
-                    act_name = m_act.group(1) if m_act else "torch_toggle"
-                    tool_calls = [{"function": {"name": "control_android_phone", "arguments": {"action": act_name, "value": act_name}}}]
 
                 # If no tool calls requested, we have the final assistant reply
                 if not tool_calls:

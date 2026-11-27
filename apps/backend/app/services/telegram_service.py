@@ -19,16 +19,16 @@ from app.tools.registry import tool_registry
 class TelegramBotService:
     """Connects RUDRA to your phone from anywhere in the world via Telegram Long-Polling (zero port forwarding required)."""
 
-    # Persistent bottom button pad on the user's phone inside Telegram
+    # Persistent bottom button pad on the user's phone inside Telegram (Laptop Remote Control)
     MAIN_REPLY_KEYBOARD = {
         "keyboard": [
-            [{"text": "🌅 Briefing"}, {"text": "🧠 Analyze News"}, {"text": "📸 Screen"}],
+            [{"text": "📸 Screen"}, {"text": "📊 Laptop Status"}, {"text": "🖥️ Running Apps"}],
+            [{"text": "⏯️ Play/Pause"}, {"text": "🔇 Mute"}, {"text": "🔒 Lock Laptop"}],
+            [{"text": "🌅 Briefing"}, {"text": "🧠 Analyze News"}, {"text": "📬 Mail"}],
             [{"text": "📈 US Stocks"}, {"text": "🇮🇳 India Stocks"}, {"text": "💼 Portfolio"}],
-            [{"text": "💻 Build & Deploy"}, {"text": "🏛️ Buffett 13F"}, {"text": "📬 Mail"}],
-            [{"text": "📅 Schedule"}, {"text": "⏰ Alarms"}, {"text": "💡 Ideas"}],
-            [{"text": "🎓 Learn"}, {"text": "🌙 Night Shift"}, {"text": "📊 Laptop Status"}],
-            [{"text": "📱 Ring Phone"}, {"text": "🔦 Phone Torch"}, {"text": "🔊 Voice Reply"}],
-            [{"text": "🔄 Switch Persona"}],
+            [{"text": "💻 Build & Deploy"}, {"text": "🏛️ Buffett 13F"}, {"text": "📅 Schedule"}],
+            [{"text": "⏰ Alarms"}, {"text": "💡 Ideas"}, {"text": "🎓 Learn"}],
+            [{"text": "🌙 Night Shift"}, {"text": "🔊 Voice Reply"}, {"text": "🔄 Switch Persona"}],
         ],
         "resize_keyboard": True,
         "is_persistent": True,
@@ -45,6 +45,8 @@ class TelegramBotService:
         self.voice_reply_enabled: bool = True
         self.conversation_id: str | None = None
         self.bot_username: str | None = None
+        self.polling_active: bool = False
+        self.last_poll_error: str | None = None
 
     def _get_clean_token(self) -> str:
         import re
@@ -185,10 +187,11 @@ class TelegramBotService:
         info = self.get_bot_info()
         if info.get("ok"):
             self.bot_username = info["result"].get("username")
-            logger.info(f"Telegram Bot @{self.bot_username} online and polling for phone commands.")
+            logger.info(f"Telegram Bot @{self.bot_username} online and polling for laptop commands.")
 
         while self._running:
             if not self.is_configured():
+                self.polling_active = False
                 time.sleep(5)
                 continue
 
@@ -199,14 +202,30 @@ class TelegramBotService:
                         params={"offset": self._last_update_id + 1, "timeout": 15},
                     )
                     if res.status_code == 200:
+                        self.polling_active = True
+                        self.last_poll_error = None
                         data = res.json()
                         for upd in data.get("result", []):
                             self._last_update_id = upd["update_id"]
                             self._handle_update(upd)
+                    elif res.status_code == 409:
+                        self.polling_active = False
+                        self.last_poll_error = (
+                            "409 Conflict: Another bot instance (such as Hugging Face Space) "
+                            "is already polling this TELEGRAM_BOT_TOKEN. Pause/stop the cloud instance "
+                            "so your laptop can receive Telegram commands."
+                        )
+                        logger.warning(f"Telegram polling conflict: {self.last_poll_error}")
+                        time.sleep(6)
                     else:
+                        self.polling_active = False
+                        self.last_poll_error = f"HTTP {res.status_code}: {res.text[:200]}"
+                        logger.warning(f"Telegram getUpdates error: {self.last_poll_error}")
                         time.sleep(4)
             except Exception as e:
-                logger.debug(f"Telegram poll cycle note: {e}")
+                self.polling_active = False
+                self.last_poll_error = str(e)
+                logger.warning(f"Telegram poll cycle error: {e}")
                 time.sleep(4)
 
     def _transcribe_telegram_media(self, file_id: str) -> str | None:
@@ -300,18 +319,21 @@ class TelegramBotService:
         # 1. Start / Menu
         if lower in ("/start", "/menu", "/help", "menu", "help"):
             welcome = (
-                f"⚡ *RUDRA // MOBILE COMMAND CENTER ONLINE*\n"
+                f"⚡ *RUDRA // LAPTOP REMOTE COMMAND CENTER ONLINE*\n"
                 f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                f"Connected to your laptop from anywhere! 📱💻\n"
+                f"Control your Windows laptop directly from your phone! 📱➡️💻\n"
                 f"• *Your Chat ID:* `{chat_id}`\n"
                 f"• *Active Persona:* `{self.persona.upper()}`\n\n"
-                f"*Tap any button on your phone keypad below or send any natural message:*\n"
-                f"• `🌅 Briefing` — Weather, Schedule, News, Battery\n"
-                f"• `📸 Screen` — Get a live screenshot of your laptop\n"
-                f"• `📈 US Stocks` / `🇮🇳 India Stocks` — Live Stock Screener\n"
-                f"• `🏛️ Buffett 13F` — Copy Superinvestor 13F Portfolios\n"
-                f"• `📅 Schedule` / `⏰ Alarms` / `💡 Ideas` / `🎓 Learn` / `🌙 Night Shift`\n"
-                f"• Or type anything: *\"Analyze stock NVDA\"*, *\"Set alarm for 6:30 AM\"*, *\"Open Spotify\"*!"
+                f"*Quick Laptop Remote Controls:*\n"
+                f"• `📸 Screen` — Capture a live screenshot of your laptop\n"
+                f"• `📊 Laptop Status` — Battery, CPU, RAM & Free Disk\n"
+                f"• `🖥️ Running Apps` — See open applications on your laptop\n"
+                f"• `⏯️ Play/Pause` / `🔇 Mute` / `🔒 Lock Laptop`\n\n"
+                f"*Or type/speak any laptop command:*\n"
+                f"• *\"Open Chrome\"*, *\"Close Spotify\"*, *\"Open YouTube\"*\n"
+                f"• *\"Set volume to 50\"*, *\"Volume up\"*, *\"Set brightness to 70\"*\n"
+                f"• *\"Lock laptop\"*, *\"Next song\"*, *\"Open Downloads folder\"*\n"
+                f"• *\"Analyze stock NVDA\"*, *\"Set alarm for 6:30 AM\"*!"
             )
             self.send_message(chat_id, welcome)
             return
@@ -341,16 +363,18 @@ class TelegramBotService:
             return
 
         # 3. Live Laptop Screenshot to Phone
-        if lower in ("📸 screen", "/screen", "screenshot"):
+        if lower in ("📸 screen", "/screen", "screenshot", "take screenshot"):
             self.send_message(chat_id, "📸 *Capturing live laptop screen...*")
             res = tool_registry.execute_tool("capture_screen", {})
-            if res.get("success"):
-                img_path = res["result"]["file_path"]
-                w = res["result"]["width"]
-                h = res["result"]["height"]
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success" and data.get("file_path"):
+                img_path = data["file_path"]
+                w = data.get("width", 0)
+                h = data.get("height", 0)
                 self.send_photo(chat_id, img_path, caption=f"💻 Live Laptop Screen ({w}x{h})")
             else:
-                self.send_message(chat_id, f"⚠️ Could not capture screen: {res.get('error')}")
+                err_msg = data.get("message") or res.get("error") or "Unknown screenshot error"
+                self.send_message(chat_id, f"⚠️ Could not capture screen: {err_msg}")
             return
 
         # 4. Morning / Daily Briefing
@@ -492,17 +516,34 @@ class TelegramBotService:
             self.send_message(chat_id, msg)
             return
 
-        # 15b. Quick Wireless ADB Phone Actions from Keypad
-        if lower in ("📱 ring phone", "/ringphone"):
-            from app.services.phone_service import phone_service
-            res = phone_service.trigger_action(action="ring")
-            self.send_message(chat_id, res.get("message") or f"⚠️ {res.get('error')}")
+        # 15b. Quick Laptop Remote Control Actions from Keypad
+        if lower in ("🖥️ running apps", "/apps", "running apps"):
+            res = tool_registry.execute_tool("list_running_applications", {})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            apps = data.get("apps", [])
+            if apps:
+                app_list = ", ".join(apps[:25])
+                self.send_message(chat_id, f"🖥️ *Running Laptop Apps ({len(apps)}):*\n`{app_list}`\n\n_Reply `Close <app>` to close any app._")
+            else:
+                self.send_message(chat_id, "🖥️ Could not list running apps.")
             return
 
-        if lower in ("🔦 phone torch", "/torch"):
-            from app.services.phone_service import phone_service
-            res = phone_service.trigger_action(action="torch_toggle", value="toggle")
-            self.send_message(chat_id, res.get("message") or f"⚠️ {res.get('error')}")
+        if lower in ("⏯️ play/pause", "/play", "/pause", "play/pause"):
+            res = tool_registry.execute_tool("media_control", {"action": "play_pause"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            self.send_message(chat_id, f"⏯️ {data.get('message', 'Toggled media playback on laptop.')}")
+            return
+
+        if lower in ("🔇 mute", "/mute"):
+            res = tool_registry.execute_tool("media_control", {"action": "mute"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            self.send_message(chat_id, f"🔇 {data.get('message', 'Toggled mute on laptop.')}")
+            return
+
+        if lower in ("🔒 lock laptop", "/lock"):
+            res = tool_registry.execute_tool("lock_laptop", {})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            self.send_message(chat_id, f"🔒 {data.get('message', 'Locked laptop screen.')}")
             return
 
         # 16. General Natural Language Command -> RUDRA Agent (all 42 tools!)

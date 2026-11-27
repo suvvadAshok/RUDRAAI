@@ -91,7 +91,10 @@ from app.services.telegram_service import telegram_service
 Base.metadata.create_all(bind=engine)
 health_monitor_service.start_daemon()
 organizer_service.start_daemon()
-telegram_service.start_daemon()
+# Do NOT poll Telegram from the Linux cloud Space by default — otherwise it causes HTTP 409 Conflict
+# and hijacks Telegram commands meant for the local Windows laptop!
+if os.environ.get("ENABLE_CLOUD_TELEGRAM", "").strip().lower() == "true":
+    telegram_service.start_daemon()
 
 
 def chat_with_rudra(message: str, history: list, persona_choice: str):

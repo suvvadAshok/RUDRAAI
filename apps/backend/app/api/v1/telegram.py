@@ -23,6 +23,8 @@ def get_telegram_status():
         "bot_username": telegram_service.bot_username,
         "allowed_chat_id": telegram_service.allowed_chat_id,
         "last_active_chat_id": telegram_service.last_active_chat_id,
+        "polling_active": telegram_service.polling_active,
+        "last_poll_error": telegram_service.last_poll_error,
         "info": telegram_service.get_bot_info() if telegram_service.is_configured() else None,
     }
 

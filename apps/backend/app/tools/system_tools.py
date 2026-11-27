@@ -66,32 +66,55 @@ def open_application(app_name: str) -> dict:
         "notepad": "notepad.exe",
         "calc": "calc.exe",
         "calculator": "calc.exe",
-        "chrome": "chrome.exe",
-        "google chrome": "chrome.exe",
-        "edge": "msedge.exe",
-        "microsoft edge": "msedge.exe",
-        "spotify": "spotify.exe",
-        "code": "code.cmd",
-        "vscode": "code.cmd",
-        "vs code": "code.cmd",
-        "visual studio code": "code.cmd",
+        "chrome": "chrome",
+        "google chrome": "chrome",
+        "edge": "msedge",
+        "microsoft edge": "msedge",
+        "firefox": "firefox",
+        "spotify": "spotify",
+        "code": "code",
+        "vscode": "code",
+        "vs code": "code",
+        "visual studio code": "code",
         "explorer": "explorer.exe",
         "file explorer": "explorer.exe",
         "cmd": "cmd.exe",
+        "command prompt": "cmd.exe",
+        "powershell": "powershell.exe",
         "terminal": "wt.exe",
         "windows terminal": "wt.exe",
         "task manager": "taskmgr.exe",
         "settings": "ms-settings:",
+        "paint": "mspaint.exe",
+        "word": "winword",
+        "excel": "excel",
+        "powerpoint": "powerpnt",
+        "vlc": "vlc",
+        "whatsapp": "whatsapp:",
+        "telegram": "tg:",
     }
 
-    target = app_mapping.get(app_name.lower().strip(), app_name.strip())
+    clean = app_name.lower().strip()
+    target = app_mapping.get(clean, app_name.strip())
 
     try:
-        if target.startswith("ms-settings:"):
-            os.system(f"start {target}")
+        if platform.system().lower() == "windows":
+            # Use Windows shell start / os.startfile so App Paths (chrome, msedge, winword, etc.) and URI schemes resolve properly
+            try:
+                os.startfile(target)
+            except OSError:
+                res = subprocess.run(
+                    ["cmd", "/c", "start", "", target],
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                )
+                if res.returncode != 0:
+                    err = (res.stderr or res.stdout or "").strip()
+                    return {"status": "error", "message": f"Could not launch '{app_name}': {err or 'Application not found'}"}
         else:
             subprocess.Popen(target, shell=True)
-        return {"status": "success", "message": f"Successfully launched '{app_name}'."}
+        return {"status": "success", "message": f"Successfully launched '{app_name}' on your laptop."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to launch '{app_name}': {str(e)}"}
 
@@ -144,53 +167,73 @@ def list_running_applications() -> dict:
 )
 def set_system_volume(level: int) -> dict:
     # Bound between 0 and 100
-    level = max(0, min(100, level))
-    
-    # PowerShell command using AudioDeviceCmdlets or SendKeys / NirCmd fallback
-    # In Windows PowerShell, we can adjust volume using Audio Endpoint or PowerShell script
-    ps_cmd = f"""
-    $obj = New-Object -ComObject WScript.Shell
-    # Send Mute/Unmute or keys if needed
-    """
-    # Alternative using PowerShell sound keys
+    level = max(0, min(100, int(level)))
+
     try:
-        # Calculate steps: 50 steps of 2%
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command", f"""
-            Add-Type -TypeDefinition @"
-            using System.Runtime.InteropServices;
-            [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-            public interface IAudioEndpointVolume {{
-                int SetMasterVolumeLevelScalar(float fLevel, System.Guid pguidEventContext);
-                int GetMasterVolumeLevelScalar(out float pfLevel);
-            }}
-            [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-            public interface IMMDevice {{
-                int Activate(ref System.Guid id, int clsCtx, int activationParams, out IAudioEndpointVolume aev);
-            }}
-            [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-            public interface IMMDeviceEnumerator {{
-                int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
-            }}
-            [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] public class MMDeviceEnumeratorComObject {{ }}
-            public class AudioControl {{
-                public static void SetVolume(float level) {{
-                    var enumerator = new MMDeviceEnumeratorComObject() as IMMDeviceEnumerator;
-                    IMMDevice dev = null;
-                    enumerator.GetDefaultAudioEndpoint(0, 1, out dev);
-                    Guid IID_IAudioEndpointVolume = typeof(IAudioEndpointVolume).GUID;
-                    IAudioEndpointVolume epv = null;
-                    dev.Activate(ref IID_IAudioEndpointVolume, 23, 0, out epv);
-                    epv.SetMasterVolumeLevelScalar(level, System.Guid.Empty);
-                }}
-            }}
-"@
-            [AudioControl]::SetVolume({level / 100.0})
-            """],
+        ps_script = f"""
+$code = @'
+using System;
+using System.Runtime.InteropServices;
+
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioEndpointVolume {{
+    int RegisterControlChangeNotify(IntPtr pNotify);
+    int UnregisterControlChangeNotify(IntPtr pNotify);
+    int GetChannelCount(out uint pnChannelCount);
+    int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+    int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+    int GetMasterVolumeLevel(out float pfLevelDB);
+    int GetMasterVolumeLevelScalar(out float pfLevel);
+    int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+    int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+    int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+    int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+    int GetMute(out bool pbMute);
+}}
+
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevice {{
+    int Activate(ref Guid iid, uint dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+}}
+
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDeviceEnumerator {{
+    int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+}}
+
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+public class MMDeviceEnumeratorComObject {{}}
+
+public class RudraAudioControl {{
+    public static void SetVolume(float level) {{
+        var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        IMMDevice dev;
+        Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out dev));
+        Guid iid = typeof(IAudioEndpointVolume).GUID;
+        object obj;
+        Marshal.ThrowExceptionForHR(dev.Activate(ref iid, 23, IntPtr.Zero, out obj));
+        var epv = (IAudioEndpointVolume)obj;
+        Guid ctx = Guid.Empty;
+        Marshal.ThrowExceptionForHR(epv.SetMute(level <= 0.0f, ref ctx));
+        Marshal.ThrowExceptionForHR(epv.SetMasterVolumeLevelScalar(level, ref ctx));
+    }}
+}}
+'@
+Add-Type -TypeDefinition $code
+[RudraAudioControl]::SetVolume([float]{level / 100.0})
+"""
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
             capture_output=True,
-            timeout=5
+            text=True,
+            timeout=10,
         )
-        return {"status": "success", "message": f"Volume set to {level}%."}
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            return {"status": "error", "message": f"Failed to set volume: {err}"}
+        return {"status": "success", "message": f"Laptop volume set to {level}%."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to set volume: {str(e)}"}
 
@@ -200,30 +243,36 @@ def set_system_volume(level: int) -> dict:
     description="Controls media playback on the laptop: 'play_pause', 'next', 'previous', 'stop', 'mute', 'volume_up', 'volume_down'.",
 )
 def media_control(action: str) -> dict:
+    # Win32 Virtual-Key Codes
     key_codes = {
-        "play_pause": "0xCD",
-        "play": "0xCD",
-        "pause": "0xCD",
-        "next": "0xB0",
-        "previous": "0xB1",
-        "prev": "0xB1",
-        "stop": "0xB2",
-        "volume_up": "0xAF",
-        "volume_down": "0xAE",
-        "mute": "0xAD",
+        "play_pause": 0xB3,  # VK_MEDIA_PLAY_PAUSE
+        "play": 0xB3,
+        "pause": 0xB3,
+        "next": 0xB0,        # VK_MEDIA_NEXT_TRACK
+        "previous": 0xB1,    # VK_MEDIA_PREV_TRACK
+        "prev": 0xB1,
+        "stop": 0xB2,        # VK_MEDIA_STOP
+        "volume_up": 0xAF,   # VK_VOLUME_UP
+        "volume_down": 0xAE, # VK_VOLUME_DOWN
+        "mute": 0xAD,        # VK_VOLUME_MUTE
+        "unmute": 0xAD,
     }
-    
-    code = key_codes.get(action.lower().strip())
-    if not code:
+
+    act = action.lower().strip()
+    vk_code = key_codes.get(act)
+    if not vk_code:
         return {"status": "error", "message": f"Unknown media action '{action}'. Supported: {list(key_codes.keys())}"}
 
     try:
-        ps_cmd = f"""
-        $wscript = New-Object -ComObject WScript.Shell
-        $wscript.SendKeys([char]{int(code, 16)})
-        """
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, timeout=5)
-        return {"status": "success", "message": f"Triggered media action '{action}'."}
+        if platform.system().lower() == "windows":
+            import ctypes
+            KEYEVENTF_KEYUP = 0x0002
+            repeats = 5 if act in ("volume_up", "volume_down") else 1
+            for _ in range(repeats):
+                ctypes.windll.user32.keybd_event(vk_code, 0, 0, 0)
+                ctypes.windll.user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
+            return {"status": "success", "message": f"Triggered laptop media action '{act}'."}
+        return {"status": "error", "message": "Media key simulation is only supported on Windows."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to perform media action: {str(e)}"}
 
@@ -233,10 +282,28 @@ def media_control(action: str) -> dict:
     description="Sets the laptop screen brightness percentage (0-100).",
 )
 def set_screen_brightness(level: int) -> dict:
-    level = max(0, min(100, level))
+    level = max(0, min(100, int(level)))
     try:
         ps_cmd = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {level})"
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, timeout=5)
-        return {"status": "success", "message": f"Screen brightness set to {level}%."}
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=8)
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            return {"status": "error", "message": f"Failed to set brightness: {err}"}
+        return {"status": "success", "message": f"Laptop screen brightness set to {level}%."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to set brightness: {str(e)}"}
+
+
+@tool_registry.register(
+    name="lock_laptop",
+    description="Locks the Windows laptop screen immediately.",
+)
+def lock_laptop() -> dict:
+    try:
+        if platform.system().lower() == "windows":
+            import ctypes
+            ctypes.windll.user32.LockWorkStation()
+            return {"status": "success", "message": "Locked your laptop screen."}
+        return {"status": "error", "message": "Lock workstation is only supported on Windows."}
+    except Exception as e:
+        return {"status": "error", "message": f"Failed to lock laptop: {str(e)}"}
