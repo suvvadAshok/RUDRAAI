@@ -197,11 +197,12 @@ with gr.Blocks(title="RUDRA AI — 24/7 Command Center") as demo:
         gpu_out = gr.Textbox(label="ZeroGPU Status")
         gpu_btn.click(fn=_rudra_zerogpu_accelerate, inputs=[], outputs=[gpu_out])
 
-app = gr.mount_gradio_app(fastapi_app, demo, path="/")
+app = gr.mount_gradio_app(fastapi_app, demo, path="/", ssr_mode=False)
 
 if __name__ == "__main__":
     import uvicorn
 
-    port = int(os.environ.get("PORT", os.environ.get("GRADIO_SERVER_PORT", 7860)))
+    port = int(os.environ.get("PORT", 7860))
+    print(f"[RUDRA Cloud] Starting FastAPI + Gradio server on 0.0.0.0:{port} (GRADIO_SERVER_PORT={os.environ.get('GRADIO_SERVER_PORT')})")
     uvicorn.run(app, host="0.0.0.0", port=port)
 
