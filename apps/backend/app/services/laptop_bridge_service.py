@@ -23,6 +23,7 @@ LAPTOP_REMOTE_TOOLS = frozenset({
     "media_control",
     "set_screen_brightness",
     "lock_laptop",
+    "press_hotkey",
     "capture_screen",
     "open_folder",
     "search_files",

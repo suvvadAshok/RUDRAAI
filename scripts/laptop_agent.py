@@ -121,6 +121,63 @@ def tool_get_system_status() -> dict[str, Any]:
     }
 
 
+def _resolve_windows_exe(name: str) -> str | None:
+    """Resolves common Windows application executable paths directly (Program Files, LocalAppData, Registry App Paths)."""
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    local = os.environ.get("LOCALAPPDATA", "")
+    roaming = os.environ.get("APPDATA", "")
+
+    candidates_map = {
+        "chrome": [
+            os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(local, "Google", "Chrome", "Application", "chrome.exe"),
+        ],
+        "msedge": [
+            os.path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+            os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+        ],
+        "code": [
+            os.path.join(local, "Programs", "Microsoft VS Code", "Code.exe"),
+            os.path.join(pf, "Microsoft VS Code", "Code.exe"),
+        ],
+        "spotify": [
+            os.path.join(roaming, "Spotify", "Spotify.exe"),
+            os.path.join(local, "Microsoft", "WindowsApps", "Spotify.exe"),
+        ],
+        "firefox": [
+            os.path.join(pf, "Mozilla Firefox", "firefox.exe"),
+            os.path.join(pf86, "Mozilla Firefox", "firefox.exe"),
+        ],
+        "vlc": [
+            os.path.join(pf, "VideoLAN", "VLC", "vlc.exe"),
+            os.path.join(pf86, "VideoLAN", "VLC", "vlc.exe"),
+        ],
+    }
+
+    for path in candidates_map.get(name.lower(), []):
+        if path and os.path.isfile(path):
+            return path
+
+    # Try Windows Registry App Paths
+    try:
+        import winreg
+        exe_key = name if name.lower().endswith(".exe") else f"{name}.exe"
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_key}") as k:
+                    val, _ = winreg.QueryValueEx(k, None)
+                    val = str(val).strip('"')
+                    if val and os.path.isfile(val):
+                        return val
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return None
+
+
 def tool_open_application(app_name: str = "") -> dict[str, Any]:
     app_mapping = {
         "notepad": "notepad.exe",
@@ -159,6 +216,10 @@ def tool_open_application(app_name: str = "") -> dict[str, Any]:
         return {"status": "error", "message": "No application name specified."}
 
     try:
+        resolved = _resolve_windows_exe(target)
+        if resolved:
+            subprocess.Popen([resolved], close_fds=True)
+            return {"status": "success", "message": f"Successfully launched '{app_name}' on your laptop."}
         try:
             os.startfile(target)
         except OSError:
@@ -403,13 +464,48 @@ def tool_read_file_content(file_path: str = "", max_lines: int = 150) -> dict[st
         return {"status": "error", "message": f"Failed to read file: {e}"}
 
 
-def tool_open_url(url: str = "") -> dict[str, Any]:
+def tool_press_hotkey(keys: str = "") -> dict[str, Any]:
+    vk_map = {
+        "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
+        "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "escape": 0x1B, "space": 0x20,
+        "f4": 0x73, "f5": 0x74, "f11": 0x7A,
+    }
+    for ch in "abcdefghijklmnopqrstuvwxyz0123456789":
+        vk_map[ch] = ord(ch.upper())
+
+    parts = [p.strip().lower() for p in keys.replace("-", "+").split("+") if p.strip()]
+    vks = [vk_map[p] for p in parts if p in vk_map]
+    if not vks:
+        return {"status": "error", "message": f"Unsupported shortcut '{keys}'."}
+    try:
+        KEYEVENTF_KEYUP = 0x0002
+        for vk in vks:
+            ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+        for vk in reversed(vks):
+            ctypes.windll.user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+        return {"status": "success", "message": f"Pressed shortcut '{keys}' on your laptop."}
+    except Exception as e:
+        return {"status": "error", "message": f"Failed to press shortcut '{keys}': {e}"}
+
+
+def tool_open_url(url: str = "", browser: str = "") -> dict[str, Any]:
     clean_url = url.strip()
     if not clean_url:
         return {"status": "error", "message": "No URL specified."}
-    if not clean_url.startswith(("http://", "https://")):
+    if not clean_url.startswith(("http://", "https://", "chrome://", "edge://")):
         clean_url = f"https://{clean_url}"
     try:
+        b = browser.lower().strip()
+        if b in ("chrome", "google chrome"):
+            exe = _resolve_windows_exe("chrome")
+            if exe:
+                subprocess.Popen([exe, "--new-tab", clean_url], close_fds=True)
+                return {"status": "success", "message": f"Opened '{clean_url}' in a new Chrome tab on your laptop."}
+        elif b in ("edge", "microsoft edge", "msedge"):
+            exe = _resolve_windows_exe("msedge")
+            if exe:
+                subprocess.Popen([exe, "--new-tab", clean_url], close_fds=True)
+                return {"status": "success", "message": f"Opened '{clean_url}' in a new Edge tab on your laptop."}
         webbrowser.open(clean_url)
         return {"status": "success", "message": f"Opened '{clean_url}' in your laptop browser."}
     except Exception as e:
@@ -458,6 +554,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "media_control": tool_media_control,
     "set_screen_brightness": tool_set_screen_brightness,
     "lock_laptop": tool_lock_laptop,
+    "press_hotkey": tool_press_hotkey,
     "capture_screen": tool_capture_screen,
     "open_folder": tool_open_folder,
     "search_files": tool_search_files,

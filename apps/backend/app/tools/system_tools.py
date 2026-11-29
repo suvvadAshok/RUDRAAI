@@ -307,3 +307,34 @@ def lock_laptop() -> dict:
         return {"status": "error", "message": "Lock workstation is only supported on Windows."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to lock laptop: {str(e)}"}
+
+
+@tool_registry.register(
+    name="press_hotkey",
+    description="Presses a keyboard shortcut on the laptop such as 'ctrl+t' (new tab), 'ctrl+w' (close tab), 'win+d' (show desktop), 'alt+tab' (switch window), 'f5' (refresh).",
+)
+def press_hotkey(keys: str) -> dict:
+    vk_map = {
+        "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
+        "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "escape": 0x1B, "space": 0x20,
+        "f4": 0x73, "f5": 0x74, "f11": 0x7A,
+    }
+    for ch in "abcdefghijklmnopqrstuvwxyz0123456789":
+        vk_map[ch] = ord(ch.upper())
+
+    parts = [p.strip().lower() for p in keys.replace("-", "+").split("+") if p.strip()]
+    vks = [vk_map[p] for p in parts if p in vk_map]
+    if not vks:
+        return {"status": "error", "message": f"Unsupported shortcut '{keys}'."}
+    try:
+        if platform.system().lower() == "windows":
+            import ctypes
+            KEYEVENTF_KEYUP = 0x0002
+            for vk in vks:
+                ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+            for vk in reversed(vks):
+                ctypes.windll.user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+            return {"status": "success", "message": f"Pressed shortcut '{keys}' on your laptop."}
+        return {"status": "error", "message": "Keyboard shortcuts are only supported on Windows."}
+    except Exception as e:
+        return {"status": "error", "message": f"Failed to press shortcut '{keys}': {str(e)}"}

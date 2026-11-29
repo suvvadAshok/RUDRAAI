@@ -378,7 +378,12 @@ class TelegramBotService:
             return
 
         # 3. Live Laptop Screenshot to Phone
-        if lower in ("📸 screen", "/screen", "screenshot", "take screenshot"):
+        screen_triggers = (
+            "📸 screen", "/screen", "screenshot", "take screenshot", "capture screen",
+            "show screen", "show my screen", "what's on my screen", "what is on my screen",
+            "whats on my screen", "look at my screen", "see my screen", "what am i looking at",
+        )
+        if lower in screen_triggers or any(t in lower for t in ("what's on my screen", "what is on my screen", "whats on my screen", "show my screen", "take a screenshot", "capture my screen")):
             self.send_message(chat_id, "📸 *Capturing live laptop screen...*")
             res = tool_registry.execute_tool("capture_screen", {})
             data = res.get("result") if isinstance(res.get("result"), dict) else {}
@@ -386,7 +391,9 @@ class TelegramBotService:
                 img_path = data["file_path"]
                 w = data.get("width", 0)
                 h = data.get("height", 0)
-                self.send_photo(chat_id, img_path, caption=f"💻 Live Laptop Screen ({w}x{h})")
+                sent = self.send_photo(chat_id, img_path, caption=f"💻 Live Laptop Screen ({w}x{h})")
+                if not sent:
+                    self.send_message(chat_id, "⚠️ Captured screenshot, but Telegram failed to upload the photo.")
             else:
                 err_msg = data.get("message") or res.get("error") or "Unknown screenshot error"
                 self.send_message(chat_id, f"⚠️ Could not capture screen: {err_msg}")

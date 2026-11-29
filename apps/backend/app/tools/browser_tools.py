@@ -5,11 +5,11 @@ from app.tools.registry import tool_registry
 
 @tool_registry.register(
     name="open_url",
-    description="Opens a URL or website in the user's default web browser.",
+    description="Opens a URL or website in the user's web browser (optionally in a specific browser like 'chrome' or 'edge').",
 )
-def open_url(url: str) -> dict:
+def open_url(url: str, browser: str = "") -> dict:
     clean_url = url.strip()
-    if not clean_url.startswith(("http://", "https://")):
+    if not clean_url.startswith(("http://", "https://", "chrome://", "edge://")):
         clean_url = f"https://{clean_url}"
 
     try:

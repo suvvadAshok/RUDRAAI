@@ -425,9 +425,53 @@ class AgentService:
             data = res.get("result") if isinstance(res.get("result"), dict) else {}
             return f"🔎 **{data.get('message', f'Searched Google for {q}')}**", [{"tool": "search_web", "arguments": {"query": q, "platform": "google"}, "result": f"Google: {q}"}]
 
+        # Browser tabs & quick window shortcuts
+        if any(p in lower for p in ["open new tab", "open a new tab", "new tab in chrome", "new tab in edge", "new tab"]):
+            browser = "chrome" if "chrome" in lower else "edge" if "edge" in lower else ""
+            if browser:
+                res = tool_registry.execute_tool("open_url", {"url": "https://www.google.com", "browser": browser})
+                data = res.get("result") if isinstance(res.get("result"), dict) else {}
+                if res.get("success") and data.get("status") == "success":
+                    return f"🌐 **{data['message']}**", [{"tool": "open_url", "arguments": {"url": "https://www.google.com", "browser": browser}, "result": f"Opened new tab in {browser}"}]
+                return f"⚠️ {data.get('message') or res.get('error')}", []
+            res = tool_registry.execute_tool("press_hotkey", {"keys": "ctrl+t"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🆕 **{data.get('message', 'Opened a new tab.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "ctrl+t"}, "result": "ctrl+t"}]
+
+        if any(p in lower for p in ["close tab", "close this tab", "close current tab"]):
+            res = tool_registry.execute_tool("press_hotkey", {"keys": "ctrl+w"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"❌ **{data.get('message', 'Closed current tab.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "ctrl+w"}, "result": "ctrl+w"}]
+
+        if any(p in lower for p in ["reopen tab", "reopen closed tab"]):
+            res = tool_registry.execute_tool("press_hotkey", {"keys": "ctrl+shift+t"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"↩️ **{data.get('message', 'Reopened closed tab.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "ctrl+shift+t"}, "result": "ctrl+shift+t"}]
+
+        if any(p in lower for p in ["show desktop", "minimize all", "minimise all"]):
+            res = tool_registry.execute_tool("press_hotkey", {"keys": "win+d"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🖥️ **{data.get('message', 'Toggled desktop view.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "win+d"}, "result": "win+d"}]
+
+        if any(p in lower for p in ["switch window", "next window", "alt tab"]):
+            res = tool_registry.execute_tool("press_hotkey", {"keys": "alt+tab"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🔀 **{data.get('message', 'Switched window.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "alt+tab"}, "result": "alt+tab"}]
+
+        if lower in ("refresh", "refresh page", "reload page"):
+            res = tool_registry.execute_tool("press_hotkey", {"keys": "f5"})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            return f"🔄 **{data.get('message', 'Refreshed active window.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "f5"}, "result": "f5"}]
+
         m_open = re.search(r"^(?:please\s+)?(?:open|launch|start)\s+(.+?)(?:\s+on\s+(?:my\s+)?(?:laptop|pc|computer))?$", msg, re.IGNORECASE)
         if m_open:
             target_raw = m_open.group(1).strip(" .?!")
+            browser_target = ""
+            m_in_browser = re.search(r"^(.+?)\s+(?:in|on)\s+(chrome|google chrome|edge|microsoft edge)$", target_raw, re.IGNORECASE)
+            if m_in_browser:
+                target_raw = m_in_browser.group(1).strip(" .?!")
+                browser_target = "chrome" if "chrome" in m_in_browser.group(2).lower() else "edge"
+
             target_low = target_raw.lower()
             web_shortcuts = {
                 "youtube": "https://www.youtube.com",
@@ -437,13 +481,18 @@ class AgentService:
                 "chatgpt": "https://chatgpt.com",
                 "linkedin": "https://www.linkedin.com",
                 "netflix": "https://www.netflix.com",
+                "instagram": "https://www.instagram.com",
+                "whatsapp web": "https://web.whatsapp.com",
             }
             if target_low in web_shortcuts or target_low.startswith(("http://", "https://", "www.")) or re.match(r"^[a-z0-9\-]+\.(com|org|net|io|in|ai|dev|co)(/.*)?$", target_low):
                 url = web_shortcuts.get(target_low, target_raw)
-                res = tool_registry.execute_tool("open_url", {"url": url})
+                args = {"url": url, "browser": browser_target} if browser_target else {"url": url}
+                res = tool_registry.execute_tool("open_url", args)
                 data = res.get("result") if isinstance(res.get("result"), dict) else {}
-                return f"🌐 **{data.get('message', f'Opened {url}')}**", [{"tool": "open_url", "arguments": {"url": url}, "result": f"Opened {url}"}]
-            else:
+                if res.get("success") and data.get("status") == "success":
+                    return f"🌐 **{data.get('message', f'Opened {url}')}**", [{"tool": "open_url", "arguments": args, "result": f"Opened {url}"}]
+                return f"⚠️ {data.get('message') or res.get('error')}", []
+            elif not browser_target and len(target_raw.split()) <= 3:
                 res = tool_registry.execute_tool("open_application", {"app_name": target_raw})
                 data = res.get("result") if isinstance(res.get("result"), dict) else {}
                 if res.get("success") and data.get("status") == "success":
@@ -458,13 +507,17 @@ class AgentService:
             icon = "✅" if data.get("status") == "success" else "ℹ️"
             return f"{icon} **{data.get('message', f'Closed {app_name}')}**", [{"tool": "close_application", "arguments": {"app_name": app_name}, "result": data.get("message", "")}]
 
-        # 14. Time-Aligned Greeting when user says "hi", "hello", "hey", "good morning/afternoon/evening"
+        # 14. Time-Aligned Greeting when user says "hi", "hy", "hello", "hey", "good morning/afternoon/evening"
         clean_greet = re.sub(r"[^a-z\s]", "", lower).strip()
-        if clean_greet in ("hi", "hello", "hey", "hi rudra", "hello rudra", "hey rudra", "good morning", "good afternoon", "good evening"):
+        if clean_greet in (
+            "hi", "hy", "hii", "hiii", "hello", "helo", "hey", "yo", "sup", "rudra",
+            "hi rudra", "hy rudra", "hello rudra", "hey rudra",
+            "good morning", "good afternoon", "good evening",
+        ):
             time_str, period, greeting = self._get_time_context()
             if persona.lower() == "companion":
                 return f"💖 **{greeting}, sweetheart!** It's **{time_str}** right now. How is your {period.lower()} going? Tell me what I can do for you! ✨", []
-            return f"⚡ **{greeting}, Sir.** The time is **{time_str}**. All laptop and mobile systems are online and standing by for your instructions.", []
+            return f"⚡ **{greeting}, Sir.** The time is **{time_str}**. Your laptop remote bridge and assistant systems are standing by for your instructions.", []
 
         return None
 
@@ -546,19 +599,24 @@ class AgentService:
             if is_screen_intent:
                 logger.info("Screen perception intent detected. Capturing screen for vision model.")
                 screen_result = tool_registry.execute_tool("capture_screen", {})
-                if screen_result.get("success"):
-                    img_path = screen_result["result"]["file_path"]
+                res_data = screen_result.get("result") if isinstance(screen_result.get("result"), dict) else {}
+                if screen_result.get("success") and res_data.get("status") == "success" and res_data.get("file_path"):
+                    img_path = res_data["file_path"]
                     executed_tools_log.append({
                         "tool": "capture_screen",
                         "arguments": {},
-                        "result": f"Screenshot captured ({screen_result['result']['width']}x{screen_result['result']['height']})",
+                        "result": f"Screenshot captured ({res_data.get('width', 0)}x{res_data.get('height', 0)})",
                     })
-                    
-                    vision_resp = self.ollama.chat_with_image(
-                        messages=[{"role": "user", "content": user_message}],
-                        image_path=img_path,
-                    )
-                    final_content = vision_resp.get("response", "I looked at your screen.")
+
+                    try:
+                        vision_resp = self.ollama.chat_with_image(
+                            messages=[{"role": "user", "content": user_message}],
+                            image_path=img_path,
+                        )
+                        final_content = vision_resp.get("response", "Screenshot captured successfully.")
+                    except Exception as ve:
+                        logger.warning(f"Vision analysis unavailable: {ve}")
+                        final_content = "📸 Captured your laptop screen! (Tip: tap `📸 Screen` on Telegram to view the live screenshot image directly.)"
 
                     # Save and return vision response directly
                     msg_service.create_message(
@@ -571,6 +629,20 @@ class AgentService:
                         "response": final_content,
                         "tools_executed": executed_tools_log,
                         "model": self.ollama.get_vision_model(),
+                    }
+                else:
+                    err_msg = res_data.get("message") or screen_result.get("error") or "Could not capture screen (laptop may be locked or offline)."
+                    final_content = f"⚠️ Could not capture your laptop screen: {err_msg}"
+                    msg_service.create_message(
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=final_content,
+                    )
+                    return {
+                        "conversation_id": conversation_id,
+                        "response": final_content,
+                        "tools_executed": executed_tools_log,
+                        "model": active_model,
                     }
 
             max_iterations = 5
