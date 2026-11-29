@@ -1,0 +1,43 @@
+name: Sync to Hugging Face Space
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy-hf-space:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Deploy clean fast-forward snapshot to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_USER: suvvada1403
+          HF_SPACE: suvvada1403/rudra-ai
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Missing HF_TOKEN repository secret. Add HF_TOKEN in GitHub Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git remote add hf "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}"
+          git fetch hf main --depth=1
+
+          if git diff --quiet hf/main..HEAD; then
+            echo "Hugging Face Space is already up to date with main. Skipping push."
+            exit 0
+          fi
+
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          NEW_COMMIT=$(git commit-tree "HEAD^{tree}" -p hf/main -m "Deploy (${GITHUB_SHA:0:7}): ${COMMIT_MSG}")
+          git push hf "${NEW_COMMIT}:refs/heads/main"
+          echo "Successfully deployed ${NEW_COMMIT} to Hugging Face Space ${HF_SPACE}."
