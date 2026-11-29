@@ -385,27 +385,107 @@ def tool_lock_laptop() -> dict[str, Any]:
         return {"status": "error", "message": f"Failed to lock laptop: {e}"}
 
 
-def tool_capture_screen(filename: str = "") -> dict[str, Any]:
+def _get_current_desktop_name() -> str:
     try:
-        from PIL import ImageGrab
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        desk = user32.GetThreadDesktop(kernel32.GetCurrentThreadId())
+        buf = ctypes.create_unicode_buffer(256)
+        needed = ctypes.c_ulong(0)
+        if desk and user32.GetUserObjectInformationW(desk, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed)):
+            return buf.value
+    except Exception:
+        pass
+    return "unknown"
 
+
+def _encode_pil_image(img) -> dict[str, Any]:
+    w, h = img.size
+    rgb = img.convert("RGB")
+    buf = io.BytesIO()
+    rgb.save(buf, format="JPEG", quality=82, optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return {
+        "status": "success",
+        "message": "Screenshot captured successfully.",
+        "width": w,
+        "height": h,
+        "image_ext": ".jpg",
+        "image_base64": b64,
+    }
+
+
+def tool_capture_screen(filename: str = "") -> dict[str, Any]:
+    from PIL import Image, ImageGrab
+
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+    errors: list[str] = []
+
+    # Method 1: Direct PIL ImageGrab (fast, full-screen, no clipboard changes)
+    try:
         img = ImageGrab.grab()
-        w, h = img.size
-        # Compress to JPEG for fast HTTPS upload (< 300 KB)
-        rgb = img.convert("RGB")
-        buf = io.BytesIO()
-        rgb.save(buf, format="JPEG", quality=82, optimize=True)
-        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        return {
-            "status": "success",
-            "message": "Screenshot captured successfully.",
-            "width": w,
-            "height": h,
-            "image_ext": ".jpg",
-            "image_base64": b64,
-        }
+        return _encode_pil_image(img)
     except Exception as e:
-        return {"status": "error", "message": f"Failed to capture screenshot: {e}"}
+        errors.append(f"ImageGrab: {e}")
+
+    # Method 2: Keyboard PrintScreen (VK_SNAPSHOT) + clipboard read
+    try:
+        VK_SNAPSHOT = 0x2C
+        KEYEVENTF_KEYUP = 0x0002
+        ctypes.windll.user32.keybd_event(VK_SNAPSHOT, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(VK_SNAPSHOT, 0, KEYEVENTF_KEYUP, 0)
+        time.sleep(0.5)
+        clip = ImageGrab.grabclipboard()
+        if isinstance(clip, Image.Image):
+            return _encode_pil_image(clip)
+        errors.append("PrintScreen clipboard did not contain an image")
+    except Exception as e:
+        errors.append(f"PrintScreen: {e}")
+
+    # Method 3: Keyboard Win + PrintScreen -> read newest PNG from Screenshots folder
+    try:
+        shot_dirs = [
+            Path.home() / "OneDrive" / "Pictures" / "Screenshots",
+            Path.home() / "Pictures" / "Screenshots",
+        ]
+        before_ts = time.time() - 1.0
+        VK_LWIN = 0x5B
+        VK_SNAPSHOT = 0x2C
+        KEYEVENTF_KEYUP = 0x0002
+        ctypes.windll.user32.keybd_event(VK_LWIN, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(VK_SNAPSHOT, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(VK_SNAPSHOT, 0, KEYEVENTF_KEYUP, 0)
+        ctypes.windll.user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+        time.sleep(1.2)
+        newest: Path | None = None
+        for d in shot_dirs:
+            if d.exists():
+                for p in d.glob("*.png"):
+                    if p.stat().st_mtime >= before_ts:
+                        if newest is None or p.stat().st_mtime > newest.stat().st_mtime:
+                            newest = p
+        if newest:
+            with Image.open(newest) as img:
+                return _encode_pil_image(img)
+        errors.append("Win+PrintScreen did not create a new screenshot file")
+    except Exception as e:
+        errors.append(f"Win+PrintScreen: {e}")
+
+    desk_name = _get_current_desktop_name()
+    hint = ""
+    if desk_name.lower() != "default":
+        hint = (
+            f" (Agent is running on non-interactive desktop '{desk_name}' instead of 'Default'. "
+            "Close it and double-click scripts/start_laptop_agent.bat directly in Windows Explorer.)"
+        )
+    return {
+        "status": "error",
+        "message": f"Failed to capture screenshot ({'; '.join(errors)}){hint}",
+    }
 
 
 def tool_open_folder(folder_name: str = "Desktop") -> dict[str, Any]:
@@ -588,13 +668,20 @@ def run_agent_loop():
 
     hostname = socket.gethostname()
     os_info = f"{platform.system()} {platform.release()}"
+    desktop_name = _get_current_desktop_name()
 
     log.info("=" * 60)
     log.info("  RUDRA // Lightweight Windows Laptop Agent ONLINE")
-    log.info(f"  Laptop : {hostname} ({os_info})")
-    log.info(f"  Cloud  : {space_url}")
+    log.info(f"  Laptop  : {hostname} ({os_info})")
+    log.info(f"  Desktop : {desktop_name}")
+    log.info(f"  Cloud   : {space_url}")
     log.info("  Waiting for commands from your phone via Telegram...")
     log.info("=" * 60)
+    if desktop_name.lower() != "default":
+        log.warning(
+            f"Running on desktop '{desktop_name}' instead of 'Default'. "
+            "Screenshots and GUI launches require launching directly from Windows Explorer or Windows Startup."
+        )
 
     connected_once = False
 
