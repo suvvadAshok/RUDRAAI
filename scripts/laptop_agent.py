@@ -33,13 +33,14 @@ ENV_FILE = ROOT_DIR / ".env"
 LOG_FILE = ROOT_DIR / "apps" / "backend" / "data" / "laptop_agent.log"
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
+_handlers: list[logging.Handler] = [logging.FileHandler(str(LOG_FILE), encoding="utf-8")]
+if sys.stdout is not None:
+    _handlers.append(logging.StreamHandler(sys.stdout))
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-7s | %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler(str(LOG_FILE), encoding="utf-8"),
-    ],
+    handlers=_handlers,
 )
 log = logging.getLogger("rudra-laptop-agent")
 
