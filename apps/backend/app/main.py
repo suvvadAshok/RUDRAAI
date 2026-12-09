@@ -31,13 +31,16 @@ Base.metadata.create_all(bind=engine)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Start health monitor, organizer/alarm/night-shift, & Telegram phone bridge daemons
+    # Startup: Start health monitor & organizer/alarm/night-shift daemons
+    # Telegram bot is disabled by default (opt-in via ENABLE_TELEGRAM=true)
     health_monitor_service.start_daemon()
     organizer_service.start_daemon()
-    telegram_service.start_daemon()
+    if settings.ENABLE_TELEGRAM:
+        telegram_service.start_daemon()
     yield
     # Shutdown: Stop daemons
-    telegram_service.stop_daemon()
+    if settings.ENABLE_TELEGRAM:
+        telegram_service.stop_daemon()
     organizer_service.stop_daemon()
     health_monitor_service.stop_daemon()
 

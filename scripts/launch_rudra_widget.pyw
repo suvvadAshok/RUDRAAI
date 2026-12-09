@@ -1,14 +1,18 @@
 """
 Silent one-click launcher for the RUDRA AI Desktop Floating Widget.
 
-Designed to be run via pythonw.exe (no console window):
+Default Mode (Cloud / Lightweight — ~25 MB RAM on laptop):
   1. Prevents duplicate floating widgets via a Windows named mutex.
-  2. Starts Ollama silently in the background if installed and not already running.
-  3. Starts the RUDRA FastAPI backend silently (if port 8000 is not already active).
-  4. Launches the always-on-top Floating Arc-Reactor Widget (apps/desktop/floating_widget.py).
-  5. Cleanly stops the backend process it started when the user exits the widget.
+  2. Ensures the lightweight Windows Laptop Agent (`scripts/laptop_agent.py`) is running
+     so the 24/7 cloud server can execute laptop actions (apps, volume, files, screenshots).
+  3. Launches the Floating Arc-Reactor Widget (`apps/desktop/floating_widget.py`) connected
+     directly to your Hugging Face Space cloud server (no local Ollama / no local uvicorn).
+
+Optional Local Mode (`RUDRA_WIDGET_MODE=local` in `.env`):
+  Starts local Ollama + local FastAPI backend on port 8000 alongside the widget.
 """
 import ctypes
+import os
 import shutil
 import socket
 import subprocess
@@ -17,6 +21,7 @@ import time
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+ENV_FILE = ROOT_DIR / ".env"
 BACKEND_DIR = ROOT_DIR / "apps" / "backend"
 DESKTOP_DIR = ROOT_DIR / "apps" / "desktop"
 DATA_DIR = BACKEND_DIR / "data"
@@ -30,6 +35,21 @@ PYTHONW_BIN = str(VENV_PYTHONW) if VENV_PYTHONW.exists() else PYTHON_BIN
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 ERROR_ALREADY_EXISTS = 183
+
+
+def _load_env_mode() -> str:
+    mode = os.environ.get("RUDRA_WIDGET_MODE", "").strip().lower()
+    if mode:
+        return mode
+    if ENV_FILE.exists():
+        for raw in ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "RUDRA_WIDGET_MODE":
+                return v.strip().strip('"').strip("'").lower()
+    return "cloud"
 
 
 def _is_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
@@ -51,6 +71,36 @@ def _acquire_single_instance_mutex():
             kernel32.CloseHandle(handle)
         return None
     return handle
+
+
+def _is_laptop_agent_running() -> bool:
+    try:
+        import psutil
+        for proc in psutil.process_iter(["cmdline"]):
+            cmd = " ".join(proc.info.get("cmdline") or []).lower()
+            if "laptop_agent.py" in cmd:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _ensure_laptop_agent_running() -> None:
+    if _is_laptop_agent_running():
+        return
+    agent_script = ROOT_DIR / "scripts" / "laptop_agent.py"
+    if not agent_script.exists():
+        return
+    try:
+        subprocess.Popen(
+            [PYTHONW_BIN, str(agent_script)],
+            cwd=str(ROOT_DIR),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except OSError:
+        pass
 
 
 def _ensure_ollama_running() -> None:
@@ -75,38 +125,41 @@ def main() -> None:
     if mutex is None:
         return
 
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    _ensure_ollama_running()
-
+    mode = _load_env_mode()
     backend_proc = None
     log_fh = None
 
     try:
-        if not _is_port_open("127.0.0.1", 8000):
-            log_fh = open(LOG_FILE, "a", encoding="utf-8")
-            log_fh.write(f"\n=== RUDRA Desktop Launch ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
-            log_fh.flush()
-            backend_proc = subprocess.Popen(
-                [
-                    PYTHON_BIN,
-                    "-m",
-                    "uvicorn",
-                    "app.main:app",
-                    "--host",
-                    "0.0.0.0",
-                    "--port",
-                    "8000",
-                ],
-                cwd=str(BACKEND_DIR),
-                stdout=log_fh,
-                stderr=log_fh,
-                creationflags=CREATE_NO_WINDOW,
-            )
-            # Brief wait so backend begins listening before widget's first health check
-            for _ in range(15):
-                if _is_port_open("127.0.0.1", 8000, timeout=0.2):
-                    break
-                time.sleep(0.2)
+        if mode == "local":
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            _ensure_ollama_running()
+            if not _is_port_open("127.0.0.1", 8000):
+                log_fh = open(LOG_FILE, "a", encoding="utf-8")
+                log_fh.write(f"\n=== RUDRA Local Launch ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===\n")
+                log_fh.flush()
+                backend_proc = subprocess.Popen(
+                    [
+                        PYTHON_BIN,
+                        "-m",
+                        "uvicorn",
+                        "app.main:app",
+                        "--host",
+                        "0.0.0.0",
+                        "--port",
+                        "8000",
+                    ],
+                    cwd=str(BACKEND_DIR),
+                    stdout=log_fh,
+                    stderr=log_fh,
+                    creationflags=CREATE_NO_WINDOW,
+                )
+                for _ in range(15):
+                    if _is_port_open("127.0.0.1", 8000, timeout=0.2):
+                        break
+                    time.sleep(0.2)
+        else:
+            # Cloud Mode: ensure lightweight Windows Laptop Agent is online for remote laptop control
+            _ensure_laptop_agent_running()
 
         widget_proc = subprocess.Popen(
             [PYTHONW_BIN, str(DESKTOP_DIR / "floating_widget.py")],

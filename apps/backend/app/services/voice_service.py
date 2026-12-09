@@ -21,8 +21,9 @@ class VoiceService:
         self.companion_voice_id = None
         self._detect_voices()
 
+        # Lazy-loaded on first STT request so server startup stays fast and low-RAM
         self.whisper_model = None
-        self._init_whisper_deferred()
+        self._whisper_lock = threading.Lock()
 
     def _detect_voices(self):
         """Scans installed system voices to set optimal Jarvis and Companion voice profiles."""
@@ -86,18 +87,19 @@ class VoiceService:
             finally:
                 self._tts_queue.task_done()
 
-    def _init_whisper_deferred(self):
-        """Loads Faster-Whisper model in background."""
-        def loader():
-            try:
-                from faster_whisper import WhisperModel
-                # Use tiny or base model for instant local CPU transcription
-                self.whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
-                logger.info("Faster-Whisper STT model loaded successfully.")
-            except Exception as e:
-                logger.warning(f"Faster-Whisper deferred load: {e}")
-        
-        threading.Thread(target=loader, daemon=True).start()
+    def _get_whisper_model(self):
+        """Lazily loads Faster-Whisper only when STT transcription is actually requested."""
+        if self.whisper_model is not None:
+            return self.whisper_model
+        with self._whisper_lock:
+            if self.whisper_model is None:
+                try:
+                    from faster_whisper import WhisperModel
+                    self.whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
+                    logger.info("Faster-Whisper STT model loaded on demand.")
+                except Exception as e:
+                    logger.warning(f"Faster-Whisper lazy load skipped: {e}")
+        return self.whisper_model
 
     def speak(
         self,
@@ -137,12 +139,13 @@ class VoiceService:
                 recognizer.adjust_for_ambient_noise(source, duration=0.6)
                 audio = recognizer.listen(source, timeout=timeout, phrase_time_limit=phrase_time_limit)
                 
-                # Check Faster-Whisper first
-                if self.whisper_model:
+                # Check Faster-Whisper first (loaded lazily on first voice request)
+                model = self._get_whisper_model()
+                if model:
                     try:
                         wav_data = audio.get_wav_data()
                         wav_stream = io.BytesIO(wav_data)
-                        segments, info = self.whisper_model.transcribe(wav_stream, beam_size=3)
+                        segments, info = model.transcribe(wav_stream, beam_size=3)
                         text = " ".join([seg.text for seg in segments]).strip()
                         if text:
                             logger.info(f"Faster-Whisper transcribed: '{text}'")
@@ -181,8 +184,9 @@ class VoiceService:
                     wf.writeframes(audio_data.tobytes())
                 wav_stream.seek(0)
                 
-                if self.whisper_model:
-                    segments, info = self.whisper_model.transcribe(wav_stream, beam_size=3)
+                model = self._get_whisper_model()
+                if model:
+                    segments, info = model.transcribe(wav_stream, beam_size=3)
                     text = " ".join([seg.text for seg in segments]).strip()
                     if text:
                         return VoiceListenResponse(success=True, transcription=text, confidence=1.0)

@@ -6,8 +6,9 @@ import sys
 import threading
 import time
 
-# 1. Force Indian Standard Time (IST) on Linux cloud containers
+# 1. Force Indian Standard Time (IST) and fast IPv4 Ollama host on Linux cloud containers
 os.environ.setdefault("TZ", "Asia/Kolkata")
+os.environ.setdefault("OLLAMA_HOST", "http://127.0.0.1:11434")
 if hasattr(time, "tzset"):
     try:
         time.tzset()
@@ -66,9 +67,10 @@ def _ensure_userspace_ollama_on_linux():
 
 threading.Thread(target=_ensure_userspace_ollama_on_linux, daemon=True).start()
 
-# 3. Import RUDRA services and start 24/7 background daemons (Telegram, Alarms/Organizer, Health)
+# 3. Import RUDRA services and start core background daemons (Organizer/Alarms & Health Monitor)
+#    Note: Telegram daemon is intentionally removed/disabled on server so RUDRA core runs lean & conflict-free.
 from typing import Any
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 import gradio as gr
 try:
@@ -81,24 +83,37 @@ except Exception:
     def _rudra_zerogpu_accelerate(prompt: str = "ready") -> str:
         return prompt
 
+from app.api.v1.agent import router as agent_router
+from app.api.v1.briefing import router as briefing_router
+from app.api.v1.chat import router as chat_router
+from app.api.v1.email import router as email_router
+from app.api.v1.health import router as health_router
+from app.api.v1.health_monitor import router as health_monitor_router
+from app.api.v1.memory import router as memory_router
+from app.api.v1.models import router as models_router
+from app.api.v1.organizer import router as organizer_router
+from app.api.v1.phone import router as phone_router
+from app.api.v1.trader import router as trader_router
+from app.core.config import settings
 from app.db.base import Base
 from app.db.database import engine
 import app.db.models
 import app.tools
+from app.exceptions.handlers import register_exception_handlers
 from app.services.agent_service import agent_service
 from app.services.health_monitor_service import health_monitor_service
 from app.services.laptop_bridge_service import laptop_bridge_service
+from app.services.ollama_service import ollama_service
 from app.services.organizer_service import organizer_service
-from app.services.telegram_service import telegram_service
 
 Base.metadata.create_all(bind=engine)
 health_monitor_service.start_daemon()
 organizer_service.start_daemon()
-telegram_service.start_daemon()
 
 
-# 4. FastAPI Cloud-to-Laptop Bridge Endpoints (authenticated with shared bridge secret)
-fastapi_app = FastAPI(title="RUDRA AI — 24/7 Cloud & Laptop Remote Bridge")
+# 4. FastAPI Cloud API & Cloud-to-Laptop Bridge Endpoints (authenticated with shared bridge secret)
+fastapi_app = FastAPI(title="RUDRA AI — 24/7 Cloud Personal Assistant & Desktop API")
+register_exception_handlers(fastapi_app)
 
 
 class LaptopResultPayload(BaseModel):
@@ -106,9 +121,9 @@ class LaptopResultPayload(BaseModel):
     result: dict[str, Any]
 
 
-def _require_bridge_auth(x_bridge_secret: str | None):
+def _require_bridge_auth(x_bridge_secret: str | None = Header(default=None)):
     if not laptop_bridge_service.verify_secret(x_bridge_secret):
-        raise HTTPException(status_code=401, detail="Invalid laptop bridge secret.")
+        raise HTTPException(status_code=401, detail="Invalid RUDRA bridge secret.")
 
 
 @fastapi_app.get("/api/laptop/status")
@@ -147,6 +162,24 @@ def laptop_bridge_result(
     return {"ok": True}
 
 
+# Mount all core RUDRA /api/v1/* endpoints for the Desktop Floating Widget (protected by shared secret)
+_auth_deps = [Depends(_require_bridge_auth)]
+for _router in (
+    health_router,
+    models_router,
+    chat_router,
+    agent_router,
+    health_monitor_router,
+    memory_router,
+    briefing_router,
+    email_router,
+    organizer_router,
+    trader_router,
+    phone_router,
+):
+    fastapi_app.include_router(_router, prefix=settings.API_V1_PREFIX, dependencies=_auth_deps)
+
+
 def chat_with_rudra(message: str, history: list, persona_choice: str):
     if not (message or "").strip():
         return ""
@@ -161,8 +194,7 @@ def chat_with_rudra(message: str, history: list, persona_choice: str):
 
 
 def get_system_bridge_status():
-    tg_ok = telegram_service.is_configured()
-    tg_user = f"@{telegram_service.bot_username}" if telegram_service.bot_username else "Active"
+    ollama_ok = ollama_service.is_connected()
     lp = laptop_bridge_service.get_status()
     lp_host = lp["telemetry"].get("hostname") or "Windows Laptop"
     lp_batt = lp["telemetry"].get("battery_percent")
@@ -170,18 +202,19 @@ def get_system_bridge_status():
     lp_line = (
         f"🟢 ONLINE (`{lp_host}`{batt_txt})"
         if lp["online"]
-        else "⚪ OFFLINE (Run `scripts/start_laptop_agent.bat` on your laptop)"
+        else "⚪ OFFLINE (Launch Rudra AI desktop widget on your laptop)"
     )
     return (
-        f"### ⚡ RUDRA 24/7 Cloud & Laptop Remote Status\n"
-        f"- **Telegram Bot (Phone ➡️ Laptop):** {'🟢 ONLINE (' + tg_user + ')' if tg_ok else '⚪ Add TELEGRAM_BOT_TOKEN in Space Secrets'}\n"
+        f"### ⚡ RUDRA 24/7 Cloud Personal Assistant Status\n"
+        f"- **Cloud AI Engine (Ollama `{settings.OLLAMA_TEXT_MODEL}`):** {'🟢 ONLINE' if ollama_ok else '🟡 Starting / Pulling model...'}\n"
+        f"- **Desktop Widget API (`/api/v1/*`):** 🟢 ONLINE (Secured)\n"
         f"- **Windows Laptop Bridge:** {lp_line}\n"
         f"- **Timezone:** `Asia/Kolkata (IST)`"
     )
 
 
-with gr.Blocks(title="RUDRA AI — 24/7 Command Center") as demo:
-    gr.Markdown("# ⚡ RUDRA AI — 24/7 Personal Chief of Staff & Remote Laptop Controller")
+with gr.Blocks(title="RUDRA AI — 24/7 Personal Assistant") as demo:
+    gr.Markdown("# ⚡ RUDRA AI — 24/7 Personal Assistant & Laptop Controller")
     gr.Markdown(get_system_bridge_status)
     persona_radio = gr.Radio(
         choices=["Jarvis (Tactical Chief of Staff)", "Companion (Warm Best Friend)"],
@@ -205,4 +238,3 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
     print(f"[RUDRA Cloud] Starting FastAPI + Gradio server on 0.0.0.0:{port} (GRADIO_SERVER_PORT={os.environ.get('GRADIO_SERVER_PORT')})")
     uvicorn.run(app, host="0.0.0.0", port=port)
-

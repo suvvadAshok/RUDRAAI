@@ -1,5 +1,8 @@
+import hashlib
 import json
 import math
+import os
+from pathlib import Path
 import sys
 import threading
 import time
@@ -7,7 +10,66 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import httpx
 
-API_BASE_URL = "http://127.0.0.1:8000/api/v1"
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+ENV_FILE = ROOT_DIR / ".env"
+
+
+def _load_env_file(path: Path) -> dict[str, str]:
+    vals: dict[str, str] = {}
+    if not path.exists():
+        return vals
+    for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        vals[k.strip()] = v.strip().strip('"').strip("'")
+    return vals
+
+
+def _resolve_api_config() -> tuple[str, dict[str, str], bool]:
+    env_map = _load_env_file(ENV_FILE)
+
+    def _get(key: str, default: str = "") -> str:
+        return (os.environ.get(key) or env_map.get(key) or default).strip()
+
+    mode = _get("RUDRA_WIDGET_MODE", "cloud").lower()
+    explicit_url = _get("RUDRA_API_URL")
+
+    if explicit_url:
+        base = explicit_url.rstrip("/")
+        if not base.endswith("/api/v1"):
+            base = f"{base}/api/v1"
+        is_cloud = not ("127.0.0.1" in base or "localhost" in base)
+    elif mode == "local":
+        base = "http://127.0.0.1:8000/api/v1"
+        is_cloud = False
+    else:
+        space_url = _get("HF_SPACE_URL", "https://suvvada1403-rudra-ai.hf.space").rstrip("/")
+        base = f"{space_url}/api/v1"
+        is_cloud = True
+
+    headers: dict[str, str] = {}
+    bridge_secret = _get("LAPTOP_BRIDGE_SECRET")
+    if not bridge_secret:
+        bot_token = _get("TELEGRAM_BOT_TOKEN")
+        if bot_token:
+            bridge_secret = hashlib.sha256(f"rudra-laptop-bridge:{bot_token}".encode("utf-8")).hexdigest()
+    if bridge_secret:
+        headers["X-Bridge-Secret"] = bridge_secret
+
+    hf_token = _get("HF_TOKEN")
+    if is_cloud and hf_token:
+        headers["Authorization"] = f"Bearer {hf_token}"
+
+    return base, headers, is_cloud
+
+
+API_BASE_URL, API_HEADERS, IS_CLOUD_MODE = _resolve_api_config()
+
+
+def make_client(timeout: float = 30.0) -> httpx.Client:
+    return httpx.Client(timeout=timeout, headers=API_HEADERS, follow_redirects=True)
 
 # Theme Colors
 THEMES = {
@@ -119,7 +181,6 @@ class FloatingAssistantWidget:
         self.context_menu.add_command(label="🇮🇳 Top Stocks Screener (India NSE)", command=lambda: self._show_trader_action("INDIA"))
         self.context_menu.add_command(label="🏛️ Copy Buffett 13F Portfolio", command=self._show_buffett_13f_action)
         self.context_menu.add_command(label="🌙 Night-Shift Worker", command=self._show_night_shift_action)
-        self.context_menu.add_command(label="📱 Connect Phone (Telegram Bot)", command=self._show_telegram_action)
         self.context_menu.add_command(label="👂 Toggle 'Hey Rudra' Wake Word", command=self._toggle_wake_word)
         self.context_menu.add_command(label="📬 Check Unread Emails", command=self._check_mail_action)
         self.context_menu.add_command(label="🔄 Toggle Persona (Jarvis/Companion)", command=self._toggle_persona)
@@ -429,7 +490,7 @@ class FloatingAssistantWidget:
 
     def _sync_backend_persona(self):
         try:
-            with httpx.Client(timeout=3.0) as client:
+            with make_client(timeout=8.0) as client:
                 client.post(f"{API_BASE_URL}/health_monitor/config", json={
                     "enabled": True,
                     "eye_break_interval_minutes": 20,
@@ -562,7 +623,7 @@ class FloatingAssistantWidget:
 
     def _query_backend(self, message: str):
         try:
-            with httpx.Client(timeout=90.0) as client:
+            with make_client(timeout=240.0) as client:
                 payload = {
                     "message": message,
                     "conversation_id": self.conversation_id,
@@ -580,7 +641,7 @@ class FloatingAssistantWidget:
                     err = f"API Error ({response.status_code}): {response.text}"
                     self.root.after(0, lambda: self._handle_bot_response(err, None))
         except Exception as e:
-            err = f"Could not connect to Rudra Backend: {str(e)}"
+            err = f"Could not connect to Rudra Server: {str(e)}"
             self.root.after(0, lambda: self._handle_bot_response(err, None))
 
     def _toggle_voice_output(self):
@@ -601,9 +662,32 @@ class FloatingAssistantWidget:
         
         threading.Thread(target=self._listen_microphone_worker, daemon=True).start()
 
-    def _listen_microphone_worker(self):
+    def _listen_local_mic(self, timeout: int = 6, phrase_time_limit: int = 10) -> tuple[str, str]:
+        """Lightweight local microphone capture for Cloud mode (uses laptop mic, zero heavy AI models)."""
         try:
-            with httpx.Client(timeout=18.0) as client:
+            import speech_recognition as sr
+            recognizer = sr.Recognizer()
+            recognizer.energy_threshold = 300
+            recognizer.dynamic_energy_threshold = True
+            with sr.Microphone() as source:
+                recognizer.adjust_for_ambient_noise(source, duration=0.4)
+                audio = recognizer.listen(source, timeout=timeout, phrase_time_limit=phrase_time_limit)
+            text = recognizer.recognize_google(audio).strip()
+            return text, ""
+        except Exception as e:
+            return "", str(e)
+
+    def _listen_microphone_worker(self):
+        if IS_CLOUD_MODE:
+            text, err = self._listen_local_mic()
+            if text:
+                self.root.after(0, lambda: self._on_transcription_received(text))
+            else:
+                self.root.after(0, lambda: self._on_mic_finished(err or "No speech detected."))
+            return
+
+        try:
+            with make_client(timeout=18.0) as client:
                 res = client.post(f"{API_BASE_URL}/voice/listen")
                 if res.status_code == 200:
                     data = res.json()
@@ -624,14 +708,14 @@ class FloatingAssistantWidget:
 
     def _on_mic_finished(self, err_msg: str):
         self.is_thinking = False
-        self.lbl_status.config(text="● Online & Listening", fg="#22c55e")
+        self.lbl_status.config(text="● Cloud Online" if IS_CLOUD_MODE else "● Online & Listening", fg="#22c55e")
         self.btn_mic.config(bg=self.theme["bg_input"], fg=self.theme["primary"])
         if err_msg:
             self._append_message("System", f"🎙️ {err_msg}", is_assistant=True)
 
     def _handle_bot_response(self, reply: str, tools: list):
         self.is_thinking = False
-        self.lbl_status.config(text="● Online & Listening", fg="#22c55e")
+        self.lbl_status.config(text="● Cloud Online" if IS_CLOUD_MODE else "● Online & Listening", fg="#22c55e")
         self._append_message("Rudra", reply, is_assistant=True, tools=tools)
 
         # If voice output is enabled, speak aloud asynchronously
@@ -641,8 +725,27 @@ class FloatingAssistantWidget:
                 threading.Thread(target=self._speak_aloud_async, args=(clean_speech,), daemon=True).start()
 
     def _speak_aloud_async(self, text: str):
+        if IS_CLOUD_MODE:
+            # Speak directly on the laptop's speakers via lightweight Windows SAPI5 TTS
+            try:
+                import pyttsx3
+                engine = pyttsx3.init()
+                voices = engine.getProperty("voices") or []
+                target_tags = ["zira", "hazel", "female"] if self.persona == "companion" else ["david", "george", "male"]
+                for v in voices:
+                    if any(tag in v.name.lower() for tag in target_tags):
+                        engine.setProperty("voice", v.id)
+                        break
+                engine.setProperty("rate", 165 if self.persona == "companion" else 180)
+                engine.say(text[:350])
+                engine.runAndWait()
+                engine.stop()
+            except Exception:
+                pass
+            return
+
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with make_client(timeout=10.0) as client:
                 client.post(f"{API_BASE_URL}/voice/speak", json={
                     "text": text[:300],
                     "persona": self.persona,
@@ -666,7 +769,7 @@ class FloatingAssistantWidget:
 
     def _fetch_briefing_worker(self):
         try:
-            with httpx.Client(timeout=35.0) as client:
+            with make_client(timeout=90.0) as client:
                 res = client.post(f"{API_BASE_URL}/briefing", json={
                     "persona": self.persona,
                     "speak": False,
@@ -709,7 +812,7 @@ class FloatingAssistantWidget:
 
     def _fetch_mail_worker(self):
         try:
-            with httpx.Client(timeout=60.0) as client:
+            with make_client(timeout=60.0) as client:
                 res = client.get(f"{API_BASE_URL}/email/summary?max_count=5")
                 if res.status_code == 200:
                     data = res.json()
@@ -747,7 +850,7 @@ class FloatingAssistantWidget:
 
     def _run_tool_direct(self, tool_name: str):
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with make_client(timeout=45.0) as client:
                 res = client.post(f"{API_BASE_URL}/agent/execute", json={"tool_name": tool_name, "arguments": {}})
                 if res.status_code == 200:
                     data = res.json()
@@ -772,7 +875,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=20.0) as client:
+                with make_client(timeout=30.0) as client:
                     res = client.get(f"{API_BASE_URL}/organizer/news?category=top&max_items=5")
                     if res.status_code == 200:
                         data = res.json()
@@ -793,7 +896,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=10.0) as client:
+                with make_client(timeout=15.0) as client:
                     res = client.get(f"{API_BASE_URL}/organizer/schedule")
                     if res.status_code == 200:
                         data = res.json()
@@ -811,7 +914,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=10.0) as client:
+                with make_client(timeout=15.0) as client:
                     res = client.get(f"{API_BASE_URL}/organizer/alarms")
                     if res.status_code == 200:
                         alarms = res.json().get("alarms", [])
@@ -836,7 +939,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=10.0) as client:
+                with make_client(timeout=15.0) as client:
                     res = client.get(f"{API_BASE_URL}/organizer/ideas")
                     if res.status_code == 200:
                         display = res.json().get("display_text", "")
@@ -853,7 +956,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=10.0) as client:
+                with make_client(timeout=15.0) as client:
                     res = client.get(f"{API_BASE_URL}/organizer/learn")
                     if res.status_code == 200:
                         topics = res.json().get("topics", [])
@@ -878,7 +981,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=10.0) as client:
+                with make_client(timeout=15.0) as client:
                     res = client.get(f"{API_BASE_URL}/organizer/night-tasks")
                     if res.status_code == 200:
                         tasks = res.json().get("tasks", [])
@@ -908,7 +1011,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=35.0) as client:
+                with make_client(timeout=90.0) as client:
                     res = client.get(f"{API_BASE_URL}/trader/discover?market={market}&top_n=6")
                     if res.status_code == 200:
                         data = res.json()
@@ -931,7 +1034,7 @@ class FloatingAssistantWidget:
 
         def _worker():
             try:
-                with httpx.Client(timeout=45.0) as client:
+                with make_client(timeout=90.0) as client:
                     res = client.get(f"{API_BASE_URL}/trader/copycat?investor=buffett&top_n=5")
                     if res.status_code == 200:
                         data = res.json()
@@ -942,37 +1045,6 @@ class FloatingAssistantWidget:
                         self.root.after(0, lambda: self._handle_briefing_error(res.text))
             except Exception as e:
                 self.root.after(0, lambda: self._handle_briefing_error(str(e)))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _show_telegram_action(self):
-        if not self.is_expanded:
-            self._show_hud_mode()
-        self._prefill_input("Connect Telegram token: PASTE_YOUR_BOTFATHER_TOKEN_HERE")
-
-        def _worker():
-            try:
-                with httpx.Client(timeout=10.0) as client:
-                    res = client.get(f"{API_BASE_URL}/telegram/status")
-                    if res.status_code == 200:
-                        data = res.json()
-                        if data.get("configured") and data.get("bot_username"):
-                            msg = (
-                                f"📱 **Telegram Phone Bridge: ONLINE (`@{data['bot_username']}`)**\n"
-                                f"Open Telegram on your phone, search `@{data['bot_username']}`, and tap **/start** to access RUDRA from anywhere!"
-                            )
-                        else:
-                            msg = (
-                                "📱 **Connect RUDRA to Your Phone via Telegram (60-Second Setup):**\n"
-                                "1. Open Telegram on your phone and search **`@BotFather`**\n"
-                                "2. Send `/newbot`, give it a name (e.g. `My Rudra AI`) and username (e.g. `suvva_rudra_bot`)\n"
-                                "3. Copy the HTTP API Token (`123456:ABC...`) and either:\n"
-                                "   • Paste it in the input box below (`Connect Telegram token: YOUR_TOKEN`) and hit Send, OR\n"
-                                "   • Add `TELEGRAM_BOT_TOKEN=YOUR_TOKEN` to `apps/backend/.env`"
-                            )
-                        self.root.after(0, lambda: self._append_message("Rudra", msg, is_assistant=True))
-            except Exception as e:
-                self.root.after(0, lambda: self._append_message("System", f"⚠️ Telegram check error: {e}", is_assistant=True))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -997,31 +1069,31 @@ class FloatingAssistantWidget:
                 time.sleep(1.5)
                 continue
             try:
-                with httpx.Client(timeout=14.0) as client:
-                    res = client.post(f"{API_BASE_URL}/voice/listen")
-                    if res.status_code == 200:
-                        data = res.json()
-                        text = (data.get("transcription") or "").strip()
-                        lower_t = text.lower()
-                        if any(w in lower_t for w in ["rudra", "jarvis", "wake up", "hey buddy"]):
-                            # Extract command after wake word if spoken in one sentence
-                            cleaned = text
-                            for trig in ["hey rudra", "rudra", "hey jarvis", "jarvis"]:
-                                idx = lower_t.find(trig)
-                                if idx != -1:
-                                    after = text[idx + len(trig):].strip(" ,.!?")
-                                    if len(after) > 3:
-                                        cleaned = after
-                                    else:
-                                        cleaned = ""
-                                    break
+                text = ""
+                if IS_CLOUD_MODE:
+                    text, _ = self._listen_local_mic(timeout=4, phrase_time_limit=6)
+                else:
+                    with make_client(timeout=14.0) as client:
+                        res = client.post(f"{API_BASE_URL}/voice/listen")
+                        if res.status_code == 200:
+                            text = (res.json().get("transcription") or "").strip()
+                if text:
+                    lower_t = text.lower()
+                    if any(w in lower_t for w in ["rudra", "jarvis", "wake up", "hey buddy"]):
+                        cleaned = text
+                        for trig in ["hey rudra", "rudra", "hey jarvis", "jarvis"]:
+                            idx = lower_t.find(trig)
+                            if idx != -1:
+                                after = text[idx + len(trig):].strip(" ,.!?")
+                                cleaned = after if len(after) > 3 else ""
+                                break
 
-                            if cleaned:
-                                self.root.after(0, lambda c=cleaned: self._send_user_message(c))
-                            else:
-                                self._speak_aloud_async("Yes Boss, I am listening. How can I help you?")
-                                self.root.after(0, self._on_mic_click)
-                                time.sleep(6)
+                        if cleaned:
+                            self.root.after(0, lambda c=cleaned: self._send_user_message(c))
+                        else:
+                            self._speak_aloud_async("Yes Boss, I am listening. How can I help you?")
+                            self.root.after(0, self._on_mic_click)
+                            time.sleep(6)
             except Exception:
                 pass
             time.sleep(1.0)
@@ -1030,10 +1102,23 @@ class FloatingAssistantWidget:
         seen_alert_ids = set()
         while True:
             try:
-                with httpx.Client(timeout=3.0) as client:
+                with make_client(timeout=10.0) as client:
                     res = client.get(f"{API_BASE_URL}/health")
                     if res.status_code == 200:
-                        self.root.after(0, lambda: self.lbl_status.config(text="● Online (Rudra Core Connected)", fg="#22c55e"))
+                        hdata = res.json()
+                        ollama_ok = (hdata.get("ollama") or {}).get("connected", True)
+                        lp_online = (hdata.get("laptop_bridge") or {}).get("online", False)
+                        if IS_CLOUD_MODE:
+                            if not ollama_ok:
+                                status_txt, status_fg = "● Cloud Online (Loading AI Model...)", "#f59e0b"
+                            elif lp_online:
+                                status_txt, status_fg = "● Cloud Online (Laptop Linked)", "#22c55e"
+                            else:
+                                status_txt, status_fg = "● Cloud Online", "#22c55e"
+                        else:
+                            status_txt, status_fg = "● Local Core Connected", "#22c55e"
+                        if not self.is_thinking:
+                            self.root.after(0, lambda t=status_txt, c=status_fg: self.lbl_status.config(text=t, fg=c))
                         
                         # Check for proactive health alerts
                         alert_res = client.get(f"{API_BASE_URL}/health_monitor/alerts")
@@ -1063,10 +1148,12 @@ class FloatingAssistantWidget:
                                         self._append_message("Rudra (Proactive)", m, is_assistant=True, tag="wellness_alert")
                                     self.root.after(0, _pop_and_show)
                     else:
-                        self.root.after(0, lambda: self.lbl_status.config(text="● Backend Error", fg="#f59e0b"))
+                        label = f"● Server Error ({res.status_code})"
+                        self.root.after(0, lambda l=label: self.lbl_status.config(text=l, fg="#f59e0b"))
             except Exception:
-                self.root.after(0, lambda: self.lbl_status.config(text="● Backend Offline (Start Server)", fg="#ef4444"))
-            time.sleep(8)
+                offline_txt = "● Cloud Server Waking Up..." if IS_CLOUD_MODE else "● Backend Offline (Start Server)"
+                self.root.after(0, lambda t=offline_txt: self.lbl_status.config(text=t, fg="#ef4444"))
+            time.sleep(10)
 
     def _exit_app(self):
         self.root.destroy()

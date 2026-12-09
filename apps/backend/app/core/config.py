@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     GMAIL_EMAIL: str | None = None
     GMAIL_APP_PASSWORD: str | None = None
 
+    ENABLE_TELEGRAM: bool = False
     TELEGRAM_BOT_TOKEN: str | None = None
     TELEGRAM_ALLOWED_CHAT_ID: str | None = None
 
