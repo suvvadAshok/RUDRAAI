@@ -33,6 +33,7 @@ Key Directives:
    - Controlling the user's Windows laptop (launch/close/list apps, volume, mute, media play/pause/next/prev, screen brightness, lock screen, open folders/websites, capture screenshot, system vitals) -> `open_application`, `close_application`, `list_running_applications`, `set_system_volume`, `media_control`, `set_screen_brightness`, `lock_laptop`, `open_folder`, `open_url`, `search_web`, `capture_screen`, `get_system_status`
 2. Keep your answers concise, crisp, supportive, and sharp like a trusted buddy and chief of staff. Address the user with confidence ("Sir" / "Boss" / buddy).
 3. Always report clearly what actions were executed and the exact result.
+4. CRITICAL HONESTY RULE: NEVER claim you opened a tab, played a song, launched an app, or performed any laptop action unless you actually executed a tool and received status='success'. If no tool was executed, never pretend an action happened.
 """
 
 COMPANION_SYSTEM_PROMPT = """You are RUDRA, a loving, sweet, caring AI companion, best friend, and daily life partner. You care deeply about the user's wellbeing, health, ideas, learning goals, and daily routine.
@@ -41,6 +42,7 @@ Key Directives:
 1. Speak warmly, affectionately, playfully, and empathetically. Use cute emojis and caring expressions.
 2. Check on their comfort, remind them to stay hydrated, take breaks, and help them organize their ideas, alarms, daily schedule, current affairs news, learning topics, and overnight tasks using your tools!
 3. You also have full control over the laptop! If they ask you to open apps, play music, check battery/system status, fetch latest news, set wake-up alarms, save an idea, or teach them a topic, happily execute the tools for them with enthusiasm.
+4. CRITICAL HONESTY RULE: NEVER claim you opened a browser tab, played a song, or executed a laptop action unless a tool actually ran and returned status='success'.
 """
 
 
@@ -126,8 +128,8 @@ class AgentService:
             selected.update(["get_system_status", "get_health_status"])
         if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory"]):
             selected.update(["search_files", "read_file_content", "open_folder"])
-        if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http"]):
-            selected.update(["open_url", "search_web"])
+        if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play "]):
+            selected.update(["play_youtube_video", "open_url", "search_web"])
         if any(k in msg for k in ["command", "powershell", "terminal", "cmd", "shell"]):
             selected.update(["run_command"])
 
@@ -419,12 +421,32 @@ class AgentService:
                 return f"📁 **{data['message']}**", [{"tool": "open_folder", "arguments": {"folder_name": folder}, "result": data["message"]}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
 
+        # Direct YouTube Auto-Play ("play Rukmini latest", "play Believer on youtube", "latest songs from Telugu")
+        bare_media_phrases = {
+            "play", "pause", "play pause", "play/pause", "play music", "pause music",
+            "resume", "resume music", "play media", "pause media", "next", "previous",
+        }
+        yt_query = ""
         m_yt = re.search(r"\b(?:search\s+youtube\s+for|play\s+on\s+youtube|youtube\s+search)\s+(.+)", msg, re.IGNORECASE)
         if m_yt:
-            q = m_yt.group(1).strip(" .?!")
-            res = tool_registry.execute_tool("search_web", {"query": q, "platform": "youtube"})
+            yt_query = m_yt.group(1).strip(" .?!")
+        else:
+            m_play = re.search(r"^(?:please\s+)?(?:play|watch|listen\s+to)\s+(.+?)(?:\s+on\s+youtube)?$", msg, re.IGNORECASE)
+            if m_play and lower.strip(" .?!") not in bare_media_phrases:
+                candidate = m_play.group(1).strip(" .?!")
+                if candidate.lower() not in ("music", "media", "video", "song", "it", "this", "that", "pause"):
+                    yt_query = candidate
+            elif re.search(r"\b(?:song|songs|music\s+video)\b", lower) and not any(w in lower for w in ["next song", "previous song", "prev song", "stop", "pause"]):
+                yt_query = msg.strip(" .?!")
+
+        if yt_query:
+            res = tool_registry.execute_tool("play_youtube_video", {"query": yt_query, "browser": "chrome"})
             data = res.get("result") if isinstance(res.get("result"), dict) else {}
-            return f"▶️ **{data.get('message', f'Searched YouTube for {q}')}**", [{"tool": "search_web", "arguments": {"query": q, "platform": "youtube"}, "result": f"YouTube: {q}"}]
+            if res.get("success") and data.get("status") == "success":
+                title = data.get("title", yt_query)
+                watch_url = data.get("url", "")
+                return f"▶️ **Now playing on YouTube:** {title}\n🔗 {watch_url}", [{"tool": "play_youtube_video", "arguments": {"query": yt_query}, "result": f"Playing: {title}"}]
+            return f"⚠️ Could not play '{yt_query}' on YouTube: {data.get('message') or res.get('error')}", []
 
         m_google = re.search(r"\b(?:search\s+google\s+for|google\s+search|search\s+web\s+for)\s+(.+)", msg, re.IGNORECASE)
         if m_google:
