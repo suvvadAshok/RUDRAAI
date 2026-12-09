@@ -1,5 +1,6 @@
 import ctypes
 import os
+import platform
 import subprocess
 import threading
 import time
@@ -65,7 +66,10 @@ class HealthMonitorService:
         return "Desktop / Workspace"
 
     def start_daemon(self):
-        """Starts the background monitor loop."""
+        """Starts the background monitor loop (Windows desktop only; skipped on headless Linux cloud)."""
+        if platform.system().lower() != "windows":
+            logger.info("Health & Screen Monitor skipped on headless cloud container.")
+            return
         if self.is_running:
             return
         self.is_running = True

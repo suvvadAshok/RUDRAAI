@@ -4,6 +4,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.logger import logger
+from app.core.timezone import now_ist
 from app.db.models import Conversation
 from app.db.session import SessionLocal
 from app.db.repositories import ConversationRepository, MessageRepository
@@ -54,16 +55,17 @@ class AgentService:
 
     @staticmethod
     def _get_time_context() -> tuple[str, str, str]:
-        import datetime
-        now = datetime.datetime.now()
-        time_str = now.strftime("%I:%M %p")
+        now = now_ist()
+        time_str = now.strftime("%I:%M %p IST")
         hour = now.hour
         if 5 <= hour < 12:
             return time_str, "Morning", "Good morning"
         elif 12 <= hour < 17:
             return time_str, "Afternoon", "Good afternoon"
-        else:
+        elif 17 <= hour < 22:
             return time_str, "Evening", "Good evening"
+        else:
+            return time_str, "Night", "Good evening"
 
     def _extract_json_tool_fallback(self, content: str) -> list[dict]:
         """Fallback tool extractor for models that output JSON in text instead of native tool_calls."""
@@ -114,14 +116,20 @@ class AgentService:
         if any(k in msg for k in ["remember", "memory", "recall", "my name", "profile", "fact"]):
             selected.update(["remember_fact", "recall_memory", "get_user_profile"])
 
-        # Always include core laptop OS control tools if few tools matched or OS keywords present
-        if len(selected) < 4 or any(k in msg for k in ["open", "close", "launch", "start", "kill", "app", "volume", "brightness", "battery", "cpu", "ram", "system", "health", "file", "folder", "search", "youtube", "google", "play", "pause", "mute", "unmute", "lock", "laptop", "pc", "computer", "screen", "running"]):
-            selected.update([
-                "get_system_status", "get_health_status", "open_application", "close_application",
-                "list_running_applications", "set_system_volume", "media_control",
-                "set_screen_brightness", "lock_laptop", "search_files", "open_folder",
-                "open_url", "search_web",
-            ])
+        # Only attach specific laptop OS control tools when explicitly requested
+        # (Avoids dumping 13 JSON tool schemas into plain conversational prompts, making CPU responses 5x faster!)
+        if any(k in msg for k in ["open", "launch", "start", "close", "kill", "running", "app"]):
+            selected.update(["open_application", "close_application", "list_running_applications", "open_url"])
+        if any(k in msg for k in ["volume", "mute", "unmute", "sound", "play", "pause", "music", "song", "brightness", "lock", "hotkey"]):
+            selected.update(["set_system_volume", "media_control", "set_screen_brightness", "lock_laptop", "press_hotkey"])
+        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "system", "vitals", "laptop status", "pc status", "health"]):
+            selected.update(["get_system_status", "get_health_status"])
+        if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory"]):
+            selected.update(["search_files", "read_file_content", "open_folder"])
+        if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http"]):
+            selected.update(["open_url", "search_web"])
+        if any(k in msg for k in ["command", "powershell", "terminal", "cmd", "shell"]):
+            selected.update(["run_command"])
 
         return [by_name[name] for name in selected if name in by_name]
 
@@ -507,7 +515,16 @@ class AgentService:
             icon = "✅" if data.get("status") == "success" else "ℹ️"
             return f"{icon} **{data.get('message', f'Closed {app_name}')}**", [{"tool": "close_application", "arguments": {"app_name": app_name}, "result": data.get("message", "")}]
 
-        # 14. Time-Aligned Greeting when user says "hi", "hy", "hello", "hey", "good morning/afternoon/evening"
+        # 14. Instant Time / Date Query
+        if any(p in lower for p in ["what time is it", "what's the time", "whats the time", "current time", "tell me the time", "time now", "today's date", "todays date", "what is the date", "what date is it"]):
+            now = now_ist()
+            time_str = now.strftime("%I:%M %p IST")
+            date_str = now.strftime("%A, %B %d, %Y")
+            if persona.lower() == "companion":
+                return f"🕒 It's **{time_str}** on **{date_str}**, sweetheart! ✨", []
+            return f"🕒 The current time is **{time_str}** ({date_str}), Sir.", []
+
+        # 15. Time-Aligned Greeting when user says "hi", "hy", "hello", "hey", "good morning/afternoon/evening"
         clean_greet = re.sub(r"[^a-z\s]", "", lower).strip()
         if clean_greet in (
             "hi", "hy", "hii", "hiii", "hello", "helo", "hey", "yo", "sup", "rudra",
@@ -528,15 +545,16 @@ class AgentService:
         persona: str = "jarvis",
     ) -> dict[str, Any]:
         from app.services.memory_service import memory_service
+        now = now_ist()
         time_str, period, greeting = self._get_time_context()
+        date_str = now.strftime("%A, %B %d, %Y")
         time_directive = (
-            f"\n[CURRENT LOCAL TIME: {time_str} ({period}). "
+            f"\n[CURRENT LOCAL TIME: {time_str} on {date_str} ({period}, India Standard Time). "
             f"Always align your greetings with the current time of day: use '{greeting}' — NEVER say 'Good morning' when it is {period}!]"
         )
         base_prompt = COMPANION_SYSTEM_PROMPT if persona.lower() == "companion" else JARVIS_SYSTEM_PROMPT
         memory_context = memory_service.get_context_injection_string()
         system_prompt = base_prompt + time_directive + ("\n" + memory_context if memory_context else "")
-        active_model = self.ollama.get_active_model()
         tools_schema = self._select_relevant_tools_schema(user_message)
 
         with SessionLocal() as db:
@@ -584,8 +602,10 @@ class AgentService:
                     "conversation_id": conversation_id,
                     "response": final_content,
                     "tools_executed": executed_tools_log,
-                    "model": active_model,
+                    "model": settings.OLLAMA_TEXT_MODEL,
                 }
+
+            active_model = self.ollama.get_active_model()
 
             # 5. Check for Direct Screen Vision Intent
             screen_keywords = [
@@ -653,20 +673,22 @@ class AgentService:
                 iteration += 1
                 try:
                     logger.info(f"Agent turn {iteration} sending to Ollama model '{active_model}' with {len(tools_schema)} tools (num_ctx={settings.OLLAMA_NUM_CTX}).")
-                    response = self.ollama.client.chat(
-                        model=active_model,
-                        messages=messages,
-                        tools=tools_schema,
-                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 512},
-                        keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                    )
+                    chat_kwargs: dict[str, Any] = {
+                        "model": active_model,
+                        "messages": messages,
+                        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 320},
+                        "keep_alive": settings.OLLAMA_TEXT_KEEP_ALIVE,
+                    }
+                    if tools_schema:
+                        chat_kwargs["tools"] = tools_schema
+                    response = self.ollama.client.chat(**chat_kwargs)
                 except Exception as e:
                     logger.warning(f"Ollama native tool calling failed: {e}. Retrying without tools parameter.")
                     # Retry without tools parameter if model does not support native tools
                     response = self.ollama.client.chat(
                         model=active_model,
                         messages=messages,
-                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 512},
+                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 320},
                         keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
                     )
 

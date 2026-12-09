@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.logger import logger
+from app.core.timezone import now_ist
 from app.db.models.planner import Alarm, ScheduleItem, IdeaNote, LearningTopic, NightTask
 from app.db.session import SessionLocal
 from app.services.news_service import news_service
@@ -22,7 +23,7 @@ NIGHT_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 def normalize_time_24h(raw_time: str) -> str:
     """Converts strings like '6:30 AM', '07:15', 'after 10min', 'in 5 minutes', '1 hour' into 'HH:MM' 24h format."""
     s = raw_time.strip().lower()
-    now = datetime.datetime.now()
+    now = now_ist()
 
     # 1. Check relative duration first (e.g., "after 10min", "in 5 minutes", "10 mins", "2 hours", "1h 30m")
     rel_hours = 0
@@ -103,7 +104,7 @@ class OrganizerService:
             "title": title,
             "message": message,
             "category": category,
-            "timestamp": datetime.datetime.now().isoformat(),
+            "timestamp": now_ist().isoformat(),
         })
         try:
             from app.services.telegram_service import telegram_service
@@ -139,7 +140,7 @@ class OrganizerService:
             time.sleep(15)
 
     def _check_due_alarms(self):
-        now = datetime.datetime.now()
+        now = now_ist()
         current_hm = now.strftime("%H:%M")
         today_str = now.strftime("%Y-%m-%d")
 
@@ -164,7 +165,7 @@ class OrganizerService:
 
     def _trigger_wake_up_routine(self, label: str, include_briefing: bool = True):
         self._play_alarm_chime()
-        now_dt = datetime.datetime.now()
+        now_dt = now_ist()
         now_str = now_dt.strftime("%I:%M %p")
         hour = now_dt.hour
         if 5 <= hour < 12:
@@ -271,7 +272,7 @@ class OrganizerService:
         notes: str = "",
         date_str: str | None = None,
     ) -> dict[str, Any]:
-        target_date = date_str or datetime.datetime.now().strftime("%Y-%m-%d")
+        target_date = date_str or now_ist().strftime("%Y-%m-%d")
         with SessionLocal() as db:
             item = ScheduleItem(
                 title=title.strip(),
@@ -288,7 +289,7 @@ class OrganizerService:
             return item.to_dict()
 
     def get_today_schedule(self, date_str: str | None = None) -> dict[str, Any]:
-        target_date = date_str or datetime.datetime.now().strftime("%Y-%m-%d")
+        target_date = date_str or now_ist().strftime("%Y-%m-%d")
         with SessionLocal() as db:
             items = (
                 db.query(ScheduleItem)
@@ -319,7 +320,7 @@ class OrganizerService:
 
     def complete_schedule_item(self, query_or_id: str) -> dict[str, Any]:
         q = query_or_id.strip().lower()
-        today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+        today_str = now_ist().strftime("%Y-%m-%d")
         with SessionLocal() as db:
             items = db.query(ScheduleItem).filter(ScheduleItem.date_str == today_str).all()
             matched = None
@@ -581,7 +582,7 @@ class OrganizerService:
 
     def _check_night_shift_queue(self):
         """Automatically processes queued night tasks during night hours (10 PM - 6 AM) or if queued."""
-        now_hour = datetime.datetime.now().hour
+        now_hour = now_ist().hour
         is_night_window = (now_hour >= 22 or now_hour < 6)
         if not is_night_window:
             return
@@ -671,7 +672,7 @@ class OrganizerService:
         try:
             report_file.write_text(
                 f"# 🌙 RUDRA Night-Shift Report: {title}\n"
-                f"*Completed at: {datetime.datetime.now().strftime('%Y-%m-%d %I:%M %p')}*\n\n"
+                f"*Completed at: {now_ist().strftime('%Y-%m-%d %I:%M %p')}*\n\n"
                 f"{result_text}\n",
                 encoding="utf-8",
             )

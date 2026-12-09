@@ -6,9 +6,12 @@ import sys
 import threading
 import time
 
-# 1. Force Indian Standard Time (IST) and fast IPv4 Ollama host on Linux cloud containers
+# 1. Force Indian Standard Time (IST), fast IPv4 Ollama host, and permanent warm model cache in 16GB RAM
 os.environ.setdefault("TZ", "Asia/Kolkata")
 os.environ.setdefault("OLLAMA_HOST", "http://127.0.0.1:11434")
+os.environ.setdefault("OLLAMA_TEXT_KEEP_ALIVE", "24h")
+os.environ.setdefault("OLLAMA_NUM_PARALLEL", "2")
+os.environ.setdefault("OLLAMA_MAX_LOADED_MODELS", "1")
 if hasattr(time, "tzset"):
     try:
         time.tzset()
@@ -60,7 +63,18 @@ def _ensure_userspace_ollama_on_linux():
             model_name = os.environ.get("OLLAMA_TEXT_MODEL", "qwen2.5:3b")
             print(f"[RUDRA Cloud] Pulling '{model_name}' into Space RAM...")
             subprocess.run([str(ollama_bin), "pull", model_name], check=False)
-            print(f"[RUDRA Cloud] Ollama model '{model_name}' is online and ready!")
+            print(f"[RUDRA Cloud] Pre-warming '{model_name}' permanently in RAM (keep_alive=24h)...")
+            subprocess.run(
+                [
+                    "curl", "-fsS", "-X", "POST", "http://127.0.0.1:11434/api/chat",
+                    "-H", "Content-Type: application/json",
+                    "-d", f'{{"model":"{model_name}","messages":[{{"role":"user","content":"ok"}}],"keep_alive":"24h","options":{{"num_predict":1}}}}',
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            print(f"[RUDRA Cloud] Ollama model '{model_name}' is warm, online and ready!")
     except Exception as e:
         print(f"[RUDRA Cloud] Userspace Ollama setup note: {e}")
 

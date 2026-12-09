@@ -4,6 +4,7 @@ import psutil
 import httpx
 
 from app.core.logger import logger
+from app.core.timezone import now_ist
 from app.schemas.briefing import BriefingResponse
 from app.services.health_monitor_service import health_monitor_service
 from app.services.memory_service import MemoryService
@@ -147,7 +148,7 @@ class BriefingService:
         speak: bool = False,
     ) -> BriefingResponse:
         """Aggregates all telemetry and generates executive display card & speech script."""
-        now = datetime.datetime.now()
+        now = now_ist()
         time_str = now.strftime("%I:%M %p")
         day_str = now.strftime("%A, %B %d")
 

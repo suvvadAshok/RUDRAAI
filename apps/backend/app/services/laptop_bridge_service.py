@@ -12,6 +12,7 @@ import uuid
 
 from app.core.config import settings
 from app.core.logger import logger
+from app.core.timezone import now_ist
 
 
 LAPTOP_REMOTE_TOOLS = frozenset({
@@ -106,7 +107,7 @@ class LaptopBridgeService:
     ) -> dict[str, Any] | None:
         """Called by the lightweight Windows laptop agent to heartbeat and long-poll for commands."""
         self.last_seen = time.time()
-        self.telemetry["last_seen_str"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.telemetry["last_seen_str"] = now_ist().strftime("%Y-%m-%d %H:%M:%S IST")
         if hostname:
             self.telemetry["hostname"] = hostname
         if os_info:
@@ -130,7 +131,7 @@ class LaptopBridgeService:
     def submit_result(self, cmd_id: str, result: dict[str, Any]) -> bool:
         """Called by the Windows laptop agent after executing a command."""
         self.last_seen = time.time()
-        self.telemetry["last_seen_str"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.telemetry["last_seen_str"] = now_ist().strftime("%Y-%m-%d %H:%M:%S IST")
 
         # If the result carries a base64-encoded screenshot, decode and save locally on the Space
         if isinstance(result, dict) and result.get("image_base64"):
