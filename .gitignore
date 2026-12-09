@@ -46,6 +46,12 @@ node_modules/
 src-tauri/target/
 
 # ==========================
+# Generated Desktop Assets (rebuilt by scripts/generate_icon.py)
+# ==========================
+apps/desktop/assets/*.ico
+apps/desktop/assets/*.png
+
+# ==========================
 # OS & IDE
 # ==========================
 .vscode/
