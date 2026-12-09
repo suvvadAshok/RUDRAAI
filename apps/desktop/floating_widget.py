@@ -10,6 +10,11 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import httpx
 
+DESKTOP_DIR = Path(__file__).resolve().parent
+if str(DESKTOP_DIR) not in sys.path:
+    sys.path.insert(0, str(DESKTOP_DIR))
+from wake_word_engine import WakeWordEngine
+
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 ENV_FILE = ROOT_DIR / ".env"
 
@@ -119,7 +124,13 @@ class FloatingAssistantWidget:
         self.orb_size = 76
         self.hud_width = 430
         self.hud_height = 640
-        self.wake_word_enabled = False
+        # Always-on Siri/Google-style hands-free voice activation ("Hey Rudra")
+        self.wake_word_enabled = True
+        self.is_listening_active = False
+        self.is_speaking = False
+        self._manual_mic_active = False
+        self._tts_cooldown_until = 0.0
+        self._tts_lock = threading.Lock()
         
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
@@ -144,6 +155,22 @@ class FloatingAssistantWidget:
 
         # Start Pulse Animation Loop
         self._animate_orb()
+
+        # Initialize & auto-start always-on hands-free Wake Word Engine ("Hey Rudra")
+        self.wake_engine = WakeWordEngine(
+            on_command=lambda cmd: self.root.after(0, lambda c=cmd: self._on_wake_command(c)),
+            on_wake_listening=lambda: self.root.after(0, self._on_wake_listening_start),
+            on_wake_idle=lambda: self.root.after(0, self._on_wake_listening_end),
+            should_pause=lambda: (
+                self.is_thinking
+                or self.is_speaking
+                or self._manual_mic_active
+                or time.time() < self._tts_cooldown_until
+            ),
+            language="en-IN",
+        )
+        if self.wake_word_enabled:
+            self.wake_engine.start()
 
         # Check backend connection & health alerts asynchronously
         threading.Thread(target=self._check_backend_status, daemon=True).start()
@@ -245,13 +272,13 @@ class FloatingAssistantWidget:
         )
         self.btn_voice_toggle.pack(side="right", padx=2, pady=6)
 
-        # Wake Word ("Hey Rudra") Hands-Free Toggle
+        # Wake Word ("Hey Rudra") Hands-Free Toggle (ON by default like Siri / Hey Google)
         self.btn_wake_word = tk.Button(
             self.header,
-            text="👂 Wake OFF",
-            font=("Segoe UI", 8),
+            text="🎙️ Hey Rudra",
+            font=("Segoe UI", 8, "bold"),
             bg=self.theme["bg_input"],
-            fg="#94a3b8",
+            fg="#22c55e",
             activebackground=self.theme["primary"],
             activeforeground="#000",
             relief="flat",
@@ -507,21 +534,25 @@ class FloatingAssistantWidget:
         if not self.is_expanded:
             self.canvas.delete("all")
             c = self.orb_size / 2
-            self.pulse_phase += 0.08
             
             # Pulsing radius
-            pulse = math.sin(self.pulse_phase) * 3
+            pulse_speed = 0.22 if self.is_listening_active else 0.08
+            self.pulse_phase += pulse_speed
+            pulse = math.sin(self.pulse_phase) * (5 if self.is_listening_active else 3)
             primary_color = self.theme["primary"]
             glow_color = self.theme["glow"]
 
-            if self.is_thinking:
+            if self.is_listening_active:
+                primary_color = "#f43f5e"
+                glow_color = "#fb7185"
+            elif self.is_thinking:
                 primary_color = "#f59e0b"
                 glow_color = "#fbbf24"
 
             # Outer glow ring
             self.canvas.create_oval(
                 4 - pulse, 4 - pulse, self.orb_size - 4 + pulse, self.orb_size - 4 + pulse,
-                outline=glow_color, width=1
+                outline=glow_color, width=2 if self.is_listening_active else 1
             )
             # Secondary ring
             self.canvas.create_oval(
@@ -545,13 +576,25 @@ class FloatingAssistantWidget:
                 self.canvas.create_line(x1, y1, x2, y2, fill=primary_color, width=2)
 
             # Center symbol
-            symbol = "💖" if self.persona == "companion" else "⚡"
+            if self.is_listening_active:
+                symbol = "🎙️"
+            else:
+                symbol = "💖" if self.persona == "companion" else "⚡"
             self.canvas.create_text(
                 c, c,
                 text=symbol,
-                fill=self.theme["primary"],
+                fill=primary_color,
                 font=("Segoe UI", 12, "bold")
             )
+
+            # Subtle emerald hands-free standby indicator dot (bottom-right)
+            if self.wake_word_enabled:
+                dot_col = "#ef4444" if self.is_listening_active else "#22c55e"
+                self.canvas.create_oval(
+                    self.orb_size - 16, self.orb_size - 16,
+                    self.orb_size - 6, self.orb_size - 6,
+                    fill=dot_col, outline="#090d16", width=1.5
+                )
 
         self.root.after(40, self._animate_orb)
 
@@ -656,6 +699,8 @@ class FloatingAssistantWidget:
         if not self.is_expanded:
             self._show_hud_mode()
 
+        self._manual_mic_active = True
+        self.is_listening_active = True
         self.lbl_status.config(text="🎙️ Listening to you...", fg="#ef4444")
         self.btn_mic.config(bg="#ef4444", fg="#ffffff")
         self.is_thinking = True
@@ -703,10 +748,14 @@ class FloatingAssistantWidget:
             self.root.after(0, lambda: self._on_mic_finished(f"Mic error: {e}"))
 
     def _on_transcription_received(self, text: str):
+        self._manual_mic_active = False
+        self.is_listening_active = False
         self.btn_mic.config(bg=self.theme["bg_input"], fg=self.theme["primary"])
         self._send_user_message(text)
 
     def _on_mic_finished(self, err_msg: str):
+        self._manual_mic_active = False
+        self.is_listening_active = False
         self.is_thinking = False
         self.lbl_status.config(text="● Cloud Online" if IS_CLOUD_MODE else "● Online & Listening", fg="#22c55e")
         self.btn_mic.config(bg=self.theme["bg_input"], fg=self.theme["primary"])
@@ -725,33 +774,38 @@ class FloatingAssistantWidget:
                 threading.Thread(target=self._speak_aloud_async, args=(clean_speech,), daemon=True).start()
 
     def _speak_aloud_async(self, text: str):
-        if IS_CLOUD_MODE:
-            # Speak directly on the laptop's speakers via lightweight Windows SAPI5 TTS
+        with self._tts_lock:
+            self.is_speaking = True
             try:
-                import pyttsx3
-                engine = pyttsx3.init()
-                voices = engine.getProperty("voices") or []
-                target_tags = ["zira", "hazel", "female"] if self.persona == "companion" else ["david", "george", "male"]
-                for v in voices:
-                    if any(tag in v.name.lower() for tag in target_tags):
-                        engine.setProperty("voice", v.id)
-                        break
-                engine.setProperty("rate", 165 if self.persona == "companion" else 180)
-                engine.say(text[:350])
-                engine.runAndWait()
-                engine.stop()
-            except Exception:
-                pass
-            return
-
-        try:
-            with make_client(timeout=10.0) as client:
-                client.post(f"{API_BASE_URL}/voice/speak", json={
-                    "text": text[:300],
-                    "persona": self.persona,
-                })
-        except Exception:
-            pass
+                if IS_CLOUD_MODE:
+                    # Speak directly on the laptop's speakers via lightweight Windows SAPI5 TTS
+                    try:
+                        import pyttsx3
+                        engine = pyttsx3.init()
+                        voices = engine.getProperty("voices") or []
+                        target_tags = ["zira", "hazel", "female"] if self.persona == "companion" else ["david", "george", "male"]
+                        for v in voices:
+                            if any(tag in v.name.lower() for tag in target_tags):
+                                engine.setProperty("voice", v.id)
+                                break
+                        engine.setProperty("rate", 165 if self.persona == "companion" else 180)
+                        engine.say(text[:350])
+                        engine.runAndWait()
+                        engine.stop()
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        with make_client(timeout=10.0) as client:
+                            client.post(f"{API_BASE_URL}/voice/speak", json={
+                                "text": text[:300],
+                                "persona": self.persona,
+                            })
+                    except Exception:
+                        pass
+            finally:
+                self.is_speaking = False
+                self._tts_cooldown_until = time.time() + 0.7
 
     def _quick_action(self, tool_name: str):
         threading.Thread(target=self._run_tool_direct, args=(tool_name,), daemon=True).start()
@@ -1048,55 +1102,40 @@ class FloatingAssistantWidget:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _on_wake_listening_start(self):
+        """Triggered immediately when 'Hey Rudra' is heard without an inline command."""
+        self.is_listening_active = True
+        self.lbl_status.config(text="🎙️ Listening... speak now", fg="#f43f5e")
+        self.btn_mic.config(bg="#f43f5e", fg="#ffffff")
+
+    def _on_wake_listening_end(self):
+        """Returns to calm hands-free standby after silence timeout."""
+        self.is_listening_active = False
+        self.btn_mic.config(bg=self.theme["bg_input"], fg=self.theme["primary"])
+        if not self.is_thinking:
+            self.lbl_status.config(text="● Cloud Online ('Hey Rudra' Ready)" if IS_CLOUD_MODE else "● Online ('Hey Rudra' Ready)", fg="#22c55e")
+
+    def _on_wake_command(self, command_text: str):
+        """Dispatches a spoken wake-word command directly to RUDRA."""
+        self.is_listening_active = False
+        self.btn_mic.config(bg=self.theme["bg_input"], fg=self.theme["primary"])
+        self._send_user_message(command_text)
+
     def _toggle_wake_word(self):
         self.wake_word_enabled = not self.wake_word_enabled
         if self.wake_word_enabled:
-            self.btn_wake_word.config(text="👂 Wake ON", fg="#22c55e")
+            self.btn_wake_word.config(text="🎙️ Hey Rudra", fg="#22c55e")
+            self.wake_engine.start()
             self._append_message(
                 "System",
-                "👂 Hands-Free Wake Word ('Hey Rudra' / 'Rudra') is now ACTIVE. Just call my name anytime!",
+                "🎙️ Always-On Hands-Free Voice ('Hey Rudra' / 'Rudra') is ACTIVE — just speak naturally anytime!",
                 is_assistant=True,
             )
-            threading.Thread(target=self._wake_word_loop, daemon=True).start()
         else:
-            self.btn_wake_word.config(text="👂 Wake OFF", fg="#94a3b8")
-            self._append_message("System", "👂 Hands-Free Wake Word paused.", is_assistant=True)
-
-    def _wake_word_loop(self):
-        """Continuously listens in the background when Wake Word mode is ON for 'Rudra' or 'Hey Rudra'."""
-        while self.wake_word_enabled:
-            if self.is_thinking:
-                time.sleep(1.5)
-                continue
-            try:
-                text = ""
-                if IS_CLOUD_MODE:
-                    text, _ = self._listen_local_mic(timeout=4, phrase_time_limit=6)
-                else:
-                    with make_client(timeout=14.0) as client:
-                        res = client.post(f"{API_BASE_URL}/voice/listen")
-                        if res.status_code == 200:
-                            text = (res.json().get("transcription") or "").strip()
-                if text:
-                    lower_t = text.lower()
-                    if any(w in lower_t for w in ["rudra", "jarvis", "wake up", "hey buddy"]):
-                        cleaned = text
-                        for trig in ["hey rudra", "rudra", "hey jarvis", "jarvis"]:
-                            idx = lower_t.find(trig)
-                            if idx != -1:
-                                after = text[idx + len(trig):].strip(" ,.!?")
-                                cleaned = after if len(after) > 3 else ""
-                                break
-
-                        if cleaned:
-                            self.root.after(0, lambda c=cleaned: self._send_user_message(c))
-                        else:
-                            self._speak_aloud_async("Yes Boss, I am listening. How can I help you?")
-                            self.root.after(0, self._on_mic_click)
-                            time.sleep(6)
-            except Exception:
-                pass
-            time.sleep(1.0)
+            self.wake_engine.stop()
+            self.is_listening_active = False
+            self.btn_wake_word.config(text="🔇 Wake OFF", fg="#94a3b8")
+            self._append_message("System", "🔇 Hands-Free 'Hey Rudra' listening paused.", is_assistant=True)
 
     def _check_backend_status(self):
         seen_alert_ids = set()
@@ -1117,7 +1156,7 @@ class FloatingAssistantWidget:
                                 status_txt, status_fg = "● Cloud Online", "#22c55e"
                         else:
                             status_txt, status_fg = "● Local Core Connected", "#22c55e"
-                        if not self.is_thinking:
+                        if not self.is_thinking and not self.is_listening_active:
                             self.root.after(0, lambda t=status_txt, c=status_fg: self.lbl_status.config(text=t, fg=c))
                         
                         # Check for proactive health alerts
@@ -1156,6 +1195,10 @@ class FloatingAssistantWidget:
             time.sleep(10)
 
     def _exit_app(self):
+        try:
+            self.wake_engine.stop()
+        except Exception:
+            pass
         self.root.destroy()
         sys.exit(0)
 
