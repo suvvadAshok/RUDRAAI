@@ -7,6 +7,7 @@ _TEST_TMP_DIR = Path(tempfile.mkdtemp(prefix="rudra_pytest_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_TEST_TMP_DIR / 'rudra_test.db').as_posix()}"
 os.environ["RUDRA_API_TOKEN"] = "rudra-pytest-token-0123456789abcdef"
 os.environ["RUDRA_REQUIRE_AUTH"] = "true"
+os.environ["RUDRA_LAPTOP_RELAY_MODE"] = "false"
 
 import pytest
 from app.db.database import engine

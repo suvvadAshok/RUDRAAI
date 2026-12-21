@@ -219,9 +219,10 @@ def test_filesystem_blocks_path_traversal_and_sensitive_files():
     assert trav_res["success"] is False
     assert trav_res.get("blocked") is True
 
+    outside_path = r"C:\Windows\System32\drivers\etc\hosts" if os.name == "nt" else "/etc/hosts"
     outside_res = tool_registry.execute_tool(
         "read_file_content",
-        {"file_path": r"C:\Windows\System32\drivers\etc\hosts"},
+        {"file_path": outside_path},
     )
     assert outside_res["success"] is False
     assert outside_res.get("blocked") is True
