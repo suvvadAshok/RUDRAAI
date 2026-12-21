@@ -63,6 +63,8 @@ class PolicyCheckedExecutor:
         arguments: dict[str, Any],
         requires_approval: bool,
         caller_id: str = "system",
+        target_device_id: str | None = None,
+        timeout_seconds: int = 20,
     ) -> dict[str, Any]:
         spec = safety_policy_engine.get_tool_spec(tool_name)
         risk = spec.risk_tier.value if spec else "R3"
@@ -104,7 +106,29 @@ class PolicyCheckedExecutor:
             return {"success": False, "blocked": True, "requires_approval": True, "error": msg}
 
         t0 = time.perf_counter()
-        output = tool_registry.execute_tool(tool_name, arguments, approved=has_approval)
+        if target_device_id:
+            # Always evaluate central policy BEFORE dispatching over WebSocket
+            decision = safety_policy_engine.evaluate_tool_call(tool_name, arguments, approved=has_approval)
+            if not decision.allowed:
+                output = {
+                    "success": False,
+                    "blocked": True,
+                    "requires_approval": decision.requires_approval,
+                    "error": decision.reason,
+                }
+            else:
+                from app.gateway.device_gateway import device_gateway
+
+                output = device_gateway.dispatch_command(
+                    device_id=target_device_id,
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    timeout_seconds=float(timeout_seconds),
+                    task_id=task_id,
+                    step_id=step_id,
+                )
+        else:
+            output = tool_registry.execute_tool(tool_name, arguments, approved=has_approval)
         duration_ms = round((time.perf_counter() - t0) * 1000)
 
         decision_label = "executed" if output.get("success") else ("blocked" if output.get("blocked") else "failed")

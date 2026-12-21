@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app.db.models.device import Device
 from app.db.models.task import ObservationSessionRecord
 from app.db.session import SessionLocal
+from app.gateway.device_gateway import device_gateway
 from app.orchestration.task_orchestrator import TaskNotFoundError, task_orchestrator
 from app.safety.approvals import ApprovalError
 from app.safety.audit import audit_service
@@ -59,7 +60,15 @@ def pair_device(payload: DevicePairRequest, request: Request):
 @router.get("/devices", response_model=DeviceListResponse)
 def list_devices():
     devices = device_registry.list_devices()
-    return {"count": len(devices), "devices": devices}
+    enriched = []
+    for d in devices:
+        rt = device_gateway.get_device_runtime_status(d["id"])
+        item = dict(d)
+        item["online"] = bool(rt.get("online", False)) and d.get("status") == "active"
+        item["connected_via_ws"] = bool(rt.get("connected_via_ws", False))
+        item["telemetry"] = rt.get("telemetry") or {}
+        enriched.append(item)
+    return {"count": len(enriched), "devices": enriched}
 
 
 @router.post("/devices/{device_id}/revoke")

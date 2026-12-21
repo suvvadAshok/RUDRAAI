@@ -17,6 +17,7 @@ from app.api.v1.telegram import router as telegram_router
 from app.api.v1.trader import router as trader_router
 from app.api.v1.voice import router as voice_router
 from app.api.v2.router import router as v2_router
+from app.api.v2.ws_router import ws_router as v2_ws_router
 from app.core.config import settings
 from app.db.base import Base
 from app.db.database import engine
@@ -140,6 +141,11 @@ def create_app(
         v2_router,
         prefix="/api/v2",
         dependencies=deps or None,
+    )
+    # Authenticated WebSocket gateway (verifies per-device HMAC/token directly on WS handshake)
+    app.include_router(
+        v2_ws_router,
+        prefix="/api/v2",
     )
 
     return app

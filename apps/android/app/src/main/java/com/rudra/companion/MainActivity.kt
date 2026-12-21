@@ -1,0 +1,216 @@
+package com.rudra.companion
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.rudra.companion.aicontrol.TaskTimelineScreen
+import com.rudra.companion.devices.DeviceDashboardScreen
+import com.rudra.companion.network.PairedDevice
+import com.rudra.companion.network.RudraApiClient
+import com.rudra.companion.network.TaskDetailDto
+import com.rudra.companion.notifications.NotificationHelper
+import com.rudra.companion.security.CredentialStore
+import com.rudra.companion.security.RudraCredentials
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NotificationHelper.ensureChannels(this)
+        val store = CredentialStore(this)
+
+        setContent {
+            MaterialTheme {
+                RudraCompanionApp(store)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RudraCompanionApp(store: CredentialStore) {
+    val scope = rememberCoroutineScope()
+    var creds by remember { mutableStateOf(store.load()) }
+    val api = remember { RudraApiClient { creds } }
+
+    var activeTab by remember { mutableIntStateOf(0) }
+    var devices by remember { mutableStateOf<List<PairedDevice>>(emptyList()) }
+    var selectedTargetDevice by remember { mutableStateOf<String?>(null) }
+    var activeTask by remember { mutableStateOf<TaskDetailDto?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+
+    fun refreshDevices() {
+        scope.launch {
+            isBusy = true
+            api.listDevices().fold(
+                onSuccess = {
+                    devices = it
+                    statusMessage = null
+                },
+                onFailure = { statusMessage = "Backend unreachable or unpaired: ${it.message}" },
+            )
+            isBusy = false
+        }
+    }
+
+    LaunchedEffect(creds.deviceId, creds.baseUrl) {
+        if (creds.deviceId.isNotBlank()) refreshDevices()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("RUDRA Control Centre") })
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = {}, label = { Text("Devices") })
+                NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = {}, label = { Text("AI Tasks") })
+                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = {}, label = { Text("Pairing") })
+            }
+        },
+    ) { padding ->
+        Box(modifier = Modifier.padding(padding)) {
+            when (activeTab) {
+                0 -> DeviceDashboardScreen(
+                    devices = devices,
+                    selectedDeviceId = selectedTargetDevice,
+                    statusMessage = statusMessage,
+                    isLoading = isBusy,
+                    onRefresh = ::refreshDevices,
+                    onSelectDevice = { selectedTargetDevice = it },
+                    onRevokeDevice = { id ->
+                        scope.launch {
+                            api.revokeDevice(id)
+                            refreshDevices()
+                        }
+                    },
+                )
+
+                1 -> TaskTimelineScreen(
+                    activeTask = activeTask,
+                    selectedDeviceId = selectedTargetDevice,
+                    statusNote = statusMessage,
+                    isBusy = isBusy,
+                    onSubmitTask = { goal, mode ->
+                        scope.launch {
+                            isBusy = true
+                            api.createTask(goal, mode, selectedTargetDevice).fold(
+                                onSuccess = {
+                                    activeTask = it
+                                    statusMessage = null
+                                },
+                                onFailure = { statusMessage = "Submit failed: ${it.message}" },
+                            )
+                            isBusy = false
+                        }
+                    },
+                    onRefreshTask = { tid ->
+                        scope.launch {
+                            api.getTask(tid).onSuccess { activeTask = it }
+                        }
+                    },
+                    onDecideApproval = { tid, ap, decision ->
+                        scope.launch {
+                            isBusy = true
+                            api.decideApproval(tid, ap.id, decision, ap.targetHash).fold(
+                                onSuccess = { activeTask = it },
+                                onFailure = { statusMessage = "Approval error: ${it.message}" },
+                            )
+                            isBusy = false
+                        }
+                    },
+                    onCancelTask = { tid ->
+                        scope.launch {
+                            api.cancelTask(tid).onSuccess { activeTask = it }
+                        }
+                    },
+                    onEmergencyStop = {
+                        scope.launch {
+                            api.triggerEmergencyStop().fold(
+                                onSuccess = { msg ->
+                                    statusMessage = msg
+                                    activeTask?.let { api.getTask(it.id).onSuccess { t -> activeTask = t } }
+                                },
+                                onFailure = { statusMessage = "Emergency stop error: ${it.message}" },
+                            )
+                        }
+                    },
+                )
+
+                2 -> PairingSettingsScreen(
+                    current = creds,
+                    statusMessage = statusMessage,
+                    onPair = { baseUrl, label, bootstrapToken ->
+                        scope.launch {
+                            isBusy = true
+                            val updated = creds.copy(baseUrl = baseUrl.trim().trimEnd('/'))
+                            creds = updated
+                            store.save(updated)
+                            api.pairThisPhone(label, bootstrapToken).fold(
+                                onSuccess = { (devId, devSecret) ->
+                                    val paired = updated.copy(deviceId = devId, deviceSecret = devSecret)
+                                    creds = paired
+                                    store.save(paired)
+                                    statusMessage = "Paired securely as device ${devId.take(8)}!"
+                                    refreshDevices()
+                                },
+                                onFailure = { statusMessage = "Pairing failed: ${it.message}" },
+                            )
+                            isBusy = false
+                        }
+                    },
+                    onClear = {
+                        store.clearDeviceSecret()
+                        creds = store.load()
+                        statusMessage = "Cleared local device credentials."
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairingSettingsScreen(
+    current: RudraCredentials,
+    statusMessage: String?,
+    onPair: (baseUrl: String, label: String, bootstrapToken: String) -> Unit,
+    onClear: () -> Unit,
+) {
+    var baseUrl by remember(current.baseUrl) { mutableStateOf(current.baseUrl) }
+    var label by remember { mutableStateOf("My Android Phone") }
+    var bootstrapToken by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Pair Android Companion", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Enter your Windows laptop's Tailscale backend URL (e.g. http://100.x.y.z:8000) and one-time RUDRA_API_TOKEN to issue a dedicated per-device HMAC credential.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Rudra Backend URL") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Phone Label") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = bootstrapToken, onValueChange = { bootstrapToken = it }, label = { Text("Bootstrap RUDRA_API_TOKEN (one-time)") }, modifier = Modifier.fillMaxWidth())
+
+        Button(
+            onClick = { onPair(baseUrl, label, bootstrapToken) },
+            enabled = baseUrl.isNotBlank() && bootstrapToken.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Pair Device & Store Encrypted Key")
+        }
+
+        if (current.deviceId.isNotBlank()) {
+            Text("Paired Device ID: ${current.deviceId}", style = MaterialTheme.typography.labelMedium)
+            OutlinedButton(onClick = onClear) { Text("Clear Local Credentials") }
+        }
+
+        statusMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}

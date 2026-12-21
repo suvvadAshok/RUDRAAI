@@ -215,8 +215,10 @@ class TaskOrchestrator:
                 scope = next_step.permission_scope
                 expected_result = next_step.expected_result
                 max_retries = next_step.max_retries
+                timeout_seconds = next_step.timeout_seconds
                 idempotent = bool(next_step.idempotent)
                 mode = task.mode
+                target_device_id = task.target_device_id
 
             needs_approval = self._step_requires_approval(mode, risk_tier)
             if needs_approval and not approval_service.has_valid_approval(
@@ -275,6 +277,8 @@ class TaskOrchestrator:
                 arguments=arguments,
                 requires_approval=needs_approval,
                 caller_id=caller_id,
+                target_device_id=target_device_id,
+                timeout_seconds=timeout_seconds,
             )
 
             # Transition to verifying & evaluate postcondition via DecisionEngine
