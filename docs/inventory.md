@@ -1,0 +1,132 @@
+# RUDRA AI — Live Endpoint & Tool Risk Inventory
+
+> Auto-generated from the live FastAPI app and `ToolRegistry` by `scripts/generate_inventory.py` (Phase 0 / Ticket 02).
+> Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
+
+## Summary
+- **HTTP Endpoints:** 57 total (`R0`: 29, `R1`: 15, `R2`: 11, `R3`: 2)
+- **Registered Tools:** 51 total (`R0`: 20, `R1`: 17, `R2`: 9, `R3`: 5)
+
+### Risk Tier Legend (Blueprint Section 5)
+- **R0 (Read-only):** Authenticated, scoped read access; logged.
+- **R1 (Reversible):** Explicit user request within approved scope; reversible where practical.
+- **R2 (Sensitive):** Modifies files/state, accesses private data, or sends external comms; requires explicit approval.
+- **R3 (Destructive / High Impact):** Arbitrary shell, code deploy, financial/trade execution, security/config changes; default-deny or strong step-up approval.
+
+## 1. HTTP Endpoints Matrix
+
+| Method | Path | Caller | Data Sensitivity | Side Effects | Permission Scope | Target Risk |
+|---|---|---|---|---|---|---|
+| `GET` | `/` | Public / Local | Public | Read-only | `health:read` | **R0** |
+| `POST` | `/api/v1/agent/chat` | HUD / Android / API | Personal | LLM + Tool Orchestration | `agent:chat` | **R2** |
+| `POST` | `/api/v1/agent/execute` | Trusted API Only | System/Personal | Direct Tool Execution | `agent:execute` | **R3** |
+| `GET` | `/api/v1/agent/tools` | HUD / Android / API | System | Read-only | `tools:read` | **R0** |
+| `GET` | `/api/v1/briefing` | HUD / Android / API | Personal | Read + Optional TTS | `briefing:read` | **R0** |
+| `POST` | `/api/v1/briefing` | HUD / Android / API | Personal | Read + Optional TTS | `briefing:read` | **R1** |
+| `POST` | `/api/v1/chat/` | HUD / Android / API | Personal | LLM Inference | `chat:invoke` | **R0** |
+| `GET` | `/api/v1/email/status` | HUD / Android / API | Personal/Email | IMAP Read-only | `email:read` | **R0** |
+| `GET` | `/api/v1/email/summary` | HUD / Android / API | Personal/Email | IMAP Read + LLM | `email:read` | **R2** |
+| `GET` | `/api/v1/email/unread` | HUD / Android / API | Personal/Email | IMAP Read-only | `email:read` | **R2** |
+| `GET` | `/api/v1/health` | Public / Monitor | System | Read-only | `health:read` | **R0** |
+| `GET` | `/api/v1/health/` | Public / Monitor | System | Read-only | `health:read` | **R0** |
+| `GET` | `/api/v1/health_monitor/alerts` | HUD / Android / API | Personal | Read-only | `wellness:read` | **R0** |
+| `POST` | `/api/v1/health_monitor/config` | HUD / Android / API | Personal | Config Change | `wellness:write` | **R1** |
+| `POST` | `/api/v1/health_monitor/dismiss/{alert_id}` | HUD / Android / API | Personal | State Update | `wellness:write` | **R1** |
+| `GET` | `/api/v1/health_monitor/status` | HUD / Android / API | Personal | Read-only | `wellness:read` | **R0** |
+| `GET` | `/api/v1/memory/` | HUD / Android / API | Personal | Read-only | `memory:read` | **R0** |
+| `POST` | `/api/v1/memory/` | HUD / Android / API | Personal | DB + Vector Write | `memory:write` | **R1** |
+| `GET` | `/api/v1/memory/profile` | HUD / Android / API | Personal | Read-only | `memory:read` | **R0** |
+| `POST` | `/api/v1/memory/search` | HUD / Android / API | Personal | Read-only | `memory:read` | **R0** |
+| `DELETE` | `/api/v1/memory/{memory_id}` | HUD / Android / API | Personal | DB + Vector Delete | `memory:delete` | **R2** |
+| `GET` | `/api/v1/models/` | HUD / Android / API | System | Read-only | `models:read` | **R0** |
+| `POST` | `/api/v1/models/select` | HUD / Android / API | System | Runtime State Change | `models:write` | **R1** |
+| `GET` | `/api/v1/organizer/alarms` | HUD / Android / API | Personal | Read-only | `organizer:read` | **R0** |
+| `POST` | `/api/v1/organizer/alarms` | HUD / Android / API | Personal | DB Write | `organizer:write` | **R1** |
+| `DELETE` | `/api/v1/organizer/alarms/{alarm_id}` | HUD / Android / API | Personal | DB Delete | `organizer:write` | **R1** |
+| `GET` | `/api/v1/organizer/ideas` | HUD / Android / API | Personal | Read-only | `organizer:read` | **R0** |
+| `POST` | `/api/v1/organizer/ideas` | HUD / Android / API | Personal | DB Write + LLM | `organizer:write` | **R1** |
+| `GET` | `/api/v1/organizer/learn` | HUD / Android / API | Personal | Read-only | `organizer:read` | **R0** |
+| `POST` | `/api/v1/organizer/learn` | HUD / Android / API | Personal | DB Write + LLM | `organizer:write` | **R1** |
+| `GET` | `/api/v1/organizer/news` | HUD / Android / API | Public | External HTTP Read | `news:read` | **R0** |
+| `GET` | `/api/v1/organizer/night-tasks` | HUD / Android / API | Personal | Read-only | `organizer:read` | **R0** |
+| `POST` | `/api/v1/organizer/night-tasks` | HUD / Android / API | Personal | Background Task Queue | `organizer:write` | **R1** |
+| `POST` | `/api/v1/organizer/night-tasks/run-all` | HUD / Android / API | Personal | Background Execution | `organizer:write` | **R2** |
+| `GET` | `/api/v1/organizer/notifications` | HUD / Android / API | Personal | Pops In-Memory Queue | `organizer:read` | **R0** |
+| `GET` | `/api/v1/organizer/schedule` | HUD / Android / API | Personal | Read-only | `organizer:read` | **R0** |
+| `POST` | `/api/v1/organizer/schedule` | HUD / Android / API | Personal | DB Write | `organizer:write` | **R1** |
+| `POST` | `/api/v1/organizer/schedule/complete/{query_or_id}` | HUD / Android / API | Personal | DB Write | `organizer:write` | **R1** |
+| `POST` | `/api/v1/phone/action` | HUD / API | Personal/Device | Remote Phone Control | `phone:control` | **R2** |
+| `GET` | `/api/v1/phone/agent.py` | Setup / Termux | System | Serves Agent Script | `phone:read` | **R1** |
+| `GET` | `/api/v1/phone/ask` | Phone Voice Shortcut | Personal | Agent Execution | `agent:chat` | **R2** |
+| `POST` | `/api/v1/phone/ask` | Phone Voice Shortcut | Personal | Agent Execution | `agent:chat` | **R2** |
+| `GET` | `/api/v1/phone/poll` | Termux Phone Agent | Device | Dequeues Phone Command | `phone:bridge` | **R2** |
+| `POST` | `/api/v1/phone/result` | Termux Phone Agent | Device | Records Command Result | `phone:bridge` | **R1** |
+| `GET` | `/api/v1/phone/status` | HUD / Android / API | System | Read-only | `phone:read` | **R0** |
+| `POST` | `/api/v1/telegram/config` | Admin Only | Credentials/Secret | Modifies Bot Config/Daemon | `telegram:admin` | **R3** |
+| `POST` | `/api/v1/telegram/notify` | Trusted API Only | Personal/External | Sends External Message | `telegram:send` | **R2** |
+| `GET` | `/api/v1/telegram/status` | HUD / API | System | Read-only | `telegram:read` | **R0** |
+| `GET` | `/api/v1/trader/analyze/{ticker}` | HUD / Android / API | External/Market | External HTTP Read | `trader:read` | **R0** |
+| `GET` | `/api/v1/trader/clock` | HUD / Android / API | Public | Read-only | `trader:read` | **R0** |
+| `GET` | `/api/v1/trader/copycat` | HUD / Android / API | External/Market | External HTTP Read | `trader:read` | **R0** |
+| `GET` | `/api/v1/trader/discover` | HUD / Android / API | External/Market | External HTTP Read | `trader:read` | **R0** |
+| `GET` | `/api/v1/trader/pelosi` | HUD / Android / API | External/Market | External HTTP Read | `trader:read` | **R0** |
+| `POST` | `/api/v1/trader/size` | HUD / Android / API | External/Market | Local Calculation/Proposal | `trader:read` | **R0** |
+| `POST` | `/api/v1/voice/listen` | HUD / API | Personal/Audio | Microphone Capture | `voice:listen` | **R2** |
+| `POST` | `/api/v1/voice/speak` | HUD / API | Personal | Local Audio Playback | `voice:speak` | **R1** |
+| `GET` | `/api/v1/voice/status` | HUD / API | System | Read-only | `voice:read` | **R0** |
+
+## 2. Registered Agent Tools Matrix
+
+| Tool Name | Data Sensitivity | Side Effects | Permission Scope | Target Risk |
+|---|---|---|---|---|
+| `add_schedule_item` | Personal | DB Write | `organizer:write` | **R1** |
+| `analyze_news_and_market_impact` | Public/Market | External HTTP + LLM | `news:read` | **R0** |
+| `analyze_stock` | External/Market | External HTTP Read | `trader:read` | **R0** |
+| `build_test_and_deploy_code` | Workspace/Code | Writes Files, Installs Packages, Executes Code | `devpilot:execute` | **R3** |
+| `call_or_message_on_phone` | Personal/Comms | Places Call or Sends SMS/Message | `phone:comms` | **R3** |
+| `capture_screen` | Personal/Screen | Captures & Saves Screenshot | `screen:capture` | **R2** |
+| `check_unread_emails` | Personal/Email | IMAP Read-only | `email:read` | **R2** |
+| `close_application` | System | Terminates Process | `apps:close` | **R2** |
+| `complete_schedule_item` | Personal | DB Write | `organizer:write` | **R1** |
+| `control_android_phone` | Personal/Device | Remote Android Action | `phone:control` | **R2** |
+| `copycat_superinvestor_13f` | External/Market | SEC EDGAR Read | `trader:read` | **R0** |
+| `delete_alarm` | Personal | DB Delete | `organizer:write` | **R1** |
+| `deploy_workspace_to_cloud` | Workspace/Git | Git Commit & Push to Remote/HF | `devpilot:deploy` | **R3** |
+| `discover_top_stocks` | External/Market | External HTTP Read | `trader:read` | **R0** |
+| `execute_stock_trade` | Personal/Financial | Trade Execution (Must Gate/Disable) | `trader:execute` | **R3** |
+| `get_daily_briefing` | Personal | Aggregates Weather/Email/News/System | `briefing:read` | **R0** |
+| `get_health_status` | Personal | Read-only | `wellness:read` | **R0** |
+| `get_inbox_summary` | Personal/Email | IMAP Read + Optional LLM | `email:read` | **R2** |
+| `get_latest_news` | Public | External HTTP Read | `news:read` | **R0** |
+| `get_night_shift_reports` | Personal | Read-only | `organizer:read` | **R0** |
+| `get_phone_status` | Device | Read-only | `phone:read` | **R0** |
+| `get_portfolio_summary` | Personal/Financial | Read-only | `trader:read` | **R0** |
+| `get_system_status` | System | Read-only | `system:read` | **R0** |
+| `get_today_schedule` | Personal | Read-only | `organizer:read` | **R0** |
+| `get_user_profile` | Personal | Read-only | `memory:read` | **R0** |
+| `learn_topic_with_buddy` | Personal | DB Write + LLM | `organizer:write` | **R1** |
+| `list_alarms` | Personal | Read-only | `organizer:read` | **R0** |
+| `list_ideas` | Personal | Read-only | `organizer:read` | **R0** |
+| `list_running_applications` | System | Read-only | `apps:read` | **R0** |
+| `lock_laptop` | System | Locks Desktop Session | `system:lock` | **R2** |
+| `media_control` | System | Sends Media Key | `system:settings` | **R1** |
+| `open_application` | System | Launches Desktop App | `apps:open` | **R1** |
+| `open_folder` | Personal/Files | Opens Explorer Window | `files:open` | **R1** |
+| `open_url` | External | Opens Browser Tab | `browser:open` | **R1** |
+| `play_youtube_video` | External | HTTP Search + Opens Browser | `browser:open` | **R1** |
+| `press_hotkey` | System | Injects Keyboard Input | `desktop:input` | **R2** |
+| `queue_night_shift_task` | Personal | Queues Background LLM Job | `organizer:write` | **R1** |
+| `read_file_content` | Personal/Files | Reads File Content (Must Scope Roots) | `files:read` | **R2** |
+| `recall_memory` | Personal | Read-only | `memory:read` | **R0** |
+| `remember_fact` | Personal | DB + ChromaDB Write | `memory:write` | **R1** |
+| `run_command` | System/Secrets | PowerShell Execution (Replace w/ Allowlist) | `shell:execute` | **R3** |
+| `save_and_organize_idea` | Personal | DB Write + LLM | `organizer:write` | **R1** |
+| `search_files` | Personal/Files | Filesystem Walk (Must Scope Roots) | `files:read` | **R0** |
+| `search_web` | External | Opens Browser Search | `browser:open` | **R1** |
+| `set_alarm` | Personal | DB Write | `organizer:write` | **R1** |
+| `set_screen_brightness` | System | Changes Display Brightness | `system:settings` | **R1** |
+| `set_system_volume` | System | Changes Audio Volume | `system:settings` | **R1** |
+| `size_and_risk_check_portfolio` | External/Market | Proposal Calculation | `trader:read` | **R0** |
+| `speak_aloud` | Personal | Local TTS Audio Output | `voice:speak` | **R1** |
+| `track_congress_pelosi_trades` | External/Market | House Clerk Read | `trader:read` | **R0** |
+| `write_or_edit_code_file` | Workspace/Code | Modifies Workspace Files | `devpilot:write` | **R2** |

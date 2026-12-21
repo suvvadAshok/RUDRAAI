@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""
+RUDRA AI — Machine-Verified Endpoint & Tool Inventory Generator (Phase 0 / Ticket 02)
+Introspects the live FastAPI app and ToolRegistry, maps every route and tool to its
+caller, data sensitivity, side effects, permission scope, and target risk tier (R0-R3),
+and writes `docs/inventory.md`.
+
+Use `--check` in CI/tests to guarantee no unregistered endpoint or tool escapes review.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+from pathlib import Path
+import sys
+from typing import Any
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+BACKEND_DIR = ROOT_DIR / "apps" / "backend"
+OUT_FILE = ROOT_DIR / "docs" / "inventory.md"
+
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+# Explicit endpoint classification: (METHOD, PATH) -> metadata
+ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
+    ("GET", "/"): {"caller": "Public / Local", "data": "Public", "side_effects": "Read-only", "scope": "health:read", "risk": "R0"},
+    ("GET", "/api/v1/health"): {"caller": "Public / Monitor", "data": "System", "side_effects": "Read-only", "scope": "health:read", "risk": "R0"},
+    ("GET", "/api/v1/health/"): {"caller": "Public / Monitor", "data": "System", "side_effects": "Read-only", "scope": "health:read", "risk": "R0"},
+    ("GET", "/api/v1/models/"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only", "scope": "models:read", "risk": "R0"},
+    ("POST", "/api/v1/models/select"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Runtime State Change", "scope": "models:write", "risk": "R1"},
+    ("POST", "/api/v1/chat/"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "LLM Inference", "scope": "chat:invoke", "risk": "R0"},
+    ("POST", "/api/v1/agent/chat"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "LLM + Tool Orchestration", "scope": "agent:chat", "risk": "R2"},
+    ("GET", "/api/v1/agent/tools"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only", "scope": "tools:read", "risk": "R0"},
+    ("POST", "/api/v1/agent/execute"): {"caller": "Trusted API Only", "data": "System/Personal", "side_effects": "Direct Tool Execution", "scope": "agent:execute", "risk": "R3"},
+    ("GET", "/api/v1/health_monitor/status"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "wellness:read", "risk": "R0"},
+    ("GET", "/api/v1/health_monitor/alerts"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "wellness:read", "risk": "R0"},
+    ("POST", "/api/v1/health_monitor/config"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Config Change", "scope": "wellness:write", "risk": "R1"},
+    ("POST", "/api/v1/health_monitor/dismiss/{alert_id}"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "State Update", "scope": "wellness:write", "risk": "R1"},
+    ("GET", "/api/v1/memory/"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "memory:read", "risk": "R0"},
+    ("POST", "/api/v1/memory/"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB + Vector Write", "scope": "memory:write", "risk": "R1"},
+    ("POST", "/api/v1/memory/search"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "memory:read", "risk": "R0"},
+    ("GET", "/api/v1/memory/profile"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "memory:read", "risk": "R0"},
+    ("DELETE", "/api/v1/memory/{memory_id}"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB + Vector Delete", "scope": "memory:delete", "risk": "R2"},
+    ("GET", "/api/v1/voice/status"): {"caller": "HUD / API", "data": "System", "side_effects": "Read-only", "scope": "voice:read", "risk": "R0"},
+    ("POST", "/api/v1/voice/speak"): {"caller": "HUD / API", "data": "Personal", "side_effects": "Local Audio Playback", "scope": "voice:speak", "risk": "R1"},
+    ("POST", "/api/v1/voice/listen"): {"caller": "HUD / API", "data": "Personal/Audio", "side_effects": "Microphone Capture", "scope": "voice:listen", "risk": "R2"},
+    ("GET", "/api/v1/briefing"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read + Optional TTS", "scope": "briefing:read", "risk": "R0"},
+    ("POST", "/api/v1/briefing"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read + Optional TTS", "scope": "briefing:read", "risk": "R1"},
+    ("GET", "/api/v1/email/status"): {"caller": "HUD / Android / API", "data": "Personal/Email", "side_effects": "IMAP Read-only", "scope": "email:read", "risk": "R0"},
+    ("GET", "/api/v1/email/unread"): {"caller": "HUD / Android / API", "data": "Personal/Email", "side_effects": "IMAP Read-only", "scope": "email:read", "risk": "R2"},
+    ("GET", "/api/v1/email/summary"): {"caller": "HUD / Android / API", "data": "Personal/Email", "side_effects": "IMAP Read + LLM", "scope": "email:read", "risk": "R2"},
+    ("GET", "/api/v1/organizer/news"): {"caller": "HUD / Android / API", "data": "Public", "side_effects": "External HTTP Read", "scope": "news:read", "risk": "R0"},
+    ("GET", "/api/v1/organizer/alarms"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    ("POST", "/api/v1/organizer/alarms"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB Write", "scope": "organizer:write", "risk": "R1"},
+    ("DELETE", "/api/v1/organizer/alarms/{alarm_id}"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB Delete", "scope": "organizer:write", "risk": "R1"},
+    ("GET", "/api/v1/organizer/schedule"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    ("POST", "/api/v1/organizer/schedule"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB Write", "scope": "organizer:write", "risk": "R1"},
+    ("POST", "/api/v1/organizer/schedule/complete/{query_or_id}"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB Write", "scope": "organizer:write", "risk": "R1"},
+    ("GET", "/api/v1/organizer/ideas"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    ("POST", "/api/v1/organizer/ideas"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB Write + LLM", "scope": "organizer:write", "risk": "R1"},
+    ("GET", "/api/v1/organizer/learn"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    ("POST", "/api/v1/organizer/learn"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "DB Write + LLM", "scope": "organizer:write", "risk": "R1"},
+    ("GET", "/api/v1/organizer/night-tasks"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    ("POST", "/api/v1/organizer/night-tasks"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Background Task Queue", "scope": "organizer:write", "risk": "R1"},
+    ("POST", "/api/v1/organizer/night-tasks/run-all"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Background Execution", "scope": "organizer:write", "risk": "R2"},
+    ("GET", "/api/v1/organizer/notifications"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Pops In-Memory Queue", "scope": "organizer:read", "risk": "R0"},
+    ("GET", "/api/v1/trader/discover"): {"caller": "HUD / Android / API", "data": "External/Market", "side_effects": "External HTTP Read", "scope": "trader:read", "risk": "R0"},
+    ("GET", "/api/v1/trader/analyze/{ticker}"): {"caller": "HUD / Android / API", "data": "External/Market", "side_effects": "External HTTP Read", "scope": "trader:read", "risk": "R0"},
+    ("GET", "/api/v1/trader/copycat"): {"caller": "HUD / Android / API", "data": "External/Market", "side_effects": "External HTTP Read", "scope": "trader:read", "risk": "R0"},
+    ("GET", "/api/v1/trader/pelosi"): {"caller": "HUD / Android / API", "data": "External/Market", "side_effects": "External HTTP Read", "scope": "trader:read", "risk": "R0"},
+    ("POST", "/api/v1/trader/size"): {"caller": "HUD / Android / API", "data": "External/Market", "side_effects": "Local Calculation/Proposal", "scope": "trader:read", "risk": "R0"},
+    ("GET", "/api/v1/trader/clock"): {"caller": "HUD / Android / API", "data": "Public", "side_effects": "Read-only", "scope": "trader:read", "risk": "R0"},
+    ("GET", "/api/v1/telegram/status"): {"caller": "HUD / API", "data": "System", "side_effects": "Read-only", "scope": "telegram:read", "risk": "R0"},
+    ("POST", "/api/v1/telegram/config"): {"caller": "Admin Only", "data": "Credentials/Secret", "side_effects": "Modifies Bot Config/Daemon", "scope": "telegram:admin", "risk": "R3"},
+    ("POST", "/api/v1/telegram/notify"): {"caller": "Trusted API Only", "data": "Personal/External", "side_effects": "Sends External Message", "scope": "telegram:send", "risk": "R2"},
+    ("GET", "/api/v1/phone/status"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only", "scope": "phone:read", "risk": "R0"},
+    ("POST", "/api/v1/phone/action"): {"caller": "HUD / API", "data": "Personal/Device", "side_effects": "Remote Phone Control", "scope": "phone:control", "risk": "R2"},
+    ("GET", "/api/v1/phone/poll"): {"caller": "Termux Phone Agent", "data": "Device", "side_effects": "Dequeues Phone Command", "scope": "phone:bridge", "risk": "R2"},
+    ("POST", "/api/v1/phone/result"): {"caller": "Termux Phone Agent", "data": "Device", "side_effects": "Records Command Result", "scope": "phone:bridge", "risk": "R1"},
+    ("GET", "/api/v1/phone/agent.py"): {"caller": "Setup / Termux", "data": "System", "side_effects": "Serves Agent Script", "scope": "phone:read", "risk": "R1"},
+    ("GET", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
+    ("POST", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
+}
+
+# Explicit tool classification: tool_name -> metadata
+TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
+    # System / Desktop
+    "get_system_status": {"data": "System", "side_effects": "Read-only", "scope": "system:read", "risk": "R0"},
+    "get_health_status": {"data": "Personal", "side_effects": "Read-only", "scope": "wellness:read", "risk": "R0"},
+    "list_running_applications": {"data": "System", "side_effects": "Read-only", "scope": "apps:read", "risk": "R0"},
+    "open_application": {"data": "System", "side_effects": "Launches Desktop App", "scope": "apps:open", "risk": "R1"},
+    "close_application": {"data": "System", "side_effects": "Terminates Process", "scope": "apps:close", "risk": "R2"},
+    "set_system_volume": {"data": "System", "side_effects": "Changes Audio Volume", "scope": "system:settings", "risk": "R1"},
+    "media_control": {"data": "System", "side_effects": "Sends Media Key", "scope": "system:settings", "risk": "R1"},
+    "set_screen_brightness": {"data": "System", "side_effects": "Changes Display Brightness", "scope": "system:settings", "risk": "R1"},
+    "lock_laptop": {"data": "System", "side_effects": "Locks Desktop Session", "scope": "system:lock", "risk": "R2"},
+    "press_hotkey": {"data": "System", "side_effects": "Injects Keyboard Input", "scope": "desktop:input", "risk": "R2"},
+    # Filesystem
+    "search_files": {"data": "Personal/Files", "side_effects": "Filesystem Walk (Must Scope Roots)", "scope": "files:read", "risk": "R0"},
+    "read_file_content": {"data": "Personal/Files", "side_effects": "Reads File Content (Must Scope Roots)", "scope": "files:read", "risk": "R2"},
+    "open_folder": {"data": "Personal/Files", "side_effects": "Opens Explorer Window", "scope": "files:open", "risk": "R1"},
+    # Browser
+    "open_url": {"data": "External", "side_effects": "Opens Browser Tab", "scope": "browser:open", "risk": "R1"},
+    "play_youtube_video": {"data": "External", "side_effects": "HTTP Search + Opens Browser", "scope": "browser:open", "risk": "R1"},
+    "search_web": {"data": "External", "side_effects": "Opens Browser Search", "scope": "browser:open", "risk": "R1"},
+    # Vision / Screen
+    "capture_screen": {"data": "Personal/Screen", "side_effects": "Captures & Saves Screenshot", "scope": "screen:capture", "risk": "R2"},
+    # Shell
+    "run_command": {"data": "System/Secrets", "side_effects": "PowerShell Execution (Replace w/ Allowlist)", "scope": "shell:execute", "risk": "R3"},
+    # Memory
+    "remember_fact": {"data": "Personal", "side_effects": "DB + ChromaDB Write", "scope": "memory:write", "risk": "R1"},
+    "recall_memory": {"data": "Personal", "side_effects": "Read-only", "scope": "memory:read", "risk": "R0"},
+    "get_user_profile": {"data": "Personal", "side_effects": "Read-only", "scope": "memory:read", "risk": "R0"},
+    # Voice
+    "speak_aloud": {"data": "Personal", "side_effects": "Local TTS Audio Output", "scope": "voice:speak", "risk": "R1"},
+    # Briefing & Email
+    "get_daily_briefing": {"data": "Personal", "side_effects": "Aggregates Weather/Email/News/System", "scope": "briefing:read", "risk": "R0"},
+    "check_unread_emails": {"data": "Personal/Email", "side_effects": "IMAP Read-only", "scope": "email:read", "risk": "R2"},
+    "get_inbox_summary": {"data": "Personal/Email", "side_effects": "IMAP Read + Optional LLM", "scope": "email:read", "risk": "R2"},
+    # Organizer & News
+    "get_latest_news": {"data": "Public", "side_effects": "External HTTP Read", "scope": "news:read", "risk": "R0"},
+    "analyze_news_and_market_impact": {"data": "Public/Market", "side_effects": "External HTTP + LLM", "scope": "news:read", "risk": "R0"},
+    "set_alarm": {"data": "Personal", "side_effects": "DB Write", "scope": "organizer:write", "risk": "R1"},
+    "list_alarms": {"data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    "delete_alarm": {"data": "Personal", "side_effects": "DB Delete", "scope": "organizer:write", "risk": "R1"},
+    "add_schedule_item": {"data": "Personal", "side_effects": "DB Write", "scope": "organizer:write", "risk": "R1"},
+    "get_today_schedule": {"data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    "complete_schedule_item": {"data": "Personal", "side_effects": "DB Write", "scope": "organizer:write", "risk": "R1"},
+    "save_and_organize_idea": {"data": "Personal", "side_effects": "DB Write + LLM", "scope": "organizer:write", "risk": "R1"},
+    "list_ideas": {"data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    "learn_topic_with_buddy": {"data": "Personal", "side_effects": "DB Write + LLM", "scope": "organizer:write", "risk": "R1"},
+    "queue_night_shift_task": {"data": "Personal", "side_effects": "Queues Background LLM Job", "scope": "organizer:write", "risk": "R1"},
+    "get_night_shift_reports": {"data": "Personal", "side_effects": "Read-only", "scope": "organizer:read", "risk": "R0"},
+    # Trader (Specialist Module)
+    "discover_top_stocks": {"data": "External/Market", "side_effects": "External HTTP Read", "scope": "trader:read", "risk": "R0"},
+    "analyze_stock": {"data": "External/Market", "side_effects": "External HTTP Read", "scope": "trader:read", "risk": "R0"},
+    "copycat_superinvestor_13f": {"data": "External/Market", "side_effects": "SEC EDGAR Read", "scope": "trader:read", "risk": "R0"},
+    "track_congress_pelosi_trades": {"data": "External/Market", "side_effects": "House Clerk Read", "scope": "trader:read", "risk": "R0"},
+    "size_and_risk_check_portfolio": {"data": "External/Market", "side_effects": "Proposal Calculation", "scope": "trader:read", "risk": "R0"},
+    "get_portfolio_summary": {"data": "Personal/Financial", "side_effects": "Read-only", "scope": "trader:read", "risk": "R0"},
+    "execute_stock_trade": {"data": "Personal/Financial", "side_effects": "Trade Execution (Must Gate/Disable)", "scope": "trader:execute", "risk": "R3"},
+    # Android / Phone
+    "get_phone_status": {"data": "Device", "side_effects": "Read-only", "scope": "phone:read", "risk": "R0"},
+    "control_android_phone": {"data": "Personal/Device", "side_effects": "Remote Android Action", "scope": "phone:control", "risk": "R2"},
+    "call_or_message_on_phone": {"data": "Personal/Comms", "side_effects": "Places Call or Sends SMS/Message", "scope": "phone:comms", "risk": "R3"},
+    # DevPilot (Code Generation & Deployment)
+    "build_test_and_deploy_code": {"data": "Workspace/Code", "side_effects": "Writes Files, Installs Packages, Executes Code", "scope": "devpilot:execute", "risk": "R3"},
+    "write_or_edit_code_file": {"data": "Workspace/Code", "side_effects": "Modifies Workspace Files", "scope": "devpilot:write", "risk": "R2"},
+    "deploy_workspace_to_cloud": {"data": "Workspace/Git", "side_effects": "Git Commit & Push to Remote/HF", "scope": "devpilot:deploy", "risk": "R3"},
+}
+
+
+def collect_live_surface() -> tuple[list[tuple[str, str]], list[str]]:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        from app.factory import create_app
+        from app.tools.registry import tool_registry
+
+        app = create_app(enable_lifespan=False)
+        paths = app.openapi().get("paths", {})
+        endpoints: list[tuple[str, str]] = []
+        for path, methods in sorted(paths.items()):
+            for method in sorted(methods.keys()):
+                endpoints.append((method.upper(), path))
+        tools = sorted(t.name for t in tool_registry.get_all_tools())
+    return endpoints, tools
+
+
+def validate_inventory() -> dict[str, Any]:
+    endpoints, tools = collect_live_surface()
+    ep_set = set(endpoints)
+    tool_set = set(tools)
+
+    unclassified_endpoints = sorted(ep_set - set(ENDPOINT_CLASSIFICATIONS.keys()))
+    stale_endpoints = sorted(set(ENDPOINT_CLASSIFICATIONS.keys()) - ep_set)
+    unclassified_tools = sorted(tool_set - set(TOOL_CLASSIFICATIONS.keys()))
+    stale_tools = sorted(set(TOOL_CLASSIFICATIONS.keys()) - tool_set)
+
+    ok = not (unclassified_endpoints or stale_endpoints or unclassified_tools or stale_tools)
+    return {
+        "ok": ok,
+        "endpoints": endpoints,
+        "tools": tools,
+        "unclassified_endpoints": unclassified_endpoints,
+        "stale_endpoints": stale_endpoints,
+        "unclassified_tools": unclassified_tools,
+        "stale_tools": stale_tools,
+    }
+
+
+def render_markdown(endpoints: list[tuple[str, str]], tools: list[str]) -> str:
+    risk_counts_ep = {r: 0 for r in ("R0", "R1", "R2", "R3")}
+    for ep in endpoints:
+        meta = ENDPOINT_CLASSIFICATIONS.get(ep, {"risk": "UNCLASSIFIED"})
+        if meta["risk"] in risk_counts_ep:
+            risk_counts_ep[meta["risk"]] += 1
+
+    risk_counts_tool = {r: 0 for r in ("R0", "R1", "R2", "R3")}
+    for t in tools:
+        meta = TOOL_CLASSIFICATIONS.get(t, {"risk": "UNCLASSIFIED"})
+        if meta["risk"] in risk_counts_tool:
+            risk_counts_tool[meta["risk"]] += 1
+
+    lines = [
+        "# RUDRA AI — Live Endpoint & Tool Risk Inventory",
+        "",
+        "> Auto-generated from the live FastAPI app and `ToolRegistry` by `scripts/generate_inventory.py` (Phase 0 / Ticket 02).",
+        "> Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.",
+        "",
+        "## Summary",
+        f"- **HTTP Endpoints:** {len(endpoints)} total (`R0`: {risk_counts_ep['R0']}, `R1`: {risk_counts_ep['R1']}, `R2`: {risk_counts_ep['R2']}, `R3`: {risk_counts_ep['R3']})",
+        f"- **Registered Tools:** {len(tools)} total (`R0`: {risk_counts_tool['R0']}, `R1`: {risk_counts_tool['R1']}, `R2`: {risk_counts_tool['R2']}, `R3`: {risk_counts_tool['R3']})",
+        "",
+        "### Risk Tier Legend (Blueprint Section 5)",
+        "- **R0 (Read-only):** Authenticated, scoped read access; logged.",
+        "- **R1 (Reversible):** Explicit user request within approved scope; reversible where practical.",
+        "- **R2 (Sensitive):** Modifies files/state, accesses private data, or sends external comms; requires explicit approval.",
+        "- **R3 (Destructive / High Impact):** Arbitrary shell, code deploy, financial/trade execution, security/config changes; default-deny or strong step-up approval.",
+        "",
+        "## 1. HTTP Endpoints Matrix",
+        "",
+        "| Method | Path | Caller | Data Sensitivity | Side Effects | Permission Scope | Target Risk |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for method, path in endpoints:
+        m = ENDPOINT_CLASSIFICATIONS[(method, path)]
+        lines.append(
+            f"| `{method}` | `{path}` | {m['caller']} | {m['data']} | {m['side_effects']} | `{m['scope']}` | **{m['risk']}** |"
+        )
+
+    lines.extend([
+        "",
+        "## 2. Registered Agent Tools Matrix",
+        "",
+        "| Tool Name | Data Sensitivity | Side Effects | Permission Scope | Target Risk |",
+        "|---|---|---|---|---|",
+    ])
+    for name in tools:
+        m = TOOL_CLASSIFICATIONS[name]
+        lines.append(
+            f"| `{name}` | {m['data']} | {m['side_effects']} | `{m['scope']}` | **{m['risk']}** |"
+        )
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Generate or verify RUDRA endpoint/tool inventory.")
+    parser.add_argument("--check", action="store_true", help="Fail if any live route/tool is unclassified or stale.")
+    args = parser.parse_args()
+
+    result = validate_inventory()
+    if not result["ok"]:
+        print("INVENTORY MISMATCH:")
+        if result["unclassified_endpoints"]:
+            print("  Unclassified endpoints:", result["unclassified_endpoints"])
+        if result["stale_endpoints"]:
+            print("  Stale endpoint entries:", result["stale_endpoints"])
+        if result["unclassified_tools"]:
+            print("  Unclassified tools:", result["unclassified_tools"])
+        if result["stale_tools"]:
+            print("  Stale tool entries:", result["stale_tools"])
+        return 1
+
+    if not args.check:
+        md = render_markdown(result["endpoints"], result["tools"])
+        OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        OUT_FILE.write_text(md, encoding="utf-8")
+        print(f"Wrote {OUT_FILE} ({len(result['endpoints'])} endpoints, {len(result['tools'])} tools).")
+    else:
+        print(f"Inventory check PASS ({len(result['endpoints'])} endpoints, {len(result['tools'])} tools).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

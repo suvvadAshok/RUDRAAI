@@ -14,7 +14,7 @@ def chat(request: ChatRequest):
     """
     Generate a response using the active Ollama model.
     """
-    result = ollama_service.chat(request.message)
+    result = ollama_service.chat([{"role": "user", "content": request.message}])
 
     return ChatResponse(
         model=result["model"],
