@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from typing import Any, Sequence
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from app.api.v1.agent import router as agent_router
 from app.api.v1.briefing import router as briefing_router
@@ -22,7 +22,8 @@ from app.db.database import engine
 import app.db.models  # noqa: F401 - register ORM models before create_all
 import app.tools  # noqa: F401 - register tools into tool_registry
 from app.exceptions.handlers import register_exception_handlers
-from app.middleware.logging import logging_middleware
+from app.observability.middleware import observability_middleware
+from app.safety.auth import require_auth
 from app.services.health_monitor_service import health_monitor_service
 from app.services.organizer_service import organizer_service
 from app.services.telegram_service import telegram_service
@@ -35,7 +36,7 @@ DEFAULT_APP_DESCRIPTION = """
     - Health Check & System Telemetry
     - Ollama Model Management
     - Standard Chat & Vision
-    - Autonomous Jarvis Agent with Laptop OS Automation
+    - Policy-Checked Jarvis Agent with Safe Desktop Automation
     - Live News & Current Affairs Engine
     - Alarms, Wake-Up Briefing, Daily Schedule & Idea Vault
     - Interactive Learning Buddy & Night-Shift Autonomous Worker
@@ -47,14 +48,11 @@ DEFAULT_APP_DESCRIPTION = """
 
 @asynccontextmanager
 async def default_lifespan(app: FastAPI):
-    # Startup: Start health monitor & organizer/alarm/night-shift daemons
-    # Telegram bot is disabled by default (opt-in via ENABLE_TELEGRAM=true)
     health_monitor_service.start_daemon()
     organizer_service.start_daemon()
     if settings.ENABLE_TELEGRAM:
         telegram_service.start_daemon()
     yield
-    # Shutdown: Stop daemons
     if settings.ENABLE_TELEGRAM:
         telegram_service.stop_daemon()
     organizer_service.stop_daemon()
@@ -70,11 +68,12 @@ def create_app(
     include_telegram: bool = True,
     include_root: bool = True,
     enable_lifespan: bool = True,
+    enforce_auth: bool = True,
     router_dependencies: Sequence[Any] | None = None,
 ) -> FastAPI:
     """
     Unified FastAPI application factory shared by local (`app.main`) and cloud (`hf_space.py`) entrypoints.
-    Ensures database setup, routers, middleware, and exception handlers stay consistent across modes.
+    Enforces central authentication on every sensitive router while keeping only liveness probes public.
     """
     Base.metadata.create_all(bind=engine)
 
@@ -86,7 +85,7 @@ def create_app(
     )
 
     register_exception_handlers(app)
-    app.middleware("http")(logging_middleware)
+    app.middleware("http")(observability_middleware)
 
     if include_root:
         @app.get("/", tags=["Root"])
@@ -99,8 +98,13 @@ def create_app(
                 "health_check": f"{settings.API_V1_PREFIX}/health",
             }
 
-    routers = [
+    # Public liveness/health router (no sensitive data exposed)
+    app.include_router(
         health_router,
+        prefix=settings.API_V1_PREFIX,
+    )
+
+    protected_routers = [
         models_router,
         chat_router,
         agent_router,
@@ -113,16 +117,21 @@ def create_app(
         phone_router,
     ]
     if include_voice:
-        routers.insert(6, voice_router)
+        protected_routers.insert(5, voice_router)
     if include_telegram:
-        routers.insert(-1, telegram_router)
+        protected_routers.insert(-1, telegram_router)
 
-    deps = list(router_dependencies) if router_dependencies else None
-    for router in routers:
+    deps: list[Any] = []
+    if enforce_auth:
+        deps.append(Depends(require_auth))
+    if router_dependencies:
+        deps.extend(router_dependencies)
+
+    for router in protected_routers:
         app.include_router(
             router,
             prefix=settings.API_V1_PREFIX,
-            dependencies=deps,
+            dependencies=deps or None,
         )
 
     return app

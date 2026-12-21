@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     LAPTOP_BRIDGE_SECRET: str | None = None
     HF_SPACE_URL: str = "https://suvvada1403-rudra-ai.hf.space"
 
+    # Central Security & Safety Policy (Phase 0 / Tickets 04-06)
+    RUDRA_API_TOKEN: str | None = None
+    RUDRA_REQUIRE_AUTH: bool = True
+    RUDRA_APPROVED_ROOTS: str = ""
+    RUDRA_ALLOW_ARBITRARY_SHELL: bool = False
+    RUDRA_ALLOW_LIVE_TRADING: bool = False
+    RUDRA_ALLOW_DEVPILOT_MUTATIONS: bool = False
+    RUDRA_BRIDGE_SIGNATURE_TTL_SECONDS: int = 120
+
     AUTOMATE_SECRET: str | None = None
     AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
 

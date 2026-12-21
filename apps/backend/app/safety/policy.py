@@ -1,0 +1,318 @@
+"""Central Safety Policy Engine (Phase 0 / Ticket 05 — Blueprint Section 5)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+import os
+from pathlib import Path
+import re
+from typing import Any
+
+from app.core.config import ROOT_DIR, settings
+
+
+class RiskTier(str, Enum):
+    R0 = "R0"  # Read-only
+    R1 = "R1"  # Reversible
+    R2 = "R2"  # Sensitive (explicit approval required for high-impact mutations)
+    R3 = "R3"  # Destructive / high impact (default deny unless explicitly enabled & approved)
+
+
+@dataclass(frozen=True)
+class ToolPolicySpec:
+    risk_tier: RiskTier
+    permission_scope: str
+    timeout_seconds: int = 20
+
+
+@dataclass(frozen=True)
+class PolicyDecision:
+    allowed: bool
+    risk_tier: RiskTier
+    scope: str
+    reason: str
+    requires_approval: bool = False
+
+
+# Strict read-only PowerShell command allowlist (replaces blacklist-only filtering)
+SAFE_SHELL_ALLOWLIST: frozenset[str] = frozenset({
+    "get-date",
+    "hostname",
+    "whoami",
+    "get-location",
+    "pwd",
+    "python --version",
+    "git status",
+    "git branch",
+    "git rev-parse --short head",
+})
+
+# Characters that allow command chaining, subshells, redirection, or injection
+SHELL_METACHAR_RE = re.compile(r"[;&|`$><\r\n]")
+
+# Sensitive file names / path segments that must NEVER be read or exposed by file tools
+SENSITIVE_PATH_PARTS: frozenset[str] = frozenset({
+    ".env",
+    ".git",
+    ".ssh",
+    "appdata",
+    "credentials",
+    "secrets",
+    "id_rsa",
+    "id_ed25519",
+})
+
+SENSITIVE_FILE_SUFFIXES: tuple[str, ...] = (".pem", ".key", ".p12", ".pfx", ".kdbx")
+
+# Complete risk & scope table for all registered tools
+TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
+    "get_system_status": ToolPolicySpec(RiskTier.R0, "system:read", 10),
+    "get_health_status": ToolPolicySpec(RiskTier.R0, "wellness:read", 10),
+    "list_running_applications": ToolPolicySpec(RiskTier.R0, "apps:read", 10),
+    "open_application": ToolPolicySpec(RiskTier.R1, "apps:open", 15),
+    "close_application": ToolPolicySpec(RiskTier.R2, "apps:close", 15),
+    "set_system_volume": ToolPolicySpec(RiskTier.R1, "system:settings", 10),
+    "media_control": ToolPolicySpec(RiskTier.R1, "system:settings", 10),
+    "set_screen_brightness": ToolPolicySpec(RiskTier.R1, "system:settings", 10),
+    "lock_laptop": ToolPolicySpec(RiskTier.R2, "system:lock", 10),
+    "press_hotkey": ToolPolicySpec(RiskTier.R2, "desktop:input", 10),
+    "search_files": ToolPolicySpec(RiskTier.R0, "files:read", 15),
+    "read_file_content": ToolPolicySpec(RiskTier.R2, "files:read", 15),
+    "open_folder": ToolPolicySpec(RiskTier.R1, "files:open", 10),
+    "open_url": ToolPolicySpec(RiskTier.R1, "browser:open", 10),
+    "play_youtube_video": ToolPolicySpec(RiskTier.R1, "browser:open", 15),
+    "search_web": ToolPolicySpec(RiskTier.R1, "browser:open", 10),
+    "capture_screen": ToolPolicySpec(RiskTier.R2, "screen:capture", 15),
+    "run_command": ToolPolicySpec(RiskTier.R3, "shell:execute", 15),
+    "remember_fact": ToolPolicySpec(RiskTier.R1, "memory:write", 15),
+    "recall_memory": ToolPolicySpec(RiskTier.R0, "memory:read", 15),
+    "get_user_profile": ToolPolicySpec(RiskTier.R0, "memory:read", 10),
+    "speak_aloud": ToolPolicySpec(RiskTier.R1, "voice:speak", 15),
+    "get_daily_briefing": ToolPolicySpec(RiskTier.R0, "briefing:read", 25),
+    "check_unread_emails": ToolPolicySpec(RiskTier.R2, "email:read", 20),
+    "get_inbox_summary": ToolPolicySpec(RiskTier.R2, "email:read", 25),
+    "get_latest_news": ToolPolicySpec(RiskTier.R0, "news:read", 15),
+    "analyze_news_and_market_impact": ToolPolicySpec(RiskTier.R0, "news:read", 25),
+    "set_alarm": ToolPolicySpec(RiskTier.R1, "organizer:write", 10),
+    "list_alarms": ToolPolicySpec(RiskTier.R0, "organizer:read", 10),
+    "delete_alarm": ToolPolicySpec(RiskTier.R1, "organizer:write", 10),
+    "add_schedule_item": ToolPolicySpec(RiskTier.R1, "organizer:write", 10),
+    "get_today_schedule": ToolPolicySpec(RiskTier.R0, "organizer:read", 10),
+    "complete_schedule_item": ToolPolicySpec(RiskTier.R1, "organizer:write", 10),
+    "save_and_organize_idea": ToolPolicySpec(RiskTier.R1, "organizer:write", 20),
+    "list_ideas": ToolPolicySpec(RiskTier.R0, "organizer:read", 10),
+    "learn_topic_with_buddy": ToolPolicySpec(RiskTier.R1, "organizer:write", 25),
+    "queue_night_shift_task": ToolPolicySpec(RiskTier.R1, "organizer:write", 15),
+    "get_night_shift_reports": ToolPolicySpec(RiskTier.R0, "organizer:read", 10),
+    "discover_top_stocks": ToolPolicySpec(RiskTier.R0, "trader:read", 25),
+    "analyze_stock": ToolPolicySpec(RiskTier.R0, "trader:read", 25),
+    "copycat_superinvestor_13f": ToolPolicySpec(RiskTier.R0, "trader:read", 25),
+    "track_congress_pelosi_trades": ToolPolicySpec(RiskTier.R0, "trader:read", 25),
+    "size_and_risk_check_portfolio": ToolPolicySpec(RiskTier.R0, "trader:read", 15),
+    "get_portfolio_summary": ToolPolicySpec(RiskTier.R0, "trader:read", 10),
+    "execute_stock_trade": ToolPolicySpec(RiskTier.R3, "trader:execute", 20),
+    "get_phone_status": ToolPolicySpec(RiskTier.R0, "phone:read", 10),
+    "control_android_phone": ToolPolicySpec(RiskTier.R2, "phone:control", 15),
+    "call_or_message_on_phone": ToolPolicySpec(RiskTier.R3, "phone:comms", 15),
+    "build_test_and_deploy_code": ToolPolicySpec(RiskTier.R3, "devpilot:execute", 60),
+    "write_or_edit_code_file": ToolPolicySpec(RiskTier.R2, "devpilot:write", 20),
+    "deploy_workspace_to_cloud": ToolPolicySpec(RiskTier.R3, "devpilot:deploy", 30),
+}
+
+
+def get_approved_roots() -> list[Path]:
+    """Returns resolved filesystem roots approved for file tools."""
+    raw = (os.environ.get("RUDRA_APPROVED_ROOTS") or settings.RUDRA_APPROVED_ROOTS or "").strip()
+    if raw:
+        parts = [p.strip() for p in re.split(r"[;,]", raw) if p.strip()]
+        roots = [Path(p).expanduser().resolve() for p in parts]
+        return roots
+    home = Path.home()
+    return [
+        ROOT_DIR.resolve(),
+        (home / "Desktop").resolve(),
+        (home / "Documents").resolve(),
+        (home / "Downloads").resolve(),
+    ]
+
+
+def is_sensitive_path(path: Path) -> bool:
+    """Returns True if the path targets secrets, credentials, or sensitive directories."""
+    lower_parts = [p.lower() for p in path.parts]
+    for part in lower_parts:
+        if part in SENSITIVE_PATH_PARTS or part.startswith(".env"):
+            return True
+    name_low = path.name.lower()
+    if name_low.endswith(SENSITIVE_FILE_SUFFIXES):
+        return True
+    if "secret" in name_low or "credential" in name_low or "password" in name_low:
+        return True
+    return False
+
+
+def validate_filesystem_path(raw_path: str) -> tuple[bool, Path | None, str]:
+    """
+    Normalizes and validates a filesystem path against approved roots and sensitive-file exclusions.
+    Blocks path traversal (../), unapproved roots, and secret files like .env.
+    """
+    if not raw_path or not raw_path.strip():
+        return False, None, "Empty path is not allowed."
+    try:
+        resolved = Path(raw_path).expanduser().resolve()
+    except Exception as exc:
+        return False, None, f"Invalid path: {exc}"
+
+    if is_sensitive_path(resolved):
+        return False, None, f"Access denied to sensitive path '{resolved.name}'."
+
+    approved = get_approved_roots()
+    for root in approved:
+        try:
+            resolved.relative_to(root)
+            return True, resolved, "ok"
+        except ValueError:
+            continue
+
+    return False, None, f"Path '{resolved}' is outside approved filesystem roots."
+
+
+def validate_shell_command(command: str, *, allow_arbitrary: bool = False) -> tuple[bool, str]:
+    """
+    Validates a shell command using strict allowlisting (never blacklist-only).
+    Blocks command chaining/metacharacters and non-allowlisted commands by default.
+    """
+    cleaned = (command or "").strip()
+    if not cleaned:
+        return False, "Empty command is not allowed."
+
+    if SHELL_METACHAR_RE.search(cleaned):
+        return False, "Shell metacharacters (;, |, &, `, $, >, <, newlines) are blocked by policy."
+
+    normalized = " ".join(cleaned.lower().split())
+    if normalized in SAFE_SHELL_ALLOWLIST:
+        return True, "allowlisted"
+
+    if allow_arbitrary:
+        return True, "explicitly_enabled"
+
+    return (
+        False,
+        f"Command '{cleaned}' is not in the read-only allowlist. "
+        "Unrestricted PowerShell is disabled by policy (RUDRA_ALLOW_ARBITRARY_SHELL=false).",
+    )
+
+
+class SafetyPolicyEngine:
+    """Central policy evaluator invoked before any tool execution."""
+
+    def get_tool_spec(self, tool_name: str) -> ToolPolicySpec | None:
+        return TOOL_POLICY_MAP.get(tool_name)
+
+    def evaluate_tool_call(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        approved: bool = False,
+    ) -> PolicyDecision:
+        args = arguments or {}
+        spec = self.get_tool_spec(tool_name)
+        if spec is None:
+            return PolicyDecision(
+                allowed=False,
+                risk_tier=RiskTier.R3,
+                scope="unknown",
+                reason=f"Tool '{tool_name}' has no registered safety policy.",
+                requires_approval=True,
+            )
+
+        # 1. Kill switch: Live trading disabled by default (Blueprint Section 17)
+        if tool_name == "execute_stock_trade":
+            allow_live = settings.RUDRA_ALLOW_LIVE_TRADING or os.environ.get("RUDRA_ALLOW_LIVE_TRADING", "").lower() == "true"
+            if not allow_live:
+                return PolicyDecision(
+                    allowed=False,
+                    risk_tier=spec.risk_tier,
+                    scope=spec.permission_scope,
+                    reason="Live/autonomous stock trade execution is disabled by policy (RUDRA_ALLOW_LIVE_TRADING=false).",
+                    requires_approval=True,
+                )
+            if not approved:
+                return PolicyDecision(
+                    allowed=False,
+                    risk_tier=spec.risk_tier,
+                    scope=spec.permission_scope,
+                    reason="Trade execution requires explicit step-up approval.",
+                    requires_approval=True,
+                )
+
+        # 2. Kill switch: DevPilot write/execute/deploy disabled by default
+        if tool_name in ("build_test_and_deploy_code", "write_or_edit_code_file", "deploy_workspace_to_cloud"):
+            allow_dp = settings.RUDRA_ALLOW_DEVPILOT_MUTATIONS or os.environ.get("RUDRA_ALLOW_DEVPILOT_MUTATIONS", "").lower() == "true"
+            if not allow_dp:
+                return PolicyDecision(
+                    allowed=False,
+                    risk_tier=spec.risk_tier,
+                    scope=spec.permission_scope,
+                    reason=f"Tool '{tool_name}' is disabled by policy (RUDRA_ALLOW_DEVPILOT_MUTATIONS=false).",
+                    requires_approval=True,
+                )
+            if not approved:
+                return PolicyDecision(
+                    allowed=False,
+                    risk_tier=spec.risk_tier,
+                    scope=spec.permission_scope,
+                    reason=f"Tool '{tool_name}' requires explicit approval.",
+                    requires_approval=True,
+                )
+
+        # 3. Shell command strict allowlist
+        if tool_name == "run_command":
+            allow_arb = (
+                settings.RUDRA_ALLOW_ARBITRARY_SHELL
+                or os.environ.get("RUDRA_ALLOW_ARBITRARY_SHELL", "").lower() == "true"
+            ) and approved
+            ok, reason = validate_shell_command(str(args.get("command", "")), allow_arbitrary=allow_arb)
+            if not ok:
+                return PolicyDecision(
+                    allowed=False,
+                    risk_tier=RiskTier.R3,
+                    scope=spec.permission_scope,
+                    reason=reason,
+                    requires_approval=True,
+                )
+            return PolicyDecision(allowed=True, risk_tier=RiskTier.R0, scope=spec.permission_scope, reason=reason)
+
+        # 4. Filesystem path boundary & sensitive-file protection
+        if tool_name == "read_file_content":
+            ok, _, reason = validate_filesystem_path(str(args.get("file_path", "")))
+            if not ok:
+                return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
+        elif tool_name == "search_files":
+            root_dir = str(args.get("root_dir", "") or "").strip()
+            if root_dir:
+                ok, _, reason = validate_filesystem_path(root_dir)
+                if not ok:
+                    return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
+        elif tool_name == "open_folder":
+            folder_name = str(args.get("folder_name", "Desktop") or "Desktop").strip()
+            safe_aliases = {"desktop", "downloads", "documents", "pictures", "music", "videos"}
+            if folder_name.lower() not in safe_aliases:
+                ok, _, reason = validate_filesystem_path(folder_name)
+                if not ok:
+                    return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
+
+        # 5. Remaining R3 tools default-deny without explicit approval
+        if spec.risk_tier == RiskTier.R3 and not approved:
+            return PolicyDecision(
+                allowed=False,
+                risk_tier=spec.risk_tier,
+                scope=spec.permission_scope,
+                reason=f"High-impact tool '{tool_name}' (R3) requires explicit approval.",
+                requires_approval=True,
+            )
+
+        return PolicyDecision(allowed=True, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason="allowed")
+
+
+safety_policy_engine = SafetyPolicyEngine()

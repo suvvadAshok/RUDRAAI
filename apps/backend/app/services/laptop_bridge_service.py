@@ -69,13 +69,18 @@ class LaptopBridgeService:
         return platform.system().lower() != "windows"
 
     def get_bridge_secret(self) -> str:
-        """Returns the shared secret authenticating the laptop agent to the cloud bridge."""
-        explicit = (settings.LAPTOP_BRIDGE_SECRET or os.environ.get("LAPTOP_BRIDGE_SECRET") or "").strip()
-        if explicit:
-            return explicit
-        bot_token = (settings.TELEGRAM_BOT_TOKEN or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
-        if bot_token:
-            return hashlib.sha256(f"rudra-laptop-bridge:{bot_token}".encode("utf-8")).hexdigest()
+        """
+        Returns the explicitly configured bridge/API secret.
+        Security rule (Ticket 06): NEVER derives a secret from TELEGRAM_BOT_TOKEN.
+        """
+        for candidate in (
+            settings.LAPTOP_BRIDGE_SECRET,
+            os.environ.get("LAPTOP_BRIDGE_SECRET"),
+            settings.RUDRA_API_TOKEN,
+            os.environ.get("RUDRA_API_TOKEN"),
+        ):
+            if candidate and candidate.strip():
+                return candidate.strip()
         return ""
 
     def verify_secret(self, provided_secret: str | None) -> bool:

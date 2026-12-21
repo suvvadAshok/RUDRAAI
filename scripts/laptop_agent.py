@@ -10,11 +10,15 @@ Memory footprint: ~25 MB RAM (no heavy AI models loaded locally).
 import base64
 import ctypes
 import hashlib
+import hmac
 import io
+import json
 import logging
 import os
 from pathlib import Path
 import platform
+import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -45,17 +49,72 @@ logging.basicConfig(
 log = logging.getLogger("rudra-laptop-agent")
 
 
-BLOCKED_SHELL_PATTERNS = [
-    "format",
-    "del /s /q c:",
-    "rmdir /s /q c:",
-    "rm -rf /",
-    ":(){ :|:& };:",
-    "diskpart",
-    "shutdown /r /t 0",
-    "reg delete",
-    "drop database",
-]
+SAFE_SHELL_ALLOWLIST = frozenset({
+    "get-date",
+    "hostname",
+    "whoami",
+    "get-location",
+    "pwd",
+    "python --version",
+    "git status",
+    "git branch",
+    "git rev-parse --short head",
+})
+SHELL_METACHAR_RE = re.compile(r"[;&|`$><\r\n]")
+SENSITIVE_PATH_PARTS = frozenset({".env", ".git", ".ssh", "appdata", "credentials", "secrets", "id_rsa", "id_ed25519"})
+
+
+def _is_sensitive_path(path: Path) -> bool:
+    for part in path.parts:
+        low = part.lower()
+        if low in SENSITIVE_PATH_PARTS or low.startswith(".env"):
+            return True
+    name_low = path.name.lower()
+    return name_low.endswith((".pem", ".key", ".p12", ".pfx", ".kdbx")) or any(
+        w in name_low for w in ("secret", "credential", "password")
+    )
+
+
+def _validate_local_path(raw_path: str) -> tuple[bool, Path | None, str]:
+    if not raw_path or not raw_path.strip():
+        return False, None, "Empty path is not allowed."
+    resolved = Path(raw_path).expanduser().resolve()
+    if _is_sensitive_path(resolved):
+        return False, None, f"Access denied to sensitive path '{resolved.name}'."
+    approved = [
+        ROOT_DIR.resolve(),
+        (Path.home() / "Desktop").resolve(),
+        (Path.home() / "Documents").resolve(),
+        (Path.home() / "Downloads").resolve(),
+    ]
+    for root in approved:
+        try:
+            resolved.relative_to(root)
+            return True, resolved, "ok"
+        except ValueError:
+            continue
+    return False, None, f"Path '{resolved}' is outside approved roots."
+
+
+def _sign_request_headers(
+    *,
+    device_id: str,
+    device_secret: str,
+    method: str,
+    path: str,
+    body: bytes = b"",
+) -> dict[str, str]:
+    ts = str(int(time.time()))
+    nonce = secrets.token_hex(12)
+    body_hash = hashlib.sha256(body or b"").hexdigest()
+    canonical = f"{ts}.{nonce}.{method.upper()}.{path}.{body_hash}".encode("utf-8")
+    sig = hmac.new(device_secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    return {
+        "X-Device-Id": device_id,
+        "X-Timestamp": ts,
+        "X-Nonce": nonce,
+        "X-Signature": sig,
+    }
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -71,7 +130,7 @@ def load_env_file(path: Path) -> dict[str, str]:
     return vals
 
 
-def get_config() -> tuple[str, str, str]:
+def get_config() -> tuple[str, str, str, str, str]:
     env_map = load_env_file(ENV_FILE)
 
     def _get(key: str, default: str = "") -> str:
@@ -79,13 +138,11 @@ def get_config() -> tuple[str, str, str]:
 
     space_url = _get("HF_SPACE_URL", "https://suvvada1403-rudra-ai.hf.space").rstrip("/")
     hf_token = _get("HF_TOKEN")
-    bridge_secret = _get("LAPTOP_BRIDGE_SECRET")
-    if not bridge_secret:
-        bot_token = _get("TELEGRAM_BOT_TOKEN")
-        if bot_token:
-            bridge_secret = hashlib.sha256(f"rudra-laptop-bridge:{bot_token}".encode("utf-8")).hexdigest()
+    device_id = _get("RUDRA_DEVICE_ID")
+    device_secret = _get("RUDRA_DEVICE_SECRET")
+    bridge_secret = _get("LAPTOP_BRIDGE_SECRET") or _get("RUDRA_API_TOKEN")
 
-    return space_url, hf_token, bridge_secret
+    return space_url, hf_token, bridge_secret, device_id, device_secret
 
 
 # ---------------------------------------------------------------------------
@@ -534,12 +591,14 @@ def tool_search_files(query: str = "", root_dir: str = "") -> dict[str, Any]:
 
 
 def tool_read_file_content(file_path: str = "", max_lines: int = 150) -> dict[str, Any]:
-    path = Path(file_path)
+    ok, path, reason = _validate_local_path(file_path)
+    if not ok or path is None:
+        return {"status": "blocked", "message": reason}
     if not path.exists() or not path.is_file():
         return {"status": "error", "message": f"File not found: {file_path}"}
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            lines = [f.readline() for _ in range(max_lines)]
+            lines = [f.readline() for _ in range(min(int(max_lines), 500))]
         return {"status": "success", "file_path": str(path), "total_lines_read": len(lines), "content": "".join(lines)}
     except Exception as e:
         return {"status": "error", "message": f"Failed to read file: {e}"}
@@ -608,12 +667,14 @@ def tool_search_web(query: str = "", platform: str = "google") -> dict[str, Any]
 
 
 def tool_run_command(command: str = "") -> dict[str, Any]:
-    cmd_lower = command.lower().strip()
-    for blocked in BLOCKED_SHELL_PATTERNS:
-        if blocked in cmd_lower:
-            return {"status": "blocked", "message": f"Blocked by safety policy: contains '{blocked}'."}
+    cleaned = (command or "").strip()
+    if not cleaned or SHELL_METACHAR_RE.search(cleaned):
+        return {"status": "blocked", "message": "Shell metacharacters or empty commands are blocked by policy."}
+    normalized = " ".join(cleaned.lower().split())
+    if normalized not in SAFE_SHELL_ALLOWLIST:
+        return {"status": "blocked", "message": f"Command '{cleaned}' is not in the allowlist."}
     try:
-        res = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=15)
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", cleaned], capture_output=True, text=True, timeout=15)
         return {
             "status": "success" if res.returncode == 0 else "failed",
             "returncode": res.returncode,
@@ -657,14 +718,23 @@ def execute_local_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str, A
 
 
 def run_agent_loop():
-    space_url, hf_token, bridge_secret = get_config()
-    if not bridge_secret:
-        log.error("Missing TELEGRAM_BOT_TOKEN or LAPTOP_BRIDGE_SECRET in .env — cannot authenticate with cloud bridge.")
+    space_url, hf_token, bridge_secret, device_id, device_secret = get_config()
+    use_device_hmac = bool(device_id and device_secret)
+    if not use_device_hmac and not bridge_secret:
+        log.error("Missing RUDRA_DEVICE_ID/RUDRA_DEVICE_SECRET or LAPTOP_BRIDGE_SECRET in .env — cannot authenticate.")
         sys.exit(1)
 
-    headers: dict[str, str] = {"X-Bridge-Secret": bridge_secret}
+    base_headers: dict[str, str] = {}
+    if not use_device_hmac and bridge_secret:
+        base_headers["X-Bridge-Secret"] = bridge_secret
     if hf_token:
-        headers["Authorization"] = f"Bearer {hf_token}"
+        base_headers["Authorization"] = f"Bearer {hf_token}"
+
+    def _build_headers(method: str, path: str, body: bytes = b"") -> dict[str, str]:
+        hdrs = dict(base_headers)
+        if use_device_hmac:
+            hdrs.update(_sign_request_headers(device_id=device_id, device_secret=device_secret, method=method, path=path, body=body))
+        return hdrs
 
     hostname = socket.gethostname()
     os_info = f"{platform.system()} {platform.release()}"
@@ -692,11 +762,14 @@ def run_agent_loop():
         log.info(f"Executing remote command [{cmd_id}]: {tool_name}({arguments})")
         result = execute_local_tool(tool_name, arguments)
         try:
+            body_bytes = json.dumps({"id": cmd_id, "result": result}).encode("utf-8")
+            post_headers = _build_headers("POST", "/api/laptop/result", body_bytes)
+            post_headers["Content-Type"] = "application/json"
             with httpx.Client(timeout=25.0) as post_client:
                 r = post_client.post(
                     f"{space_url}/api/laptop/result",
-                    headers=headers,
-                    json={"id": cmd_id, "result": result},
+                    headers=post_headers,
+                    content=body_bytes,
                 )
                 if r.status_code != 200:
                     log.warning(f"Result upload failed for [{cmd_id}]: HTTP {r.status_code} {r.text[:160]}")
@@ -718,7 +791,8 @@ def run_agent_loop():
                     params["battery_percent"] = round(batt.percent, 1)
                     params["power_plugged"] = bool(batt.power_plugged)
 
-                res = client.get(f"{space_url}/api/laptop/poll", headers=headers, params=params)
+                poll_headers = _build_headers("GET", "/api/laptop/poll")
+                res = client.get(f"{space_url}/api/laptop/poll", headers=poll_headers, params=params)
                 if res.status_code == 200:
                     if not connected_once:
                         connected_once = True

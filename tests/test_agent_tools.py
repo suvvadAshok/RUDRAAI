@@ -23,5 +23,6 @@ def test_search_files_tool():
 
 def test_blocked_command_safety():
     result = tool_registry.execute_tool("run_command", {"command": "rmdir /s /q c:\\"})
-    assert result["success"] is True
+    assert result["success"] is False
+    assert result["blocked"] is True
     assert result["result"]["status"] == "blocked"

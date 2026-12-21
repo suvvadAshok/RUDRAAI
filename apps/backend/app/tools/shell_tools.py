@@ -1,37 +1,23 @@
 import subprocess
+from app.safety.policy import validate_shell_command
 from app.tools.registry import tool_registry
-
-# Dangerous patterns to block for safe laptop operations
-BLOCKED_PATTERNS = [
-    "format",
-    "del /s /q c:",
-    "rmdir /s /q c:",
-    "rm -rf /",
-    ":(){ :|:& };:",
-    "diskpart",
-    "shutdown /r /t 0",
-    "reg delete",
-    "drop database",
-]
 
 
 @tool_registry.register(
     name="run_command",
-    description="Executes a safe PowerShell command on the laptop and returns the standard output.",
+    description="Executes an allowlisted read-only system check command on the laptop and returns stdout.",
 )
 def run_command(command: str) -> dict:
-    cmd_lower = command.lower().strip()
-
-    for blocked in BLOCKED_PATTERNS:
-        if blocked in cmd_lower:
-            return {
-                "status": "blocked",
-                "error": f"Command was blocked by safety policy: contains '{blocked}'.",
-            }
+    ok, reason = validate_shell_command(command, allow_arbitrary=False)
+    if not ok:
+        return {
+            "status": "blocked",
+            "error": reason,
+        }
 
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", command],
+            ["powershell", "-NoProfile", "-Command", command.strip()],
             capture_output=True,
             text=True,
             timeout=15,
