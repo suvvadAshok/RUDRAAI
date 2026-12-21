@@ -84,7 +84,7 @@ threading.Thread(target=_ensure_userspace_ollama_on_linux, daemon=True).start()
 # 3. Import RUDRA services and start core background daemons (Organizer/Alarms & Health Monitor)
 #    Note: Telegram daemon is intentionally removed/disabled on server so RUDRA core runs lean & conflict-free.
 from typing import Any
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel
 import gradio as gr
 try:
@@ -97,39 +97,19 @@ except Exception:
     def _rudra_zerogpu_accelerate(prompt: str = "ready") -> str:
         return prompt
 
-from app.api.v1.agent import router as agent_router
-from app.api.v1.briefing import router as briefing_router
-from app.api.v1.chat import router as chat_router
-from app.api.v1.email import router as email_router
-from app.api.v1.health import router as health_router
-from app.api.v1.health_monitor import router as health_monitor_router
-from app.api.v1.memory import router as memory_router
-from app.api.v1.models import router as models_router
-from app.api.v1.organizer import router as organizer_router
-from app.api.v1.phone import router as phone_router
-from app.api.v1.trader import router as trader_router
 from app.core.config import settings
-from app.db.base import Base
-from app.db.database import engine
-import app.db.models
-import app.tools
-from app.exceptions.handlers import register_exception_handlers
+from app.factory import create_app
 from app.services.agent_service import agent_service
 from app.services.health_monitor_service import health_monitor_service
 from app.services.laptop_bridge_service import laptop_bridge_service
 from app.services.ollama_service import ollama_service
 from app.services.organizer_service import organizer_service
 
-Base.metadata.create_all(bind=engine)
 health_monitor_service.start_daemon()
 organizer_service.start_daemon()
 
 
 # 4. FastAPI Cloud API & Cloud-to-Laptop Bridge Endpoints (authenticated with shared bridge secret)
-fastapi_app = FastAPI(title="RUDRA AI — 24/7 Cloud Personal Assistant & Desktop API")
-register_exception_handlers(fastapi_app)
-
-
 class LaptopResultPayload(BaseModel):
     id: str
     result: dict[str, Any]
@@ -138,6 +118,17 @@ class LaptopResultPayload(BaseModel):
 def _require_bridge_auth(x_bridge_secret: str | None = Header(default=None)):
     if not laptop_bridge_service.verify_secret(x_bridge_secret):
         raise HTTPException(status_code=401, detail="Invalid RUDRA bridge secret.")
+
+
+_auth_deps = [Depends(_require_bridge_auth)]
+fastapi_app = create_app(
+    title="RUDRA AI — 24/7 Cloud Personal Assistant & Desktop API",
+    include_voice=False,
+    include_telegram=False,
+    include_root=False,
+    enable_lifespan=False,
+    router_dependencies=_auth_deps,
+)
 
 
 @fastapi_app.get("/api/laptop/status")
@@ -174,24 +165,6 @@ def laptop_bridge_result(
     _require_bridge_auth(x_bridge_secret)
     laptop_bridge_service.submit_result(payload.id, payload.result)
     return {"ok": True}
-
-
-# Mount all core RUDRA /api/v1/* endpoints for the Desktop Floating Widget (protected by shared secret)
-_auth_deps = [Depends(_require_bridge_auth)]
-for _router in (
-    health_router,
-    models_router,
-    chat_router,
-    agent_router,
-    health_monitor_router,
-    memory_router,
-    briefing_router,
-    email_router,
-    organizer_router,
-    trader_router,
-    phone_router,
-):
-    fastapi_app.include_router(_router, prefix=settings.API_V1_PREFIX, dependencies=_auth_deps)
 
 
 def chat_with_rudra(message: str, history: list, persona_choice: str):
