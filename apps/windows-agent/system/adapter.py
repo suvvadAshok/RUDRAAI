@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import platform
 import re
+import shlex
 import socket
 import subprocess
 from typing import Any
@@ -110,9 +111,15 @@ def run_allowlisted_command(command: str = "") -> dict[str, Any]:
     normalized = " ".join(cleaned.lower().split())
     if normalized not in SAFE_SHELL_ALLOWLIST:
         return {"status": "blocked", "error": f"Command '{cleaned}' is not in the read-only allowlist."}
+    posix_map = {"get-date": ["date"], "get-location": ["pwd"]}
+    argv = (
+        ["powershell", "-NoProfile", "-Command", cleaned]
+        if os.name == "nt"
+        else posix_map.get(normalized, shlex.split(cleaned))
+    )
     try:
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", cleaned],
+            argv,
             capture_output=True,
             text=True,
             timeout=15,

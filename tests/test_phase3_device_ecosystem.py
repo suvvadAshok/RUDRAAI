@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import threading
@@ -195,8 +196,9 @@ def test_windows_agent_adapters_enforce_allowlists_and_boundaries():
     assert check_local_http_health("https://example.com")["status"] == "blocked"
 
     # Filesystem adapter blocks .env & outside roots, allows README.md
+    outside_path = r"C:\Windows\System32\drivers\etc\hosts" if os.name == "nt" else "/etc/hosts"
     assert wa_read_file(str(ROOT_DIR / ".env"))["status"] == "blocked"
-    assert wa_read_file(r"C:\Windows\System32\drivers\etc\hosts")["status"] == "blocked"
+    assert wa_read_file(outside_path)["status"] == "blocked"
     assert wa_read_file(str(ROOT_DIR / "README.md"), max_lines=3)["status"] == "success"
 
     # Browser adapter blocks dangerous schemes & metadata IP
