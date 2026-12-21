@@ -183,8 +183,8 @@ class BriefingService:
             news_display_block = "**📰 Top Current Affairs:** *(Live feed offline)*"
             news_spoken_note = ""
 
-        # Gmail Inbox Digest (No GCP required - IMAP SSL)
-        inbox_data = gmail_service.summarize_inbox(max_count=4)
+        # Gmail Inbox Digest (No GCP required - IMAP SSL; skip nested LLM call to keep briefing fast)
+        inbox_data = gmail_service.summarize_inbox(max_count=4, use_llm=False)
         unread_count = inbox_data.unread_count
         if inbox_data.configured:
             if unread_count > 0:
@@ -268,9 +268,12 @@ class BriefingService:
                 f"*Systems nominal. Standing by, Sir.*"
             )
 
-        # Try to refine speech text via Ollama if available for dynamic MCU flavor (quick timeout)
+        # Try to refine speech text via Ollama with a strict short timeout so briefing never hangs
         try:
             if ollama_service.is_connected():
+                import ollama as _ollama
+                from app.core.config import settings
+
                 email_prompt_line = f"- Unread Emails: {unread_count} pending\n" if inbox_data.configured else ""
                 prompt = (
                     f"You are J.A.R.V.I.S. from Iron Man speaking to Tony Stark.\n"
@@ -291,7 +294,8 @@ class BriefingService:
                     f"No emojis, no markdown, just clean warm spoken dialogue."
                 )
 
-                resp = ollama_service.client.chat(
+                short_client = _ollama.Client(host=settings.OLLAMA_HOST, timeout=8.0)
+                resp = short_client.chat(
                     model=ollama_service.get_active_model(),
                     messages=[{"role": "user", "content": prompt}],
                     options={"num_predict": 100, "temperature": 0.7},

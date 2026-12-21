@@ -268,7 +268,7 @@ class GmailService:
 
         return emails
 
-    def summarize_inbox(self, max_count: int = 5) -> EmailSummaryResponse:
+    def summarize_inbox(self, max_count: int = 5, use_llm: bool = True) -> EmailSummaryResponse:
         """Fetches unread emails and produces an executive briefing summary with timeout resilience."""
         if not self.is_configured():
             return EmailSummaryResponse(
@@ -328,30 +328,36 @@ class GmailService:
             f"Latest message from {first_sender} regarding {emails[0].subject}."
         )
 
-        # Optional LLM refinement with 10-second budget to prevent client timeouts
-        try:
-            if ollama_service.is_connected():
-                prompt = (
-                    f"You are J.A.R.V.I.S. Summarize the following unread inbox emails into a 2-sentence executive summary.\n"
-                    f"Highlight urgent messages vs routine updates. Address the user as 'Sir'.\n\n"
-                    f"{combined_text}"
-                )
+        # Optional LLM refinement with real HTTP timeout (and non-blocking executor shutdown)
+        if use_llm:
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            try:
+                if ollama_service.is_connected():
+                    import ollama as _ollama
 
-                def _llm_call():
-                    resp = ollama_service.client.chat(
-                        model=ollama_service.get_active_model(),
-                        messages=[{"role": "user", "content": prompt}],
-                        options={"num_predict": 50, "temperature": 0.3},
+                    prompt = (
+                        f"You are J.A.R.V.I.S. Summarize the following unread inbox emails into a 2-sentence executive summary.\n"
+                        f"Highlight urgent messages vs routine updates. Address the user as 'Sir'.\n\n"
+                        f"{combined_text}"
                     )
-                    return resp["message"]["content"].strip()
 
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                    def _llm_call():
+                        short_client = _ollama.Client(host=settings.OLLAMA_HOST, timeout=8.0)
+                        resp = short_client.chat(
+                            model=ollama_service.get_active_model(),
+                            messages=[{"role": "user", "content": prompt}],
+                            options={"num_predict": 50, "temperature": 0.3},
+                        )
+                        return resp["message"]["content"].strip()
+
                     future = executor.submit(_llm_call)
-                    llm_summary = future.result(timeout=10.0)
+                    llm_summary = future.result(timeout=8.5)
                     if len(llm_summary) > 20:
                         spoken_summary = llm_summary
-        except Exception as e:
-            logger.debug(f"LLM email summary refinement skipped or timed out: {e}")
+            except Exception as e:
+                logger.debug(f"LLM email summary refinement skipped or timed out: {e}")
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
 
         return EmailSummaryResponse(
             status="success",

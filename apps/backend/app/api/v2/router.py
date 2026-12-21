@@ -1,0 +1,275 @@
+"""RUDRA /api/v2/* authenticated API surface (Phase 1 / Tickets 09-12 — Blueprint Sections 6 & 11)."""
+from __future__ import annotations
+
+from datetime import datetime
+from fastapi import APIRouter, HTTPException, Request
+
+from app.db.models.device import Device
+from app.db.models.task import ObservationSessionRecord
+from app.db.session import SessionLocal
+from app.orchestration.task_orchestrator import TaskNotFoundError, task_orchestrator
+from app.safety.approvals import ApprovalError
+from app.safety.audit import audit_service
+from app.safety.devices import device_registry
+from app.safety.policy import safety_policy_engine
+from app.schemas.v2 import (
+    DeviceListResponse,
+    DevicePairRequest,
+    DevicePairResponse,
+    EmergencyStopResponse,
+    ObservationSessionRequest,
+    ObservationSessionResponse,
+    RemoteSessionRequest,
+    RemoteSessionResponse,
+    TaskApproveRequest,
+    TaskCancelRequest,
+    TaskCreateRequest,
+    TaskDetailResponse,
+    ToolCatalogResponse,
+    ToolMetadataView,
+)
+from app.tools.registry import tool_registry
+
+router = APIRouter(tags=["RUDRA v2 Control Plane"])
+
+
+def _caller(request: Request) -> str:
+    return getattr(request.state, "caller_id", "api")
+
+
+# ---------------------------------------------------------------------------
+# Device Pairing, Listing & Revocation
+# ---------------------------------------------------------------------------
+
+@router.post("/devices/pair", response_model=DevicePairResponse)
+def pair_device(payload: DevicePairRequest, request: Request):
+    caller = _caller(request)
+    res = device_registry.register_device(label=payload.label, device_type=payload.device_type)
+    audit_service.record_event(
+        tool_name="device_pair",
+        risk_tier="R2",
+        scope="devices:pair",
+        decision="executed",
+        caller_id=caller,
+        summary=f"Paired device '{payload.label}' ({payload.device_type}, id={res['device']['id'][:8]})",
+    )
+    return res
+
+
+@router.get("/devices", response_model=DeviceListResponse)
+def list_devices():
+    devices = device_registry.list_devices()
+    return {"count": len(devices), "devices": devices}
+
+
+@router.post("/devices/{device_id}/revoke")
+def revoke_device(device_id: str, request: Request):
+    caller = _caller(request)
+    ok = device_registry.revoke_device(device_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Device not found.")
+    audit_service.record_event(
+        tool_name="device_revoke",
+        risk_tier="R2",
+        scope="devices:revoke",
+        decision="executed",
+        caller_id=caller,
+        summary=f"Revoked device id={device_id[:8]}",
+    )
+    return {"revoked": True, "device_id": device_id}
+
+
+# ---------------------------------------------------------------------------
+# Task Lifecycle, Approvals, Cancellation & Emergency Stop
+# ---------------------------------------------------------------------------
+
+@router.post("/tasks", response_model=TaskDetailResponse)
+def create_task(payload: TaskCreateRequest, request: Request):
+    return task_orchestrator.create_and_advance_task(
+        goal=payload.goal,
+        mode=payload.mode,
+        target_device_id=payload.target_device_id,
+        deadline_seconds=payload.deadline_seconds,
+        explicit_steps=payload.steps,
+        caller_id=_caller(request),
+    )
+
+
+@router.get("/tasks/{task_id}", response_model=TaskDetailResponse)
+def get_task(task_id: str):
+    try:
+        return task_orchestrator.get_task_detail(task_id)
+    except TaskNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/tasks/{task_id}/approve", response_model=TaskDetailResponse)
+def approve_task_step(task_id: str, payload: TaskApproveRequest, request: Request):
+    try:
+        return task_orchestrator.approve_and_resume(
+            task_id=task_id,
+            approval_id=payload.approval_id,
+            decision=payload.decision,
+            caller_id=_caller(request),
+            expected_target_hash=payload.expected_target_hash,
+        )
+    except TaskNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ApprovalError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/tasks/{task_id}/cancel", response_model=TaskDetailResponse)
+def cancel_task(task_id: str, payload: TaskCancelRequest | None = None, request: Request = None):
+    reason = payload.reason if payload else "Cancelled by user"
+    try:
+        return task_orchestrator.cancel_task(task_id, caller_id=_caller(request), reason=reason)
+    except TaskNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/emergency-stop", response_model=EmergencyStopResponse)
+def activate_emergency_stop(request: Request):
+    return task_orchestrator.trigger_emergency_stop(caller_id=_caller(request))
+
+
+@router.post("/emergency-stop/reset", response_model=EmergencyStopResponse)
+def reset_emergency_stop(request: Request):
+    return task_orchestrator.reset_emergency_stop(caller_id=_caller(request))
+
+
+# ---------------------------------------------------------------------------
+# Typed Tool Catalog
+# ---------------------------------------------------------------------------
+
+@router.get("/tools", response_model=ToolCatalogResponse)
+def list_v2_tools():
+    items: list[ToolMetadataView] = []
+    for tool in sorted(tool_registry.get_all_tools(), key=lambda t: t.name):
+        spec = safety_policy_engine.get_tool_spec(tool.name)
+        schema = tool.to_ollama_tool().get("function", {}).get("parameters", {})
+        items.append(
+            ToolMetadataView(
+                name=tool.name,
+                description=tool.description,
+                risk_tier=spec.risk_tier.value if spec else "R3",
+                permission_scope=spec.permission_scope if spec else "unknown",
+                timeout_seconds=spec.timeout_seconds if spec else 20,
+                enabled=True,
+                parameters=schema,
+            )
+        )
+    return {"count": len(items), "tools": items}
+
+
+# ---------------------------------------------------------------------------
+# Manual Remote Desktop Handoff (Independent of AI, Zero Raw Credentials)
+# ---------------------------------------------------------------------------
+
+@router.post("/remote-session", response_model=RemoteSessionResponse)
+def create_remote_session_handoff(payload: RemoteSessionRequest, request: Request):
+    label = "Primary Windows Laptop"
+    if payload.device_id:
+        with SessionLocal() as db:
+            dev = db.query(Device).filter(Device.id == payload.device_id, Device.status == "active").first()
+            if not dev:
+                raise HTTPException(status_code=404, detail="Active paired device not found.")
+            label = dev.label
+
+    audit_service.record_event(
+        tool_name="remote_session_handoff",
+        risk_tier="R1",
+        scope="remote:handoff",
+        decision="executed",
+        caller_id=_caller(request),
+        summary=f"Created manual {payload.provider} handoff for '{label}' (no credentials exposed).",
+    )
+    return RemoteSessionResponse(
+        provider=payload.provider,
+        device_id=payload.device_id,
+        device_label=label,
+        handoff_uri=f"{payload.provider}://connect",
+        independent_of_ai=True,
+        instructions=(
+            "Open RustDesk on Android over your Tailscale private network and authenticate directly "
+            "using your independently secured RustDesk credentials. Works even if Rudra AI is stopped."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Consented Screen Observation Sessions
+# ---------------------------------------------------------------------------
+
+@router.post("/observation/session", response_model=ObservationSessionResponse)
+def start_observation_session(payload: ObservationSessionRequest, request: Request):
+    if not payload.consent_granted:
+        raise HTTPException(
+            status_code=403,
+            detail="Explicit visible user consent (consent_granted=true) is required to start screen observation.",
+        )
+
+    with SessionLocal() as db:
+        sess = ObservationSessionRecord(
+            device_id=payload.device_id,
+            mode=payload.mode,
+            status="active",
+            consent_granted=True,
+            indicator_visible=True,
+        )
+        db.add(sess)
+        db.commit()
+        db.refresh(sess)
+        out = ObservationSessionResponse(
+            id=sess.id,
+            device_id=sess.device_id,
+            mode=sess.mode,
+            status=sess.status,
+            consent_granted=bool(sess.consent_granted),
+            indicator_visible=bool(sess.indicator_visible),
+            created_at=sess.created_at.isoformat(),
+            stopped_at=None,
+        )
+
+    audit_service.record_event(
+        tool_name="observation_session",
+        risk_tier="R2",
+        scope="screen:observe",
+        decision="executed",
+        caller_id=_caller(request),
+        summary=f"Started consented observation session {out.id[:8]} (mode={payload.mode}, indicator_visible=True)",
+    )
+    return out
+
+
+@router.post("/observation/session/{session_id}/stop", response_model=ObservationSessionResponse)
+def stop_observation_session(session_id: str, request: Request):
+    with SessionLocal() as db:
+        sess = db.query(ObservationSessionRecord).filter(ObservationSessionRecord.id == session_id).first()
+        if not sess:
+            raise HTTPException(status_code=404, detail="Observation session not found.")
+        sess.status = "stopped"
+        sess.indicator_visible = False
+        sess.stopped_at = datetime.utcnow()
+        db.commit()
+        db.refresh(sess)
+        out = ObservationSessionResponse(
+            id=sess.id,
+            device_id=sess.device_id,
+            mode=sess.mode,
+            status=sess.status,
+            consent_granted=bool(sess.consent_granted),
+            indicator_visible=bool(sess.indicator_visible),
+            created_at=sess.created_at.isoformat(),
+            stopped_at=sess.stopped_at.isoformat() if sess.stopped_at else None,
+        )
+
+    audit_service.record_event(
+        tool_name="observation_session",
+        risk_tier="R0",
+        scope="screen:observe",
+        decision="cancelled",
+        caller_id=_caller(request),
+        summary=f"Stopped observation session {out.id[:8]}",
+    )
+    return out

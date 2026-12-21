@@ -99,6 +99,7 @@ except Exception:
 
 from app.core.config import settings
 from app.factory import create_app
+from app.safety.auth import require_auth
 from app.services.agent_service import agent_service
 from app.services.health_monitor_service import health_monitor_service
 from app.services.laptop_bridge_service import laptop_bridge_service
@@ -109,44 +110,35 @@ health_monitor_service.start_daemon()
 organizer_service.start_daemon()
 
 
-# 4. FastAPI Cloud API & Cloud-to-Laptop Bridge Endpoints (authenticated with shared bridge secret)
+# 4. FastAPI Cloud API & Cloud-to-Laptop Bridge Endpoints (authenticated via central require_auth)
 class LaptopResultPayload(BaseModel):
     id: str
     result: dict[str, Any]
 
 
-def _require_bridge_auth(x_bridge_secret: str | None = Header(default=None)):
-    if not laptop_bridge_service.verify_secret(x_bridge_secret):
-        raise HTTPException(status_code=401, detail="Invalid RUDRA bridge secret.")
-
-
-_auth_deps = [Depends(_require_bridge_auth)]
 fastapi_app = create_app(
     title="RUDRA AI — 24/7 Cloud Personal Assistant & Desktop API",
     include_voice=False,
     include_telegram=False,
     include_root=False,
     enable_lifespan=False,
-    router_dependencies=_auth_deps,
+    enforce_auth=True,
 )
 
 
-@fastapi_app.get("/api/laptop/status")
-def laptop_bridge_status(x_bridge_secret: str | None = Header(default=None)):
-    _require_bridge_auth(x_bridge_secret)
+@fastapi_app.get("/api/laptop/status", dependencies=[Depends(require_auth)])
+def laptop_bridge_status():
     return laptop_bridge_service.get_status()
 
 
-@fastapi_app.get("/api/laptop/poll")
+@fastapi_app.get("/api/laptop/poll", dependencies=[Depends(require_auth)])
 def laptop_bridge_poll(
     hostname: str | None = None,
     os_info: str | None = None,
     battery_percent: float | None = None,
     power_plugged: bool | None = None,
     wait: float = 18.0,
-    x_bridge_secret: str | None = Header(default=None),
 ):
-    _require_bridge_auth(x_bridge_secret)
     cmd = laptop_bridge_service.poll_next_command(
         hostname=hostname,
         os_info=os_info,
@@ -157,12 +149,8 @@ def laptop_bridge_poll(
     return {"command": cmd}
 
 
-@fastapi_app.post("/api/laptop/result")
-def laptop_bridge_result(
-    payload: LaptopResultPayload,
-    x_bridge_secret: str | None = Header(default=None),
-):
-    _require_bridge_auth(x_bridge_secret)
+@fastapi_app.post("/api/laptop/result", dependencies=[Depends(require_auth)])
+def laptop_bridge_result(payload: LaptopResultPayload):
     laptop_bridge_service.submit_result(payload.id, payload.result)
     return {"ok": True}
 

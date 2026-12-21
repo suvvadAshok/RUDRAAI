@@ -55,17 +55,16 @@ def _resolve_api_config() -> tuple[str, dict[str, str], bool]:
         is_cloud = True
 
     headers: dict[str, str] = {}
-    bridge_secret = _get("LAPTOP_BRIDGE_SECRET")
-    if not bridge_secret:
-        bot_token = _get("TELEGRAM_BOT_TOKEN")
-        if bot_token:
-            bridge_secret = hashlib.sha256(f"rudra-laptop-bridge:{bot_token}".encode("utf-8")).hexdigest()
-    if bridge_secret:
-        headers["X-Bridge-Secret"] = bridge_secret
+    api_token = _get("RUDRA_API_TOKEN") or _get("LAPTOP_BRIDGE_SECRET")
+    if api_token:
+        headers["X-Rudra-Token"] = api_token
+        headers["X-Bridge-Secret"] = api_token
 
     hf_token = _get("HF_TOKEN")
     if is_cloud and hf_token:
         headers["Authorization"] = f"Bearer {hf_token}"
+    elif api_token:
+        headers["Authorization"] = f"Bearer {api_token}"
 
     return base, headers, is_cloud
 
