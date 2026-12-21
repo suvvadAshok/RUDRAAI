@@ -1,0 +1,18 @@
+[tool.pytest.ini_options]
+pythonpath = ["apps/backend"]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+exclude = [
+    ".venv",
+    "apps/backend/.venv",
+    "apps/backend/vendor",
+    ".agents",
+    "data",
+]

@@ -7,7 +7,7 @@ from app.core.logger import logger
 from app.core.timezone import now_ist
 from app.schemas.briefing import BriefingResponse
 from app.services.health_monitor_service import health_monitor_service
-from app.services.memory_service import MemoryService
+from app.services.memory_service import memory_service
 from app.services.ollama_service import ollama_service
 from app.services.voice_service import voice_service
 from app.services.gmail_service import gmail_service
@@ -17,7 +17,7 @@ from app.services.organizer_service import organizer_service
 
 class BriefingService:
     def __init__(self):
-        self.memory_service = MemoryService()
+        self.memory_service = memory_service
 
     def fetch_weather(self, city: str | None = None) -> dict:
         """Fetches live weather asynchronously or synchronously via wttr.in JSON."""
