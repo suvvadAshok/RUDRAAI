@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 57 total (`R0`: 29, `R1`: 15, `R2`: 11, `R3`: 2)
+- **HTTP Endpoints:** 70 total (`R0`: 33, `R1`: 18, `R2`: 17, `R3`: 2)
 - **Registered Tools:** 51 total (`R0`: 20, `R1`: 17, `R2`: 9, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -74,6 +74,19 @@
 | `POST` | `/api/v1/voice/listen` | HUD / API | Personal/Audio | Microphone Capture | `voice:listen` | **R2** |
 | `POST` | `/api/v1/voice/speak` | HUD / API | Personal | Local Audio Playback | `voice:speak` | **R1** |
 | `GET` | `/api/v1/voice/status` | HUD / API | System | Read-only | `voice:read` | **R0** |
+| `GET` | `/api/v2/devices` | Android / HUD / API | System | Read-only (Sanitized) | `devices:read` | **R0** |
+| `POST` | `/api/v2/devices/pair` | Android / Windows Agent | Credentials/Secret | Creates Device Identity | `devices:pair` | **R2** |
+| `POST` | `/api/v2/devices/{device_id}/revoke` | Android / HUD / API | System | Revokes Device Access | `devices:revoke` | **R2** |
+| `POST` | `/api/v2/emergency-stop` | Android / HUD / API | System | Global Kill Switch | `safety:emergency_stop` | **R1** |
+| `POST` | `/api/v2/emergency-stop/reset` | Android / HUD / API | System | Clears Emergency Stop | `safety:emergency_stop` | **R2** |
+| `POST` | `/api/v2/observation/session` | Android / HUD / API | Personal/Screen | Starts Consented Screen Session | `screen:observe` | **R2** |
+| `POST` | `/api/v2/observation/session/{session_id}/stop` | Android / HUD / API | System | Stops Screen Observation | `screen:observe` | **R0** |
+| `POST` | `/api/v2/remote-session` | Android Companion | System | Returns Manual Remote Handoff | `remote:handoff` | **R1** |
+| `POST` | `/api/v2/tasks` | Android / HUD / API | Personal/System | Plans & Runs Policy-Checked Task | `tasks:create` | **R2** |
+| `GET` | `/api/v2/tasks/{task_id}` | Android / HUD / API | Personal/System | Read-only Timeline & Audit | `tasks:read` | **R0** |
+| `POST` | `/api/v2/tasks/{task_id}/approve` | Android / HUD / API | System | Approves/Denies Bound Action | `tasks:approve` | **R2** |
+| `POST` | `/api/v2/tasks/{task_id}/cancel` | Android / HUD / API | System | Cancels Active & Queued Steps | `tasks:cancel` | **R1** |
+| `GET` | `/api/v2/tools` | Android / HUD / API | System | Read-only Tool Metadata | `tools:read` | **R0** |
 
 ## 2. Registered Agent Tools Matrix
 

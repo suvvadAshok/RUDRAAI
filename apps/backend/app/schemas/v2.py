@@ -1,0 +1,212 @@
+"""Typed Pydantic contracts for the RUDRA /api/v2/* surface (Phase 1 / Ticket 09)."""
+from __future__ import annotations
+
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+
+TaskMode = Literal["guide", "dry_run", "drive", "background"]
+TaskStatus = Literal[
+    "created",
+    "planning",
+    "awaiting_approval",
+    "running",
+    "verifying",
+    "completed",
+    "failed",
+    "cancelled",
+]
+StepStatus = Literal[
+    "pending",
+    "awaiting_approval",
+    "running",
+    "verifying",
+    "completed",
+    "failed",
+    "cancelled",
+    "skipped",
+]
+
+
+# --- Devices ---
+
+class DevicePairRequest(BaseModel):
+    label: str = Field(..., min_length=1, max_length=100)
+    device_type: Literal["windows_agent", "android", "hud", "api_client"] = "windows_agent"
+
+
+class DeviceView(BaseModel):
+    id: str
+    label: str
+    device_type: str
+    status: str
+    last_seen: str | None = None
+    created_at: str | None = None
+    revoked_at: str | None = None
+
+
+class DevicePairResponse(BaseModel):
+    device: DeviceView
+    device_secret: str = Field(..., description="One-time secret; never stored in plaintext or retrievable again.")
+
+
+class DeviceListResponse(BaseModel):
+    count: int
+    devices: list[DeviceView]
+
+
+# --- Tasks, Steps, Approvals, Audit ---
+
+class ExplicitStepSpec(BaseModel):
+    """Optional caller-supplied step blueprint (still strictly validated & policy-checked)."""
+    action_type: str = "tool_call"
+    tool_name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    expected_result: str = "Tool returns success status"
+    preconditions: list[str] = Field(default_factory=list)
+    idempotent: bool = True
+    max_retries: int = Field(default=1, ge=0, le=3)
+    timeout_seconds: int = Field(default=20, ge=1, le=120)
+
+
+class TaskCreateRequest(BaseModel):
+    goal: str = Field(..., min_length=1, max_length=2000)
+    mode: TaskMode = "guide"
+    target_device_id: str | None = None
+    deadline_seconds: int | None = Field(default=300, ge=5, le=3600)
+    steps: list[ExplicitStepSpec] | None = None
+
+
+class TaskStepView(BaseModel):
+    id: str
+    sequence: int
+    action_type: str
+    tool_name: str
+    arguments: dict[str, Any]
+    risk_tier: str
+    permission_scope: str
+    timeout_seconds: int
+    preconditions: list[str]
+    expected_result: str
+    idempotent: bool
+    max_retries: int
+    attempts: int
+    status: str
+    evidence: dict[str, Any] | None = None
+    error_message: str | None = None
+
+
+class ApprovalView(BaseModel):
+    id: str
+    task_id: str
+    step_id: str
+    tool_name: str
+    summary: str
+    target_summary: str
+    target_hash: str
+    effect_summary: str
+    risk_tier: str
+    decision: str
+    decided_by: str | None = None
+    expires_at: str
+    decided_at: str | None = None
+
+
+class ActionEventView(BaseModel):
+    id: str
+    task_id: str | None = None
+    step_id: str | None = None
+    tool_name: str
+    risk_tier: str
+    scope: str
+    decision: str
+    caller_id: str
+    correlation_id: str | None = None
+    duration_ms: int | None = None
+    sanitized_summary: str
+    created_at: str
+
+
+class TaskDetailResponse(BaseModel):
+    id: str
+    user_id: str
+    goal: str
+    status: str
+    mode: str
+    target_device_id: str | None = None
+    correlation_id: str | None = None
+    deadline_at: str | None = None
+    result_summary: str | None = None
+    error_message: str | None = None
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
+    steps: list[TaskStepView] = Field(default_factory=list)
+    approvals: list[ApprovalView] = Field(default_factory=list)
+    audit_events: list[ActionEventView] = Field(default_factory=list)
+
+
+class TaskApproveRequest(BaseModel):
+    approval_id: str
+    decision: Literal["approved", "denied"] = "approved"
+    expected_target_hash: str | None = None
+
+
+class TaskCancelRequest(BaseModel):
+    reason: str = "Cancelled by user"
+
+
+class EmergencyStopResponse(BaseModel):
+    active: bool
+    cancelled_tasks: int
+    message: str
+
+
+# --- Tools ---
+
+class ToolMetadataView(BaseModel):
+    name: str
+    description: str
+    risk_tier: str
+    permission_scope: str
+    timeout_seconds: int
+    enabled: bool
+    parameters: dict[str, Any]
+
+
+class ToolCatalogResponse(BaseModel):
+    count: int
+    tools: list[ToolMetadataView]
+
+
+# --- Remote Session & Observation Session ---
+
+class RemoteSessionRequest(BaseModel):
+    device_id: str | None = None
+    provider: Literal["rustdesk"] = "rustdesk"
+
+
+class RemoteSessionResponse(BaseModel):
+    provider: str
+    device_id: str | None = None
+    device_label: str
+    handoff_uri: str
+    independent_of_ai: bool = True
+    instructions: str
+
+
+class ObservationSessionRequest(BaseModel):
+    device_id: str | None = None
+    mode: Literal["on_demand", "consented_stream"] = "on_demand"
+    consent_granted: bool = False
+
+
+class ObservationSessionResponse(BaseModel):
+    id: str
+    device_id: str | None = None
+    mode: str
+    status: str
+    consent_granted: bool
+    indicator_visible: bool
+    created_at: str
+    stopped_at: str | None = None

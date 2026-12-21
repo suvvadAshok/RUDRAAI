@@ -82,6 +82,20 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v1/phone/agent.py"): {"caller": "Setup / Termux", "data": "System", "side_effects": "Serves Agent Script", "scope": "phone:read", "risk": "R1"},
     ("GET", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
     ("POST", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
+    # RUDRA v2 Control Plane (Phase 1 / Tickets 09-12)
+    ("POST", "/api/v2/devices/pair"): {"caller": "Android / Windows Agent", "data": "Credentials/Secret", "side_effects": "Creates Device Identity", "scope": "devices:pair", "risk": "R2"},
+    ("GET", "/api/v2/devices"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only (Sanitized)", "scope": "devices:read", "risk": "R0"},
+    ("POST", "/api/v2/devices/{device_id}/revoke"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Revokes Device Access", "scope": "devices:revoke", "risk": "R2"},
+    ("POST", "/api/v2/tasks"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Plans & Runs Policy-Checked Task", "scope": "tasks:create", "risk": "R2"},
+    ("GET", "/api/v2/tasks/{task_id}"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Read-only Timeline & Audit", "scope": "tasks:read", "risk": "R0"},
+    ("POST", "/api/v2/tasks/{task_id}/approve"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Approves/Denies Bound Action", "scope": "tasks:approve", "risk": "R2"},
+    ("POST", "/api/v2/tasks/{task_id}/cancel"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Cancels Active & Queued Steps", "scope": "tasks:cancel", "risk": "R1"},
+    ("POST", "/api/v2/emergency-stop"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Global Kill Switch", "scope": "safety:emergency_stop", "risk": "R1"},
+    ("POST", "/api/v2/emergency-stop/reset"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Clears Emergency Stop", "scope": "safety:emergency_stop", "risk": "R2"},
+    ("GET", "/api/v2/tools"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Tool Metadata", "scope": "tools:read", "risk": "R0"},
+    ("POST", "/api/v2/remote-session"): {"caller": "Android Companion", "data": "System", "side_effects": "Returns Manual Remote Handoff", "scope": "remote:handoff", "risk": "R1"},
+    ("POST", "/api/v2/observation/session"): {"caller": "Android / HUD / API", "data": "Personal/Screen", "side_effects": "Starts Consented Screen Session", "scope": "screen:observe", "risk": "R2"},
+    ("POST", "/api/v2/observation/session/{session_id}/stop"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Stops Screen Observation", "scope": "screen:observe", "risk": "R0"},
 }
 
 # Explicit tool classification: tool_name -> metadata
