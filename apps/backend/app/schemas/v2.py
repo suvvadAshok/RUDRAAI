@@ -40,6 +40,9 @@ class DeviceView(BaseModel):
     label: str
     device_type: str
     status: str
+    online: bool = False
+    connected_via_ws: bool = False
+    telemetry: dict[str, Any] = Field(default_factory=dict)
     last_seen: str | None = None
     created_at: str | None = None
     revoked_at: str | None = None
