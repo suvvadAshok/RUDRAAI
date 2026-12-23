@@ -55,10 +55,17 @@ data class TaskDetailDto(
     val approvals: List<ApprovalDto>,
 )
 
+data class ChatReplyDto(
+    val conversationId: String,
+    val response: String,
+    val toolsExecuted: List<String>,
+    val model: String,
+)
+
 class RudraApiClient(private val credsProvider: () -> RudraCredentials) {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -193,6 +200,31 @@ class RudraApiClient(private val credsProvider: () -> RudraCredentials) {
     suspend fun triggerEmergencyStop(): Result<String> {
         return signedRequest("POST", "/api/v2/emergency-stop", JSONObject()).map {
             it.optString("message", "Emergency stop activated.")
+        }
+    }
+
+    suspend fun sendAgentChat(
+        message: String,
+        persona: String = "jarvis",
+        conversationId: String? = null,
+    ): Result<ChatReplyDto> {
+        val payload = JSONObject()
+            .put("message", message)
+            .put("persona", persona)
+        if (!conversationId.isNullOrBlank()) {
+            payload.put("conversation_id", conversationId)
+        }
+        return signedRequest("POST", "/api/v1/agent/chat", payload).map { json ->
+            val toolsArr = json.optJSONArray("tools_executed") ?: JSONArray()
+            val tools = (0 until toolsArr.length()).mapNotNull { i ->
+                toolsArr.optJSONObject(i)?.optString("tool")?.ifBlank { null }
+            }
+            ChatReplyDto(
+                conversationId = json.optString("conversation_id", ""),
+                response = json.optString("response", "Done."),
+                toolsExecuted = tools,
+                model = json.optString("model", ""),
+            )
         }
     }
 

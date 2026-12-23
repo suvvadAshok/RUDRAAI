@@ -77,6 +77,24 @@ class ToolRegistry:
             from app.services.laptop_bridge_service import LAPTOP_REMOTE_TOOLS, laptop_bridge_service
 
             if name in LAPTOP_REMOTE_TOOLS and laptop_bridge_service.is_cloud_relay_mode():
+                from app.gateway.device_gateway import device_gateway
+
+                online_ws_device = device_gateway.get_first_online_device_id()
+                if online_ws_device:
+                    logger.info(f"Forwarding laptop tool '{name}' via authenticated WebSocket device '{online_ws_device[:8]}'")
+                    ws_res = device_gateway.dispatch_command(
+                        device_id=online_ws_device,
+                        tool_name=name,
+                        arguments=arguments,
+                        timeout_seconds=float(decision.timeout_seconds if hasattr(decision, "timeout_seconds") else 20.0),
+                    )
+                    return {
+                        "success": bool(ws_res.get("success", False)),
+                        "risk_tier": decision.risk_tier.value,
+                        "result": ws_res.get("result") or {"status": "error", "message": ws_res.get("error")},
+                        "error": ws_res.get("error"),
+                    }
+
                 logger.info(f"Forwarding laptop tool '{name}' to remote Windows agent")
                 result = laptop_bridge_service.dispatch_command(name, arguments)
                 return {

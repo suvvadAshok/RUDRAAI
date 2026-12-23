@@ -1,5 +1,7 @@
 package com.rudra.companion
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.rudra.companion.aicontrol.TaskTimelineScreen
+import com.rudra.companion.chat.ChatBubbleItem
+import com.rudra.companion.chat.ChatScreen
 import com.rudra.companion.devices.DeviceDashboardScreen
 import com.rudra.companion.network.PairedDevice
 import com.rudra.companion.network.RudraApiClient
@@ -48,6 +52,9 @@ private fun RudraCompanionApp(store: CredentialStore) {
     var devices by remember { mutableStateOf<List<PairedDevice>>(emptyList()) }
     var selectedTargetDevice by remember { mutableStateOf<String?>(null) }
     var activeTask by remember { mutableStateOf<TaskDetailDto?>(null) }
+    var chatMessages by remember { mutableStateOf<List<ChatBubbleItem>>(emptyList()) }
+    var chatConversationId by remember { mutableStateOf<String?>(null) }
+    var chatPersona by remember { mutableStateOf("jarvis") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isOffline by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
@@ -80,9 +87,10 @@ private fun RudraCompanionApp(store: CredentialStore) {
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = {}, label = { Text("Devices") })
+                NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 }, icon = {}, label = { Text("Chat") })
                 NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 }, icon = {}, label = { Text("AI Tasks") })
-                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = {}, label = { Text("Pairing") })
+                NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 }, icon = {}, label = { Text("Devices") })
+                NavigationBarItem(selected = activeTab == 3, onClick = { activeTab = 3 }, icon = {}, label = { Text("Pairing") })
             }
         },
     ) { padding ->
@@ -103,7 +111,40 @@ private fun RudraCompanionApp(store: CredentialStore) {
             }
             Box(modifier = Modifier.weight(1f)) {
             when (activeTab) {
-                0 -> DeviceDashboardScreen(
+                0 -> ChatScreen(
+                    messages = chatMessages,
+                    persona = chatPersona,
+                    isBusy = isBusy,
+                    isPaired = creds.deviceId.isNotBlank(),
+                    statusNote = statusMessage,
+                    onPersonaChange = { chatPersona = it },
+                    onSendMessage = { text ->
+                        scope.launch {
+                            isBusy = true
+                            val userMsg = ChatBubbleItem(id = "u-${System.currentTimeMillis()}", isUser = true, text = text)
+                            chatMessages = chatMessages + userMsg
+                            api.sendAgentChat(text, chatPersona, chatConversationId).fold(
+                                onSuccess = { reply ->
+                                    isOffline = false
+                                    statusMessage = null
+                                    if (reply.conversationId.isNotBlank()) chatConversationId = reply.conversationId
+                                    chatMessages = chatMessages + ChatBubbleItem(
+                                        id = "a-${System.currentTimeMillis()}",
+                                        isUser = false,
+                                        text = reply.response,
+                                        tools = reply.toolsExecuted,
+                                    )
+                                },
+                                onFailure = {
+                                    statusMessage = "Chat failed: ${it.message}"
+                                },
+                            )
+                            isBusy = false
+                        }
+                    },
+                )
+
+                2 -> DeviceDashboardScreen(
                     devices = devices,
                     selectedDeviceId = selectedTargetDevice,
                     statusMessage = statusMessage,
@@ -186,7 +227,7 @@ private fun RudraCompanionApp(store: CredentialStore) {
                     },
                 )
 
-                2 -> PairingSettingsScreen(
+                3 -> PairingSettingsScreen(
                     current = creds,
                     statusMessage = statusMessage,
                     onPair = { baseUrl, label, bootstrapToken, hfToken, challengeId, pairingCode ->
@@ -255,6 +296,7 @@ private fun PairingSettingsScreen(
     var hfToken by remember(current.hfSpaceToken) { mutableStateOf(current.hfSpaceToken) }
     var challengeId by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -294,6 +336,16 @@ private fun PairingSettingsScreen(
                 OutlinedButton(onClick = onRotate) { Text("Rotate Key") }
                 OutlinedButton(onClick = onClear) { Text("Clear Local Credentials") }
             }
+        }
+
+        OutlinedButton(
+            onClick = {
+                val url = "https://github.com/suvvadAshok/RUDRAAI/releases/latest/download/rudra-companion-cloud.apk"
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Download Latest APK Update")
         }
 
         statusMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
