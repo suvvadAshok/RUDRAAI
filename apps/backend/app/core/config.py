@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     COMPUTER_USE_ALLOW_DRIVE: bool = False
     RUDRA_APPROVED_PROJECTS: str = ""
 
+    # Phase 7 Model Intelligence Platform (local-first; cloud strictly opt-in)
+    CLOUD_LLM_ENABLED: bool = False
+    CLOUD_LLM_BASE_URL: str = ""
+    CLOUD_LLM_MODEL: str = ""
+    CLOUD_LLM_API_KEY: str | None = None
+    RUDRA_AVAILABLE_RAM_GB: float = 8.0
+
     AUTOMATE_SECRET: str | None = None
     AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
 

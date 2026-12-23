@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 85 total (`R0`: 42, `R1`: 21, `R2`: 20, `R3`: 2)
+- **HTTP Endpoints:** 88 total (`R0`: 44, `R1`: 22, `R2`: 20, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -89,6 +89,9 @@
 | `POST` | `/api/v2/memory/search` | Android / HUD / API | Personal | Read-only Hybrid Retrieval | `memory:read` | **R0** |
 | `DELETE` | `/api/v2/memory/{memory_id}` | Android / HUD / API | Personal | Permanent Memory Deletion | `memory:delete` | **R2** |
 | `PATCH` | `/api/v2/memory/{memory_id}` | Android / HUD / API | Personal | Corrects/Verifies Memory Record | `memory:write` | **R1** |
+| `GET` | `/api/v2/models/registry` | Android / HUD / API | System | Read-only Model Registry & Availability | `models:read` | **R0** |
+| `POST` | `/api/v2/models/route` | Android / HUD / API | Personal/System | Policy-Aware Model Routing & Trace Recording | `models:invoke` | **R1** |
+| `GET` | `/api/v2/models/traces` | Android / HUD / API | System | Read-only Sanitized Model Routing Traces | `models:read` | **R0** |
 | `POST` | `/api/v2/observation/session` | Android / HUD / API | Personal/Screen | Starts Consented Screen Session | `screen:observe` | **R2** |
 | `POST` | `/api/v2/observation/session/{session_id}/stop` | Android / HUD / API | System | Stops Screen Observation | `screen:observe` | **R0** |
 | `POST` | `/api/v2/remote-session` | Android Companion | System | Returns Manual Remote Handoff | `remote:handoff` | **R1** |

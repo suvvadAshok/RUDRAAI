@@ -12,6 +12,10 @@ from app.db.models.task import ObservationSessionRecord
 from app.db.session import SessionLocal
 from app.gateway.device_gateway import device_gateway
 from app.memory.service import memory_v2_service
+from app.models.adapters import InferenceRequest
+from app.models.registry import is_cloud_llm_enabled, model_registry
+from app.models.router import ModelRoutingError, model_router
+from app.models.traces import model_trace_service
 from app.orchestration.task_orchestrator import TaskNotFoundError, task_orchestrator
 from app.safety.approvals import ApprovalError
 from app.safety.audit import audit_service
@@ -32,6 +36,12 @@ from app.schemas.v2 import (
     MemoryV2SearchRequest,
     MemoryV2SearchResponse,
     MemoryV2UpdateRequest,
+    ModelRegistryResponse,
+    ModelRouteRequest,
+    ModelRouteResponse,
+    ModelSpecView,
+    ModelTraceListResponse,
+    ModelTraceView,
     MultimodalProposeRequest,
     MultimodalProposeResponse,
     ObservationSessionRequest,
@@ -511,6 +521,53 @@ def propose_multimodal_screen_action(payload: MultimodalProposeRequest, request:
     if not ok:
         raise HTTPException(status_code=403, detail=reason)
     return data
+
+
+# --- Phase 7: Model Intelligence Platform & Traces (Ticket 20) ---
+
+
+@router.get("/models/registry", response_model=ModelRegistryResponse)
+def list_registered_models():
+    specs = model_registry.list_models()
+    views: list[ModelSpecView] = []
+    for spec in specs:
+        adapter = model_router.adapters.get(spec.provider)
+        available = bool(adapter.is_available()) if adapter is not None else False
+        views.append(ModelSpecView(**spec.to_dict(), provider_available=available))
+    return ModelRegistryResponse(
+        count=len(views),
+        cloud_llm_enabled=is_cloud_llm_enabled(),
+        available_ram_gb=model_router._available_ram_gb(),
+        models=views,
+    )
+
+
+@router.post("/models/route", response_model=ModelRouteResponse)
+def route_model_request(payload: ModelRouteRequest):
+    req = InferenceRequest(
+        messages=payload.messages,
+        task_type=payload.task_type,
+        privacy_level=payload.privacy_level,
+        max_tokens=payload.max_tokens,
+        temperature=payload.temperature,
+        require_tool_calling=payload.require_tool_calling,
+        estimated_context_tokens=payload.estimated_context_tokens,
+        prompt_version=payload.prompt_version,
+    )
+    try:
+        result = model_router.route_and_invoke(req, dry_run=payload.dry_run)
+    except ModelRoutingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return ModelRouteResponse(**result)
+
+
+@router.get("/models/traces", response_model=ModelTraceListResponse)
+def list_model_traces(limit: int = 25):
+    rows = model_trace_service.list_recent_traces(limit=limit)
+    return ModelTraceListResponse(
+        count=len(rows),
+        traces=[ModelTraceView(**row) for row in rows],
+    )
 
 
 
