@@ -11,6 +11,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psutil
 
 AGENT_ROOT = Path(__file__).resolve().parent.parent
@@ -103,13 +104,74 @@ class WindowsAgentRuntime:
         device_secret: str,
         heartbeat_interval: float = 15.0,
         hf_space_token: str = "",
+        rudra_api_token: str = "",
+        env_file_path: Path | None = None,
+        device_label: str = "My Windows Laptop",
     ) -> None:
         self.ws_url = ws_url
         self.device_id = device_id
         self.device_secret = device_secret
         self.heartbeat_interval = heartbeat_interval
         self.hf_space_token = hf_space_token.strip()
+        self.rudra_api_token = rudra_api_token.strip()
+        self.env_file_path = env_file_path
+        self.device_label = device_label.strip() or "My Windows Laptop"
         self._cancelled_cmds: set[str] = set()
+
+    def _persist_env_updates(self, updates: dict[str, str]) -> None:
+        if not self.env_file_path:
+            return
+        try:
+            lines = self.env_file_path.read_text(encoding="utf-8", errors="ignore").splitlines() if self.env_file_path.exists() else []
+            remaining = dict(updates)
+            out: list[str] = []
+            for line in lines:
+                s = line.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    k = s.split("=", 1)[0].strip()
+                    if k in remaining:
+                        out.append(f"{k}={remaining.pop(k)}")
+                        continue
+                out.append(line)
+            for k, v in remaining.items():
+                out.append(f"{k}={v}")
+            self.env_file_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+        except Exception as exc:
+            log.warning(f"Could not update local .env after auto-re-pair: {exc}")
+
+    def _try_auto_repair(self) -> bool:
+        """Auto-re-pairs this Windows laptop if the cloud HF Space restarted with a fresh ephemeral DB."""
+        if not self.rudra_api_token:
+            return False
+        parsed = urllib.parse.urlparse(self.ws_url)
+        http_scheme = "https" if parsed.scheme == "wss" else "http"
+        pair_url = f"{http_scheme}://{parsed.netloc}/api/v2/devices/pair"
+        headers = {"X-Rudra-Token": self.rudra_api_token}
+        if self.hf_space_token and ".hf.space" in parsed.netloc.lower():
+            headers["Authorization"] = f"Bearer {self.hf_space_token}"
+        else:
+            headers["Authorization"] = f"Bearer {self.rudra_api_token}"
+        try:
+            resp = httpx.post(
+                pair_url,
+                headers=headers,
+                json={"label": self.device_label, "device_type": "windows_agent"},
+                timeout=15.0,
+            )
+            if resp.status_code != 200:
+                log.warning(f"Auto-re-pair returned HTTP {resp.status_code}.")
+                return False
+            data = resp.json()
+            new_id = str(data["device"]["id"])
+            new_secret = str(data["device_secret"])
+            self.device_id = new_id
+            self.device_secret = new_secret
+            self._persist_env_updates({"RUDRA_DEVICE_ID": new_id, "RUDRA_DEVICE_SECRET": new_secret})
+            log.info(f"Auto-re-paired Windows agent after server restart (new device={new_id[:8]}).")
+            return True
+        except Exception as exc:
+            log.warning(f"Auto-re-pair attempt failed: {exc}")
+            return False
 
     def build_telemetry(self) -> dict[str, Any]:
         batt = psutil.sensors_battery()
@@ -204,6 +266,14 @@ class WindowsAgentRuntime:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                err_txt = str(exc)
+                if ("403" in err_txt or "4403" in err_txt or "4401" in err_txt) and self.rudra_api_token:
+                    log.warning("WebSocket auth rejected (server may have restarted with a fresh DB); attempting automatic re-pair...")
+                    repaired = await asyncio.to_thread(self._try_auto_repair)
+                    if repaired:
+                        backoff = 1.0
+                        await asyncio.sleep(1.0)
+                        continue
                 log.warning(f"WebSocket connection lost ({type(exc).__name__}: {exc}); retrying in {backoff:.0f}s...")
                 await asyncio.sleep(backoff)
                 backoff = min(30.0, backoff * 2.0)
