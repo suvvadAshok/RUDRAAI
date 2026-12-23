@@ -7,8 +7,8 @@ import re
 import shlex
 import socket
 import subprocess
-from typing import Any
 import urllib.parse
+from typing import Any
 
 import httpx
 import psutil
@@ -120,6 +120,7 @@ def run_allowlisted_command(command: str = "") -> dict[str, Any]:
     try:
         res = subprocess.run(
             argv,
+            check=False,
             capture_output=True,
             text=True,
             timeout=15,

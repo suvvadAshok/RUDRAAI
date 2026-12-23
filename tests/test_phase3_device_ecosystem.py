@@ -1,12 +1,10 @@
 """Phase 3 tests: Authenticated WebSocket gateway, WindowsAgentRuntime adapters, round-trip execution, and Android scaffold."""
 from __future__ import annotations
 
-import importlib.util
 import os
-from pathlib import Path
 import sys
 import threading
-import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,11 +19,11 @@ WINDOWS_AGENT_DIR = ROOT_DIR / "apps" / "windows-agent"
 if str(WINDOWS_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(WINDOWS_AGENT_DIR))
 
-from browser.adapter import validate_url
-from communication.signing import build_signed_headers
-from filesystem.adapter import read_file_content as wa_read_file
-from runtime.agent import WindowsAgentRuntime
-from system.adapter import check_local_http_health, run_allowlisted_command
+from browser.adapter import validate_url  # noqa: E402
+from communication.signing import build_signed_headers  # noqa: E402
+from filesystem.adapter import read_file_content as wa_read_file  # noqa: E402
+from runtime.agent import WindowsAgentRuntime  # noqa: E402
+from system.adapter import check_local_http_health, run_allowlisted_command  # noqa: E402
 
 
 @pytest.fixture
@@ -57,9 +55,8 @@ def test_ws_rejects_unauthenticated_and_revoked_devices(app_instance):
     client = TestClient(app_instance)
 
     # 1. Missing headers rejected with 4401
-    with pytest.raises(WebSocketDisconnect) as exc_info:
-        with client.websocket_connect("/api/v2/ws/agent"):
-            pass
+    with pytest.raises(WebSocketDisconnect) as exc_info, client.websocket_connect("/api/v2/ws/agent"):
+        pass
     assert exc_info.value.code == 4401
 
     # 2. Invalid signature rejected with 4403
@@ -73,9 +70,10 @@ def test_ws_rejects_unauthenticated_and_revoked_devices(app_instance):
         method="GET",
         path="/api/v2/ws/agent",
     )
-    with pytest.raises(WebSocketDisconnect) as exc_bad:
-        with client.websocket_connect("/api/v2/ws/agent", headers=bad_headers):
-            pass
+    with pytest.raises(WebSocketDisconnect) as exc_bad, client.websocket_connect(
+        "/api/v2/ws/agent", headers=bad_headers
+    ):
+        pass
     assert exc_bad.value.code == 4403
 
     # 3. Revoked device rejected with 4403 even with valid signature
@@ -86,9 +84,10 @@ def test_ws_rejects_unauthenticated_and_revoked_devices(app_instance):
         method="GET",
         path="/api/v2/ws/agent",
     )
-    with pytest.raises(WebSocketDisconnect) as exc_rev:
-        with client.websocket_connect("/api/v2/ws/agent", headers=rev_headers):
-            pass
+    with pytest.raises(WebSocketDisconnect) as exc_rev, client.websocket_connect(
+        "/api/v2/ws/agent", headers=rev_headers
+    ):
+        pass
     assert exc_rev.value.code == 4403
 
 
@@ -117,7 +116,7 @@ def test_ws_heartbeat_and_end_to_end_task_command_round_trip(app_instance, auth_
         assert ack["type"] == "heartbeat_ack"
 
         devices = client.get("/api/v2/devices").json()["devices"]
-        match = [d for d in devices if d["id"] == dev_id][0]
+        match = next(d for d in devices if d["id"] == dev_id)
         assert match["online"] is True
         assert match["connected_via_ws"] is True
         assert "os" in match["telemetry"]

@@ -9,10 +9,11 @@ os.environ["RUDRA_API_TOKEN"] = "rudra-pytest-token-0123456789abcdef"
 os.environ["RUDRA_REQUIRE_AUTH"] = "true"
 os.environ["RUDRA_LAPTOP_RELAY_MODE"] = "false"
 
-import pytest
-from app.db.database import engine
-from app.db.base import Base
-import app.db.models  # noqa: F401
+import pytest  # noqa: E402
+
+import app.db.models  # noqa: E402, F401
+from app.db.base import Base  # noqa: E402
+from app.db.database import engine  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

@@ -1,11 +1,11 @@
 """Central Safety Policy Engine (Phase 0 / Ticket 05 — Blueprint Section 5)."""
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass
 from enum import Enum
-import os
 from pathlib import Path
-import re
 from typing import Any
 
 from app.core.config import ROOT_DIR, settings
@@ -150,9 +150,7 @@ def is_sensitive_path(path: Path) -> bool:
     name_low = path.name.lower()
     if name_low.endswith(SENSITIVE_FILE_SUFFIXES):
         return True
-    if "secret" in name_low or "credential" in name_low or "password" in name_low:
-        return True
-    return False
+    return "secret" in name_low or "credential" in name_low or "password" in name_low
 
 
 def validate_filesystem_path(raw_path: str) -> tuple[bool, Path | None, str]:
@@ -202,8 +200,10 @@ def validate_shell_command(command: str, *, allow_arbitrary: bool = False) -> tu
 
     return (
         False,
-        f"Command '{cleaned}' is not in the read-only allowlist. "
-        "Unrestricted PowerShell is disabled by policy (RUDRA_ALLOW_ARBITRARY_SHELL=false).",
+        (
+            f"Command '{cleaned}' is not in the read-only allowlist. "
+            "Unrestricted PowerShell is disabled by policy (RUDRA_ALLOW_ARBITRARY_SHELL=false)."
+        ),
     )
 
 

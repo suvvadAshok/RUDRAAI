@@ -1,7 +1,8 @@
 """RUDRA /api/v2/* authenticated API surface (Phase 1 / Tickets 09-12 — Blueprint Sections 6 & 11)."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app.computer_use.controller import computer_use_controller
@@ -265,9 +266,10 @@ def stop_observation_session(session_id: str, request: Request):
             raise HTTPException(status_code=404, detail="Observation session not found.")
         sess.status = "stopped"
         sess.indicator_visible = False
-        sess.stopped_at = datetime.utcnow()
+        sess.stopped_at = datetime.now(timezone.utc).replace(tzinfo=None)
         db.commit()
         db.refresh(sess)
+        stopped_at_val = sess.stopped_at
         out = ObservationSessionResponse(
             id=sess.id,
             device_id=sess.device_id,
@@ -276,7 +278,7 @@ def stop_observation_session(session_id: str, request: Request):
             consent_granted=bool(sess.consent_granted),
             indicator_visible=bool(sess.indicator_visible),
             created_at=sess.created_at.isoformat(),
-            stopped_at=sess.stopped_at.isoformat() if sess.stopped_at else None,
+            stopped_at=stopped_at_val.isoformat() if stopped_at_val is not None else None,
         )
 
     audit_service.record_event(

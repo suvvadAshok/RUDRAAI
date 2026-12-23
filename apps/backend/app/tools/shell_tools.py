@@ -1,6 +1,7 @@
 import os
 import shlex
 import subprocess
+
 from app.safety.policy import validate_shell_command
 from app.tools.registry import tool_registry
 
@@ -36,6 +37,7 @@ def run_command(command: str) -> dict:
         argv = _build_allowlisted_argv(command)
         result = subprocess.run(
             argv,
+            check=False,
             capture_output=True,
             text=True,
             timeout=15,

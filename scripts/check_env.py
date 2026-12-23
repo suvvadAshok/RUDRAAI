@@ -12,9 +12,9 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -142,6 +142,7 @@ def run_environment_checks(*, check_ollama: bool = True, check_app_boot: bool = 
     if check_ollama:
         try:
             import httpx
+
             from app.core.config import settings
 
             resp = httpx.get(f"{settings.OLLAMA_HOST.rstrip('/')}/api/tags", timeout=2.0)

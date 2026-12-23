@@ -1,10 +1,9 @@
 """Approved project registry with strict filesystem root validation (Phase 4 / Ticket 16)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import re
+from dataclasses import dataclass
 
 from app.core.config import ROOT_DIR, settings
 from app.safety.policy import validate_filesystem_path
@@ -40,8 +39,8 @@ class ApprovedProjectRegistry:
         }
         raw = (os.environ.get("RUDRA_APPROVED_PROJECTS") or settings.RUDRA_APPROVED_PROJECTS or "").strip()
         if raw:
-            for entry in re.split(r"[;,]", raw):
-                entry = entry.strip()
+            for raw_entry in re.split(r"[;,]", raw):
+                entry = raw_entry.strip()
                 if "=" not in entry:
                     continue
                 k, v = entry.split("=", 1)

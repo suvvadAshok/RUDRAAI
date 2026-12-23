@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass, field
 import os
 import re
 import time
-from typing import Any
 import uuid
+from dataclasses import dataclass, field
+from typing import Any
 
 SENSITIVE_WINDOW_RE = re.compile(
     r"(1password|bitwarden|keepass|lastpass|keychain|incognito|inprivate|\.env\b|password|bank|credential|secret)",

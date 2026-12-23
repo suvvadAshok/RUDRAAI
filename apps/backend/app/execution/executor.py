@@ -156,7 +156,7 @@ class PolicyCheckedExecutor:
         res = output.get("result")
         if isinstance(res, dict):
             # Never dump raw base64 images into audit summaries
-            safe_keys = [k for k in res.keys() if k != "image_base64"]
+            safe_keys = [k for k in res if k != "image_base64"]
             return redact_secrets(f"Executed '{tool_name}' -> keys={safe_keys[:8]}")
         return redact_secrets(f"Executed '{tool_name}' -> ok")
 

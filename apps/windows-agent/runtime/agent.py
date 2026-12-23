@@ -4,12 +4,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
-from pathlib import Path
 import platform
 import socket
 import sys
 import urllib.parse
+from pathlib import Path
 from typing import Any
 
 import psutil
@@ -18,16 +17,16 @@ AGENT_ROOT = Path(__file__).resolve().parent.parent
 if str(AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(AGENT_ROOT))
 
-from browser.adapter import open_url
-from communication.signing import build_signed_headers
-from desktop.adapter import (
+from browser.adapter import open_url  # noqa: E402
+from communication.signing import build_signed_headers  # noqa: E402
+from desktop.adapter import (  # noqa: E402
     get_active_window,
     get_desktop_session_name,
     observe_desktop_state,
     open_approved_project,
 )
-from filesystem.adapter import read_file_content, search_files
-from system.adapter import (
+from filesystem.adapter import read_file_content, search_files  # noqa: E402
+from system.adapter import (  # noqa: E402
     AGENT_VERSION,
     check_local_http_health,
     get_system_status,

@@ -1,8 +1,8 @@
 """Pure TaskPlanner layer (Phase 1 / Ticket 10). Never executes any tool directly."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.safety.policy import RiskTier, safety_policy_engine

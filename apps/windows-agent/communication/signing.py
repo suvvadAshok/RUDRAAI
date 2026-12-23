@@ -20,7 +20,7 @@ def build_signed_headers(
     ts = timestamp if timestamp is not None else str(int(time.time()))
     nc = nonce if nonce is not None else secrets.token_hex(12)
     body_hash = hashlib.sha256(body or b"").hexdigest()
-    canonical = f"{ts}.{nc}.{method.upper()}.{path}.{body_hash}".encode("utf-8")
+    canonical = f"{ts}.{nc}.{method.upper()}.{path}.{body_hash}".encode()
     sig = hmac.new(device_secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
     return {
         "X-Device-Id": device_id,

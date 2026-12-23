@@ -1,15 +1,19 @@
 """Exact-action bound approval service with expiry & tamper detection (Phase 1 / Ticket 12)."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.db.models.task import ApprovalRecord
 from app.db.session import SessionLocal
 from app.observability.redaction import redact_secrets
 from app.safety.audit import audit_service
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def compute_action_hash(tool_name: str, arguments: dict[str, Any] | None) -> str:
@@ -44,7 +48,7 @@ class ApprovalService:
         ttl_seconds: int = 300,
     ) -> dict[str, Any]:
         target_hash = compute_action_hash(tool_name, arguments)
-        expires_at = datetime.utcnow() + timedelta(seconds=max(5, ttl_seconds))
+        expires_at = _utcnow() + timedelta(seconds=max(5, ttl_seconds))
 
         with SessionLocal() as db:
             rec = ApprovalRecord(
@@ -88,7 +92,7 @@ class ApprovalService:
         if decision not in ("approved", "denied"):
             raise ApprovalError("Decision must be 'approved' or 'denied'.")
 
-        now = datetime.utcnow()
+        now = _utcnow()
         with SessionLocal() as db:
             rec = (
                 db.query(ApprovalRecord)
@@ -148,7 +152,7 @@ class ApprovalService:
         arguments: dict[str, Any],
     ) -> bool:
         expected_hash = compute_action_hash(tool_name, arguments)
-        now = datetime.utcnow()
+        now = _utcnow()
         with SessionLocal() as db:
             rec = (
                 db.query(ApprovalRecord)
@@ -174,7 +178,7 @@ class ApprovalService:
             return [self._serialize(r) for r in rows]
 
     def cancel_pending_for_task(self, task_id: str, caller_id: str) -> int:
-        now = datetime.utcnow()
+        now = _utcnow()
         count = 0
         with SessionLocal() as db:
             rows = (

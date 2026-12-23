@@ -7,7 +7,6 @@ from app.factory import create_app
 from app.services.briefing_service import briefing_service
 from app.services.memory_service import memory_service
 
-
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -43,6 +42,7 @@ def test_check_env_script_passes_without_leaking_secrets():
     script = ROOT_DIR / "scripts" / "check_env.py"
     proc = subprocess.run(
         [sys.executable, str(script), "--json", "--skip-ollama"],
+        check=False,
         cwd=str(ROOT_DIR),
         capture_output=True,
         text=True,
@@ -59,8 +59,8 @@ def test_check_env_script_passes_without_leaking_secrets():
     # Verify secret values from .env (if present) are never emitted
     env_file = ROOT_DIR / ".env"
     if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-            line = line.strip()
+        for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, val = line.split("=", 1)

@@ -5,15 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 AGENT_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = AGENT_ROOT.parent.parent
 if str(AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(AGENT_ROOT))
 
-from runtime.agent import WindowsAgentRuntime
+from runtime.agent import WindowsAgentRuntime  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,

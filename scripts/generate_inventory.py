@@ -12,8 +12,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent

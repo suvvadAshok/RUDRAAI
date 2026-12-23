@@ -1,12 +1,12 @@
 """Phase 4 tests: Controlled Computer-Use MVP, feature flags, accessibility/staleness guards, and v1 flagship workflow."""
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
-from pathlib import Path
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,8 +22,8 @@ WINDOWS_AGENT_DIR = ROOT_DIR / "apps" / "windows-agent"
 if str(WINDOWS_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(WINDOWS_AGENT_DIR))
 
-from communication.signing import build_signed_headers
-from runtime.agent import WindowsAgentRuntime
+from communication.signing import build_signed_headers  # noqa: E402
+from runtime.agent import WindowsAgentRuntime  # noqa: E402
 
 
 @pytest.fixture

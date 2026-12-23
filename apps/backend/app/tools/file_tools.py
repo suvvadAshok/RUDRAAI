@@ -68,7 +68,7 @@ def read_file_content(file_path: str, max_lines: int = 150) -> dict:
 
     safe_lines = max(1, min(int(max_lines), 500))
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(path, encoding="utf-8", errors="ignore") as f:
             lines = []
             for _ in range(safe_lines):
                 line = f.readline()
@@ -82,7 +82,7 @@ def read_file_content(file_path: str, max_lines: int = 150) -> dict:
             "content": "".join(lines),
         }
     except Exception as e:
-        return {"status": "error", "message": f"Failed to read file: {str(e)}"}
+        return {"status": "error", "message": f"Failed to read file: {e!s}"}
 
 
 @tool_registry.register(
@@ -111,4 +111,4 @@ def open_folder(folder_name: str = "Desktop") -> dict:
         subprocess.Popen(["explorer.exe", str(path)])
         return {"status": "success", "message": f"Opened folder '{path}' in Explorer."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to open folder: {str(e)}"}
+        return {"status": "error", "message": f"Failed to open folder: {e!s}"}

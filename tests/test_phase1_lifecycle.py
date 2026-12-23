@@ -1,9 +1,9 @@
 """Phase 1 end-to-end lifecycle tests: planner/decision/executor split, state machine, approvals, retries, cancel & emergency stop."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from pathlib import Path
 import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -127,7 +127,7 @@ def test_expired_approval_is_rejected_and_never_executes(v2_client):
     # Force expiry in DB
     with SessionLocal() as db:
         rec = db.query(ApprovalRecord).filter(ApprovalRecord.id == approval_id).first()
-        rec.expires_at = datetime.utcnow() - timedelta(seconds=10)
+        rec.expires_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=10)
         db.commit()
 
     r_exp = v2_client.post(

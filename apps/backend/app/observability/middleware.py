@@ -1,9 +1,9 @@
 """Correlation ID & structured request observability middleware (Phase 0 / Ticket 07)."""
 from __future__ import annotations
 
-from contextvars import ContextVar
 import time
 import uuid
+from contextvars import ContextVar
 
 from fastapi import Request
 
