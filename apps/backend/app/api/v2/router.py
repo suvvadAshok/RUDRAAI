@@ -135,7 +135,7 @@ def approve_task_step(task_id: str, payload: TaskApproveRequest, request: Reques
 
 
 @router.post("/tasks/{task_id}/cancel", response_model=TaskDetailResponse)
-def cancel_task(task_id: str, payload: TaskCancelRequest | None = None, request: Request = None):
+def cancel_task(task_id: str, request: Request, payload: TaskCancelRequest | None = None):
     reason = payload.reason if payload else "Cancelled by user"
     try:
         return task_orchestrator.cancel_task(task_id, caller_id=_caller(request), reason=reason)
