@@ -4,6 +4,7 @@ from app.db.models.memory import Memory
 from app.db.models.planner import Alarm, ScheduleItem, IdeaNote, LearningTopic, NightTask
 from app.db.models.device import Device
 from app.db.models.memory_v2 import MemoryRecord
+from app.db.models.model_trace import ModelTraceRecord
 from app.db.models.task import (
     ActionEventRecord,
     ApprovalRecord,
@@ -17,6 +18,7 @@ __all__ = [
     "Message",
     "Memory",
     "MemoryRecord",
+    "ModelTraceRecord",
     "Alarm",
     "ScheduleItem",
     "IdeaNote",

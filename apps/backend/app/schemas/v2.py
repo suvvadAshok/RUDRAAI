@@ -389,4 +389,81 @@ class MultimodalProposeResponse(BaseModel):
     task: TaskDetailResponse
 
 
+# --- Phase 7 Model Intelligence Platform & Benchmark Harness (Ticket 20) ---
+
+ModelTaskType = Literal["simple_command", "qa", "summary", "planning", "vision", "embeddings"]
+ModelPrivacyLevel = Literal["private_local_only", "standard", "cloud_allowed"]
+
+
+class ModelSpecView(BaseModel):
+    model_id: str
+    provider: str
+    capabilities: list[str]
+    context_window: int
+    quantisation: str
+    ram_gb_required: float
+    is_local: bool
+    supports_tool_calling: bool
+    licence: str
+    cost_per_1k_tokens: float
+    priority: int
+    enabled: bool
+    provider_available: bool = False
+
+
+class ModelRegistryResponse(BaseModel):
+    count: int
+    cloud_llm_enabled: bool
+    available_ram_gb: float
+    models: list[ModelSpecView]
+
+
+class ModelRouteRequest(BaseModel):
+    messages: list[dict[str, str]] = Field(..., min_length=1)
+    task_type: ModelTaskType = "qa"
+    privacy_level: ModelPrivacyLevel = "private_local_only"
+    max_tokens: int = Field(default=256, ge=1, le=4096)
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    require_tool_calling: bool = False
+    estimated_context_tokens: int = Field(default=512, ge=1, le=128000)
+    prompt_version: str = Field(default="v1", min_length=1, max_length=64)
+    dry_run: bool = False
+
+
+class ModelRouteResponse(BaseModel):
+    dry_run: bool
+    selected_model_id: str
+    selected_provider: str
+    fallback_used: bool
+    route_reason: str
+    candidate_chain: list[str]
+    content: str | None = None
+    latency_ms: float
+    tokens_estimated: int
+    trace_id: str
+
+
+class ModelTraceView(BaseModel):
+    id: str
+    correlation_id: str | None = None
+    task_type: str
+    privacy_level: str
+    selected_model_id: str
+    selected_provider: str
+    prompt_version: str
+    fallback_used: bool
+    success: bool
+    latency_ms: float
+    tokens_estimated: int
+    route_reason: str
+    error_summary: str | None = None
+    created_at: str
+
+
+class ModelTraceListResponse(BaseModel):
+    count: int
+    traces: list[ModelTraceView]
+
+
+
 

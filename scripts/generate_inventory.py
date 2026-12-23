@@ -114,6 +114,10 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v2/voice/interrupt"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Barge-In Cancels Active/Queued TTS", "scope": "voice:control", "risk": "R0"},
     ("POST", "/api/v2/voice/normalize"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Normalizes Telugu-English & Builds Spoken Confirmation", "scope": "voice:read", "risk": "R0"},
     ("POST", "/api/v2/voice/multimodal/propose"): {"caller": "Android / HUD / API", "data": "Personal/Screen", "side_effects": "Consented Screen Understanding -> Dry-Run/Guide Proposal", "scope": "screen:observe", "risk": "R2"},
+    # Phase 7 Model Intelligence Platform & Traces (Ticket 20)
+    ("GET", "/api/v2/models/registry"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Model Registry & Availability", "scope": "models:read", "risk": "R0"},
+    ("POST", "/api/v2/models/route"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Policy-Aware Model Routing & Trace Recording", "scope": "models:invoke", "risk": "R1"},
+    ("GET", "/api/v2/models/traces"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Sanitized Model Routing Traces", "scope": "models:read", "risk": "R0"},
 }
 
 # Explicit tool classification: tool_name -> metadata
