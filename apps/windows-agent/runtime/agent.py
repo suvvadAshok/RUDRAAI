@@ -17,18 +17,29 @@ AGENT_ROOT = Path(__file__).resolve().parent.parent
 if str(AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(AGENT_ROOT))
 
-from browser.adapter import open_url  # noqa: E402
+from browser.adapter import inspect_page, open_url, preview_form_fill  # noqa: E402
 from communication.signing import build_signed_headers  # noqa: E402
 from desktop.adapter import (  # noqa: E402
+    find_accessible_element,
     get_active_window,
     get_desktop_session_name,
     observe_desktop_state,
     open_approved_project,
+    scroll_active_view,
+    type_into_verified_target,
 )
-from filesystem.adapter import read_file_content, search_files  # noqa: E402
+from filesystem.adapter import (  # noqa: E402
+    download_file,
+    list_directory,
+    read_file_content,
+    search_files,
+    upload_file,
+)
 from system.adapter import (  # noqa: E402
     AGENT_VERSION,
     check_local_http_health,
+    close_application_verified,
+    focus_application,
     get_system_status,
     list_running_applications,
     open_application,
@@ -48,15 +59,25 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "get_system_status": get_system_status,
     "list_running_applications": list_running_applications,
     "open_application": open_application,
+    "focus_application": focus_application,
+    "close_application_verified": close_application_verified,
     "run_command": run_allowlisted_command,
     "check_local_http_health": check_local_http_health,
     "search_files": search_files,
+    "list_directory": list_directory,
     "read_file_content": read_file_content,
+    "download_file": download_file,
+    "upload_file": upload_file,
     "open_url": open_url,
+    "inspect_web_page": inspect_page,
+    "fill_web_form": preview_form_fill,
     "get_active_window": get_active_window,
     "observe_desktop_state": observe_desktop_state,
+    "find_accessible_element": find_accessible_element,
     "open_approved_project": open_approved_project,
     "verify_project_health": _verify_project_health_wrapper,
+    "computer_use_type_text": type_into_verified_target,
+    "computer_use_scroll": scroll_active_view,
 }
 
 

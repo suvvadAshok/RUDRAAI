@@ -83,8 +83,10 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
     ("POST", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
     # RUDRA v2 Control Plane (Phase 1 / Tickets 09-12)
+    ("POST", "/api/v2/devices/pairing-challenge"): {"caller": "Admin / HUD / Android", "data": "Credentials/Secret", "side_effects": "Issues One-Time Expiring Pairing Challenge", "scope": "devices:pair", "risk": "R2"},
     ("POST", "/api/v2/devices/pair"): {"caller": "Android / Windows Agent", "data": "Credentials/Secret", "side_effects": "Creates Device Identity", "scope": "devices:pair", "risk": "R2"},
     ("GET", "/api/v2/devices"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only (Sanitized)", "scope": "devices:read", "risk": "R0"},
+    ("POST", "/api/v2/devices/{device_id}/rotate"): {"caller": "Android / HUD / API", "data": "Credentials/Secret", "side_effects": "Rotates Device Signing Secret Immediately", "scope": "devices:rotate", "risk": "R2"},
     ("POST", "/api/v2/devices/{device_id}/revoke"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Revokes Device Access", "scope": "devices:revoke", "risk": "R2"},
     ("POST", "/api/v2/tasks"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Plans & Runs Policy-Checked Task", "scope": "tasks:create", "risk": "R2"},
     ("GET", "/api/v2/tasks/{task_id}"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Read-only Timeline & Audit", "scope": "tasks:read", "risk": "R0"},
@@ -105,6 +107,7 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v2/memory"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Memory Inspection", "scope": "memory:read", "risk": "R0"},
     ("GET", "/api/v2/memory/conflicts"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Uncertain/Conflict Queue", "scope": "memory:read", "risk": "R0"},
     ("GET", "/api/v2/memory/export"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Exports Durable Memories (JSON)", "scope": "memory:read", "risk": "R0"},
+    ("POST", "/api/v2/memory/index-project"): {"caller": "Android / HUD / API", "data": "Workspace/Project", "side_effects": "Indexes Approved Project Docs into Memory v2", "scope": "memory:write", "risk": "R1"},
     ("POST", "/api/v2/memory/search"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Hybrid Retrieval", "scope": "memory:read", "risk": "R0"},
     ("PATCH", "/api/v2/memory/{memory_id}"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Corrects/Verifies Memory Record", "scope": "memory:write", "risk": "R1"},
     ("DELETE", "/api/v2/memory/{memory_id}"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Permanent Memory Deletion", "scope": "memory:delete", "risk": "R2"},
@@ -140,6 +143,7 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v2/ops/diagnostics"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Zero-Secret Production Diagnostics Bundle", "scope": "ops:read", "risk": "R0"},
     ("POST", "/api/v2/ops/crashes"): {"caller": "Backend / Windows Agent / Android / HUD", "data": "System", "side_effects": "Records Secret-Redacted Crash Report", "scope": "ops:write", "risk": "R1"},
     ("GET", "/api/v2/ops/crashes"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Sanitized Crash Reports", "scope": "ops:read", "risk": "R0"},
+    ("GET", "/api/v2/ops/migrations"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Applied Versioned Schema Migrations", "scope": "ops:read", "risk": "R0"},
 }
 
 # Explicit tool classification: tool_name -> metadata
@@ -157,10 +161,15 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "press_hotkey": {"data": "System", "side_effects": "Injects Keyboard Input", "scope": "desktop:input", "risk": "R2"},
     # Filesystem
     "search_files": {"data": "Personal/Files", "side_effects": "Filesystem Walk (Must Scope Roots)", "scope": "files:read", "risk": "R0"},
+    "list_directory": {"data": "Personal/Files", "side_effects": "Read-only Approved Directory Listing", "scope": "files:read", "risk": "R0"},
     "read_file_content": {"data": "Personal/Files", "side_effects": "Reads File Content (Must Scope Roots)", "scope": "files:read", "risk": "R2"},
+    "download_file": {"data": "Personal/Files", "side_effects": "Bounded Base64 File Download with SHA-256", "scope": "files:read", "risk": "R2"},
+    "upload_file": {"data": "Personal/Files", "side_effects": "Bounded Non-Executable File Upload within Approved Roots", "scope": "files:write", "risk": "R2"},
     "open_folder": {"data": "Personal/Files", "side_effects": "Opens Explorer Window", "scope": "files:open", "risk": "R1"},
     # Browser
-    "open_url": {"data": "External", "side_effects": "Opens Browser Tab", "scope": "browser:open", "risk": "R1"},
+    "open_url": {"data": "External", "side_effects": "Opens Domain-Checked Browser Tab", "scope": "browser:open", "risk": "R1"},
+    "inspect_web_page": {"data": "External", "side_effects": "Read-only Domain-Checked Page Inspection & Prompt-Injection Scan", "scope": "browser:read", "risk": "R0"},
+    "fill_web_form": {"data": "External", "side_effects": "Approval-Gated Non-Sensitive Demo Form Submission", "scope": "browser:form", "risk": "R2"},
     "play_youtube_video": {"data": "External", "side_effects": "HTTP Search + Opens Browser", "scope": "browser:open", "risk": "R1"},
     "search_web": {"data": "External", "side_effects": "Opens Browser Search", "scope": "browser:open", "risk": "R1"},
     # Vision / Screen
@@ -212,6 +221,8 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "open_approved_project": {"data": "Workspace/Project", "side_effects": "Verifies/Opens Approved Project Directory", "scope": "computer_use:project", "risk": "R1"},
     "verify_project_health": {"data": "System/Project", "side_effects": "Localhost-Only HTTP Health Probe", "scope": "computer_use:health", "risk": "R0"},
     "computer_use_click_target": {"data": "System/Desktop", "side_effects": "Clicks Verified Accessible/Validated Target", "scope": "computer_use:input", "risk": "R2"},
+    "computer_use_type_text": {"data": "System/Desktop", "side_effects": "Types Bounded Text into Verified Accessible Target", "scope": "computer_use:input", "risk": "R2"},
+    "computer_use_scroll": {"data": "System/Desktop", "side_effects": "Scrolls Freshly Observed Active Desktop View", "scope": "computer_use:input", "risk": "R2"},
 }
 
 

@@ -106,12 +106,26 @@ class RudraApiClient(private val credsProvider: () -> RudraCredentials) {
         }
     }
 
-    suspend fun pairThisPhone(label: String, bootstrapApiToken: String): Result<Pair<String, String>> {
+    suspend fun pairThisPhone(
+        label: String,
+        bootstrapApiToken: String,
+        challengeId: String? = null,
+        pairingCode: String? = null,
+    ): Result<Pair<String, String>> {
         val payload = JSONObject().put("label", label).put("device_type", "android")
+        if (!challengeId.isNullOrBlank() && !pairingCode.isNullOrBlank()) {
+            payload.put("challenge_id", challengeId.trim()).put("pairing_code", pairingCode.trim())
+        }
         return signedRequest("POST", "/api/v2/devices/pair", payload, bootstrapToken = bootstrapApiToken).map { json ->
             val id = json.getJSONObject("device").getString("id")
             val secret = json.getString("device_secret")
             id to secret
+        }
+    }
+
+    suspend fun rotateDeviceCredentials(deviceId: String): Result<String> {
+        return signedRequest("POST", "/api/v2/devices/$deviceId/rotate", JSONObject()).map { json ->
+            json.getString("device_secret")
         }
     }
 

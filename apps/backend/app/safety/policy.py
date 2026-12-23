@@ -77,9 +77,14 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "lock_laptop": ToolPolicySpec(RiskTier.R2, "system:lock", 10),
     "press_hotkey": ToolPolicySpec(RiskTier.R2, "desktop:input", 10),
     "search_files": ToolPolicySpec(RiskTier.R0, "files:read", 15),
+    "list_directory": ToolPolicySpec(RiskTier.R0, "files:read", 15),
     "read_file_content": ToolPolicySpec(RiskTier.R2, "files:read", 15),
+    "download_file": ToolPolicySpec(RiskTier.R2, "files:read", 20),
+    "upload_file": ToolPolicySpec(RiskTier.R2, "files:write", 20),
     "open_folder": ToolPolicySpec(RiskTier.R1, "files:open", 10),
     "open_url": ToolPolicySpec(RiskTier.R1, "browser:open", 10),
+    "inspect_web_page": ToolPolicySpec(RiskTier.R0, "browser:read", 15),
+    "fill_web_form": ToolPolicySpec(RiskTier.R2, "browser:form", 15),
     "play_youtube_video": ToolPolicySpec(RiskTier.R1, "browser:open", 15),
     "search_web": ToolPolicySpec(RiskTier.R1, "browser:open", 10),
     "capture_screen": ToolPolicySpec(RiskTier.R2, "screen:capture", 15),
@@ -122,6 +127,8 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "open_approved_project": ToolPolicySpec(RiskTier.R1, "computer_use:project", 15),
     "verify_project_health": ToolPolicySpec(RiskTier.R0, "computer_use:health", 15),
     "computer_use_click_target": ToolPolicySpec(RiskTier.R2, "computer_use:input", 10),
+    "computer_use_type_text": ToolPolicySpec(RiskTier.R2, "computer_use:input", 10),
+    "computer_use_scroll": ToolPolicySpec(RiskTier.R2, "computer_use:input", 10),
 }
 
 
@@ -289,10 +296,20 @@ class SafetyPolicyEngine:
             return PolicyDecision(allowed=True, risk_tier=RiskTier.R0, scope=spec.permission_scope, reason=reason)
 
         # 4. Filesystem path boundary & sensitive-file protection
-        if tool_name == "read_file_content":
+        if tool_name in ("read_file_content", "download_file"):
             ok, _, reason = validate_filesystem_path(str(args.get("file_path", "")))
             if not ok:
                 return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
+        elif tool_name == "upload_file":
+            ok, _, reason = validate_filesystem_path(str(args.get("target_path", "")))
+            if not ok:
+                return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
+        elif tool_name == "list_directory":
+            dir_path = str(args.get("dir_path", "") or "").strip()
+            if dir_path:
+                ok, _, reason = validate_filesystem_path(dir_path)
+                if not ok:
+                    return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
         elif tool_name == "search_files":
             root_dir = str(args.get("root_dir", "") or "").strip()
             if root_dir:
@@ -308,7 +325,14 @@ class SafetyPolicyEngine:
                     return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
 
         # 4b. Feature flags for Phase 4 Computer-Use subsystem (disabled by default per Blueprint Section 13)
-        if tool_name in ("observe_desktop_state", "open_approved_project", "verify_project_health", "computer_use_click_target"):
+        if tool_name in (
+            "observe_desktop_state",
+            "open_approved_project",
+            "verify_project_health",
+            "computer_use_click_target",
+            "computer_use_type_text",
+            "computer_use_scroll",
+        ):
             from app.computer_use.controller import is_computer_use_enabled, is_drive_mode_enabled
 
             if not is_computer_use_enabled():
@@ -322,13 +346,13 @@ class SafetyPolicyEngine:
                     ),
                     requires_approval=True,
                 )
-            if tool_name == "computer_use_click_target" and not is_drive_mode_enabled():
+            if tool_name in ("computer_use_click_target", "computer_use_type_text", "computer_use_scroll") and not is_drive_mode_enabled():
                 return PolicyDecision(
                     allowed=False,
                     risk_tier=spec.risk_tier,
                     scope=spec.permission_scope,
                     reason=(
-                        "Active UI click input requires bounded Drive mode "
+                        "Active UI input requires bounded Drive mode "
                         "(set COMPUTER_USE_ALLOW_DRIVE=true after safety verification)."
                     ),
                     requires_approval=True,

@@ -7,12 +7,14 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.computer_use.controller import computer_use_controller
 from app.computer_use.projects import approved_project_registry
+from app.db.migrations import list_applied_migrations
 from app.db.models.device import Device
 from app.db.models.task import ObservationSessionRecord
 from app.db.session import SessionLocal
 from app.gateway.device_gateway import device_gateway
 from app.integrations.mcp_bridge import scoped_mcp_client, scoped_mcp_server
 from app.integrations.registry import integration_registry
+from app.memory.project_indexer import project_memory_indexer
 from app.memory.service import memory_v2_service
 from app.models.adapters import InferenceRequest
 from app.models.registry import is_cloud_llm_enabled, model_registry
@@ -48,6 +50,8 @@ from app.schemas.v2 import (
     MCPRpcRequest,
     MCPRpcResponse,
     MCPServerRegisterRequest,
+    MemoryProjectIndexRequest,
+    MemoryProjectIndexResponse,
     MemoryV2CreateRequest,
     MemoryV2ExportResponse,
     MemoryV2ListResponse,
@@ -65,6 +69,8 @@ from app.schemas.v2 import (
     MultimodalProposeResponse,
     ObservationSessionRequest,
     ObservationSessionResponse,
+    PairingChallengeRequest,
+    PairingChallengeResponse,
     PaperOrderRequest,
     PaperOrderResponse,
     PaperPortfolioResponse,
@@ -78,6 +84,8 @@ from app.schemas.v2 import (
     ProjectHealthWorkflowRequest,
     RemoteSessionRequest,
     RemoteSessionResponse,
+    SchemaMigrationListResponse,
+    SchemaMigrationView,
     SpecialistStatusResponse,
     TaskApproveRequest,
     TaskCancelRequest,
@@ -113,10 +121,48 @@ def _caller(request: Request) -> str:
 # Device Pairing, Listing & Revocation
 # ---------------------------------------------------------------------------
 
+@router.post("/devices/pairing-challenge", response_model=PairingChallengeResponse)
+def create_pairing_challenge(payload: PairingChallengeRequest, request: Request):
+    caller = _caller(request)
+    res = device_registry.create_pairing_challenge(
+        label_hint=payload.label_hint,
+        device_type=payload.device_type,
+        ttl_seconds=payload.ttl_seconds,
+    )
+    audit_service.record_event(
+        tool_name="device_pairing_challenge",
+        risk_tier="R2",
+        scope="devices:pair",
+        decision="executed",
+        caller_id=caller,
+        summary=(
+            f"Issued one-time pairing challenge id={res['challenge_id'][:8]} "
+            f"({payload.device_type}, ttl={res['ttl_seconds']}s)"
+        ),
+    )
+    return PairingChallengeResponse(**res)
+
+
 @router.post("/devices/pair", response_model=DevicePairResponse)
 def pair_device(payload: DevicePairRequest, request: Request):
     caller = _caller(request)
-    res = device_registry.register_device(label=payload.label, device_type=payload.device_type)
+    try:
+        res = device_registry.register_device(
+            label=payload.label,
+            device_type=payload.device_type,
+            challenge_id=payload.challenge_id,
+            pairing_code=payload.pairing_code,
+        )
+    except PermissionError as exc:
+        audit_service.record_event(
+            tool_name="device_pair",
+            risk_tier="R2",
+            scope="devices:pair",
+            decision="blocked",
+            caller_id=caller,
+            summary=f"Rejected device pair for '{payload.label}': {exc}",
+        )
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     audit_service.record_event(
         tool_name="device_pair",
         risk_tier="R2",
@@ -140,6 +186,26 @@ def list_devices():
         item["telemetry"] = rt.get("telemetry") or {}
         enriched.append(item)
     return {"count": len(enriched), "devices": enriched}
+
+
+@router.post("/devices/{device_id}/rotate", response_model=DevicePairResponse)
+def rotate_device_credentials(device_id: str, request: Request):
+    caller = _caller(request)
+    try:
+        res = device_registry.rotate_device_secret(device_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_service.record_event(
+        tool_name="device_rotate",
+        risk_tier="R2",
+        scope="devices:rotate",
+        decision="executed",
+        caller_id=caller,
+        summary=f"Rotated credentials for device id={device_id[:8]}",
+    )
+    return res
 
 
 @router.post("/devices/{device_id}/revoke")
@@ -458,6 +524,21 @@ def list_memory_conflicts_v2():
 @router.get("/memory/export", response_model=MemoryV2ExportResponse)
 def export_memories_v2(request: Request):
     return memory_v2_service.export_memories(caller_id=_caller(request))
+
+
+@router.post("/memory/index-project", response_model=MemoryProjectIndexResponse)
+def index_project_into_v2_memory(payload: MemoryProjectIndexRequest, request: Request):
+    try:
+        res = project_memory_indexer.index_approved_project(
+            project_name=payload.project_name,
+            max_files=payload.max_files,
+            caller_id=_caller(request),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return MemoryProjectIndexResponse(**res)
 
 
 @router.post("/memory/search", response_model=MemoryV2SearchResponse)
@@ -842,6 +923,15 @@ def list_sanitized_crashes(limit: int = 25, unresolved_only: bool = False):
     return CrashReportListResponse(
         count=len(rows),
         crashes=[CrashReportView(**row) for row in rows],
+    )
+
+
+@router.get("/ops/migrations", response_model=SchemaMigrationListResponse)
+def get_schema_migrations():
+    rows = list_applied_migrations()
+    return SchemaMigrationListResponse(
+        count=len(rows),
+        migrations=[SchemaMigrationView(**row) for row in rows],
     )
 
 

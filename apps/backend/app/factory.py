@@ -22,8 +22,8 @@ from app.api.v1.voice import router as voice_router
 from app.api.v2.router import router as v2_router
 from app.api.v2.ws_router import ws_router as v2_ws_router
 from app.core.config import settings
-from app.db.base import Base
 from app.db.database import engine
+from app.db.migrations import run_migrations
 from app.exceptions.handlers import register_exception_handlers
 from app.observability.middleware import observability_middleware
 from app.safety.auth import require_auth
@@ -77,7 +77,7 @@ def create_app(
     Unified FastAPI application factory shared by local (`app.main`) and cloud (`hf_space.py`) entrypoints.
     Enforces central authentication on every sensitive router while keeping only liveness probes public.
     """
-    Base.metadata.create_all(bind=engine)
+    run_migrations(engine)
 
     app = FastAPI(
         title=title or settings.APP_NAME,

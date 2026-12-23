@@ -4,8 +4,8 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 106 total (`R0`: 53, `R1`: 27, `R2`: 24, `R3`: 2)
-- **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
+- **HTTP Endpoints:** 110 total (`R0`: 54, `R1`: 28, `R2`: 26, `R3`: 2)
+- **Registered Tools:** 62 total (`R0`: 24, `R1`: 18, `R2`: 15, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -79,7 +79,9 @@
 | `POST` | `/api/v2/computer-use/workflows/project-health` | Android / HUD / API | System/Project | Runs Approved Project Health Workflow | `computer_use:project` | **R1** |
 | `GET` | `/api/v2/devices` | Android / HUD / API | System | Read-only (Sanitized) | `devices:read` | **R0** |
 | `POST` | `/api/v2/devices/pair` | Android / Windows Agent | Credentials/Secret | Creates Device Identity | `devices:pair` | **R2** |
+| `POST` | `/api/v2/devices/pairing-challenge` | Admin / HUD / Android | Credentials/Secret | Issues One-Time Expiring Pairing Challenge | `devices:pair` | **R2** |
 | `POST` | `/api/v2/devices/{device_id}/revoke` | Android / HUD / API | System | Revokes Device Access | `devices:revoke` | **R2** |
+| `POST` | `/api/v2/devices/{device_id}/rotate` | Android / HUD / API | Credentials/Secret | Rotates Device Signing Secret Immediately | `devices:rotate` | **R2** |
 | `POST` | `/api/v2/emergency-stop` | Android / HUD / API | System | Global Kill Switch | `safety:emergency_stop` | **R1** |
 | `POST` | `/api/v2/emergency-stop/reset` | Android / HUD / API | System | Clears Emergency Stop | `safety:emergency_stop` | **R2** |
 | `GET` | `/api/v2/integrations` | Android / HUD / API | System | Read-only Integration & Kill-Switch Status | `integrations:read` | **R0** |
@@ -91,6 +93,7 @@
 | `POST` | `/api/v2/memory` | Android / HUD / API | Personal | Typed Memory Write + Provenance | `memory:write` | **R1** |
 | `GET` | `/api/v2/memory/conflicts` | Android / HUD / API | Personal | Read-only Uncertain/Conflict Queue | `memory:read` | **R0** |
 | `GET` | `/api/v2/memory/export` | Android / HUD / API | Personal | Exports Durable Memories (JSON) | `memory:read` | **R0** |
+| `POST` | `/api/v2/memory/index-project` | Android / HUD / API | Workspace/Project | Indexes Approved Project Docs into Memory v2 | `memory:write` | **R1** |
 | `POST` | `/api/v2/memory/search` | Android / HUD / API | Personal | Read-only Hybrid Retrieval | `memory:read` | **R0** |
 | `DELETE` | `/api/v2/memory/{memory_id}` | Android / HUD / API | Personal | Permanent Memory Deletion | `memory:delete` | **R2** |
 | `PATCH` | `/api/v2/memory/{memory_id}` | Android / HUD / API | Personal | Corrects/Verifies Memory Record | `memory:write` | **R1** |
@@ -102,6 +105,7 @@
 | `GET` | `/api/v2/ops/crashes` | Android / HUD / Ops | System | Read-only Sanitized Crash Reports | `ops:read` | **R0** |
 | `POST` | `/api/v2/ops/crashes` | Backend / Windows Agent / Android / HUD | System | Records Secret-Redacted Crash Report | `ops:write` | **R1** |
 | `GET` | `/api/v2/ops/diagnostics` | Android / HUD / Ops | System | Read-only Zero-Secret Production Diagnostics Bundle | `ops:read` | **R0** |
+| `GET` | `/api/v2/ops/migrations` | Android / HUD / Ops | System | Read-only Applied Versioned Schema Migrations | `ops:read` | **R0** |
 | `POST` | `/api/v2/proactive/evaluate` | Android / HUD / Scheduler | Personal | Generates Grounded Proposal-Only Suggestions | `proactive:evaluate` | **R0** |
 | `GET` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Read-only Proactive Preferences & Quiet Hours | `proactive:read` | **R0** |
 | `PUT` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Updates Opt-In & Quiet Hours Preferences (Audited) | `proactive:write` | **R1** |
@@ -138,12 +142,16 @@
 | `close_application` | System | Terminates Process | `apps:close` | **R2** |
 | `complete_schedule_item` | Personal | DB Write | `organizer:write` | **R1** |
 | `computer_use_click_target` | System/Desktop | Clicks Verified Accessible/Validated Target | `computer_use:input` | **R2** |
+| `computer_use_scroll` | System/Desktop | Scrolls Freshly Observed Active Desktop View | `computer_use:input` | **R2** |
+| `computer_use_type_text` | System/Desktop | Types Bounded Text into Verified Accessible Target | `computer_use:input` | **R2** |
 | `control_android_phone` | Personal/Device | Remote Android Action | `phone:control` | **R2** |
 | `copycat_superinvestor_13f` | External/Market | SEC EDGAR Read | `trader:read` | **R0** |
 | `delete_alarm` | Personal | DB Delete | `organizer:write` | **R1** |
 | `deploy_workspace_to_cloud` | Workspace/Git | Git Commit & Push to Remote/HF | `devpilot:deploy` | **R3** |
 | `discover_top_stocks` | External/Market | External HTTP Read | `trader:read` | **R0** |
+| `download_file` | Personal/Files | Bounded Base64 File Download with SHA-256 | `files:read` | **R2** |
 | `execute_stock_trade` | Personal/Financial | Trade Execution (Must Gate/Disable) | `trader:execute` | **R3** |
+| `fill_web_form` | External | Approval-Gated Non-Sensitive Demo Form Submission | `browser:form` | **R2** |
 | `get_daily_briefing` | Personal | Aggregates Weather/Email/News/System | `briefing:read` | **R0** |
 | `get_health_status` | Personal | Read-only | `wellness:read` | **R0** |
 | `get_inbox_summary` | Personal/Email | IMAP Read + Optional LLM | `email:read` | **R2** |
@@ -154,8 +162,10 @@
 | `get_system_status` | System | Read-only | `system:read` | **R0** |
 | `get_today_schedule` | Personal | Read-only | `organizer:read` | **R0** |
 | `get_user_profile` | Personal | Read-only | `memory:read` | **R0** |
+| `inspect_web_page` | External | Read-only Domain-Checked Page Inspection & Prompt-Injection Scan | `browser:read` | **R0** |
 | `learn_topic_with_buddy` | Personal | DB Write + LLM | `organizer:write` | **R1** |
 | `list_alarms` | Personal | Read-only | `organizer:read` | **R0** |
+| `list_directory` | Personal/Files | Read-only Approved Directory Listing | `files:read` | **R0** |
 | `list_ideas` | Personal | Read-only | `organizer:read` | **R0** |
 | `list_running_applications` | System | Read-only | `apps:read` | **R0** |
 | `lock_laptop` | System | Locks Desktop Session | `system:lock` | **R2** |
@@ -164,7 +174,7 @@
 | `open_application` | System | Launches Desktop App | `apps:open` | **R1** |
 | `open_approved_project` | Workspace/Project | Verifies/Opens Approved Project Directory | `computer_use:project` | **R1** |
 | `open_folder` | Personal/Files | Opens Explorer Window | `files:open` | **R1** |
-| `open_url` | External | Opens Browser Tab | `browser:open` | **R1** |
+| `open_url` | External | Opens Domain-Checked Browser Tab | `browser:open` | **R1** |
 | `play_youtube_video` | External | HTTP Search + Opens Browser | `browser:open` | **R1** |
 | `press_hotkey` | System | Injects Keyboard Input | `desktop:input` | **R2** |
 | `queue_night_shift_task` | Personal | Queues Background LLM Job | `organizer:write` | **R1** |
@@ -181,5 +191,6 @@
 | `size_and_risk_check_portfolio` | External/Market | Proposal Calculation | `trader:read` | **R0** |
 | `speak_aloud` | Personal | Local TTS Audio Output | `voice:speak` | **R1** |
 | `track_congress_pelosi_trades` | External/Market | House Clerk Read | `trader:read` | **R0** |
+| `upload_file` | Personal/Files | Bounded Non-Executable File Upload within Approved Roots | `files:write` | **R2** |
 | `verify_project_health` | System/Project | Localhost-Only HTTP Health Probe | `computer_use:health` | **R0** |
 | `write_or_edit_code_file` | Workspace/Code | Modifies Workspace Files | `devpilot:write` | **R2** |

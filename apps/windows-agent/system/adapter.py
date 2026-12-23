@@ -7,6 +7,7 @@ import re
 import shlex
 import socket
 import subprocess
+import time
 import urllib.parse
 from typing import Any
 
@@ -41,11 +42,12 @@ APPROVED_APPS: dict[str, str] = {
 }
 
 
-def get_system_status() -> dict[str, Any]:
+def get_system_status(redact_identifiers: bool = False) -> dict[str, Any]:
     cpu = psutil.cpu_percent(interval=0.2)
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage("/")
     batt = psutil.sensors_battery()
+    uptime_seconds = max(0, round(time.time() - psutil.boot_time()))
     battery_info: dict[str, Any]
     if batt:
         battery_info = {
@@ -59,7 +61,8 @@ def get_system_status() -> dict[str, Any]:
         "status": "success",
         "agent_version": AGENT_VERSION,
         "os": f"{platform.system()} {platform.release()}",
-        "hostname": socket.gethostname(),
+        "hostname": "<REDACTED_HOST>" if redact_identifiers else socket.gethostname(),
+        "uptime_seconds": uptime_seconds,
         "cpu_usage_percent": cpu,
         "ram_percent": mem.percent,
         "ram_used_gb": round((mem.total - mem.available) / (1024 ** 3), 2),
@@ -152,3 +155,82 @@ def check_local_http_health(url: str = "http://127.0.0.1:8000/api/v1/health") ->
         }
     except Exception as exc:
         return {"status": "error", "url": url, "error": str(exc)}
+
+
+PROTECTED_SYSTEM_PROCESSES: frozenset[str] = frozenset({
+    "system", "smss.exe", "csrss.exe", "wininit.exe", "services.exe",
+    "lsass.exe", "svchost.exe", "explorer.exe", "dwm.exe", "winlogon.exe",
+    "systemd", "init", "sshd",
+})
+
+
+def focus_application(app_name: str = "") -> dict[str, Any]:
+    """Focuses an approved running application (restricted to APPROVED_APPS)."""
+    key = (app_name or "").strip().lower()
+    if key not in APPROVED_APPS:
+        return {"status": "blocked", "error": f"Application '{app_name}' is not in the approved focus allowlist."}
+
+    target_exe = APPROVED_APPS[key].lower()
+    matched_pids: list[int] = []
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            pname = (proc.info.get("name") or "").lower()
+            if pname in (target_exe, f"{target_exe}.exe", key):
+                matched_pids.append(int(proc.info["pid"]))
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+    if not matched_pids:
+        return {"status": "error", "error": f"Approved application '{key}' is not currently running."}
+
+    return {
+        "status": "success",
+        "app": key,
+        "matched_pids": matched_pids[:5],
+        "message": f"Verified running approved application '{key}' (pid={matched_pids[0]}).",
+    }
+
+
+def close_application_verified(
+    pid: int = 0,
+    expected_process_name: str = "",
+    confirmed: bool = False,
+) -> dict[str, Any]:
+    """Closes a single running process ONLY with exact PID + process name verification, allowlist match, and explicit confirmation."""
+    if not confirmed:
+        return {
+            "status": "approval_required",
+            "error": "Closing a running process requires explicit confirmation with exact PID and process name.",
+        }
+    if int(pid) <= 4:
+        return {"status": "blocked", "error": "Refused to terminate system/kernel PID."}
+
+    clean_expected = (expected_process_name or "").strip().lower()
+    if not clean_expected:
+        return {"status": "blocked", "error": "expected_process_name is required for exact process identity verification."}
+    if clean_expected in PROTECTED_SYSTEM_PROCESSES or f"{clean_expected}.exe" in PROTECTED_SYSTEM_PROCESSES:
+        return {"status": "blocked", "error": f"Refused to terminate protected system process '{expected_process_name}'."}
+
+    allowed_names = {v.lower() for v in APPROVED_APPS.values()} | {f"{v.lower()}.exe" for v in APPROVED_APPS.values()} | set(APPROVED_APPS.keys())
+    if clean_expected not in allowed_names:
+        return {"status": "blocked", "error": f"Process '{expected_process_name}' is not in the approved user-app allowlist."}
+
+    try:
+        proc = psutil.Process(int(pid))
+        actual_name = (proc.name() or "").lower()
+        if actual_name != clean_expected and actual_name != f"{clean_expected}.exe":
+            return {
+                "status": "blocked",
+                "error": f"Exact process identity mismatch for PID {pid}: expected '{clean_expected}', found '{actual_name}'.",
+            }
+        proc.terminate()
+        return {
+            "status": "success",
+            "pid": int(pid),
+            "process_name": actual_name,
+            "message": f"Terminated verified process '{actual_name}' (pid={pid}).",
+        }
+    except psutil.NoSuchProcess:
+        return {"status": "error", "error": f"Process PID {pid} no longer exists."}
+    except psutil.AccessDenied:
+        return {"status": "error", "error": f"Access denied terminating PID {pid}."}
