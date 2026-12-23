@@ -340,6 +340,18 @@ class MemoryV2ExportResponse(BaseModel):
     items: list[MemoryV2RecordView]
 
 
+class MemoryProjectIndexRequest(BaseModel):
+    project_name: str = Field(default="rudra", min_length=1, max_length=60)
+    max_files: int = Field(default=12, ge=1, le=30)
+
+
+class MemoryProjectIndexResponse(BaseModel):
+    project: str
+    path: str
+    indexed_count: int
+    files: list[str]
+
+
 # --- Phase 6 Voice & Multimodal (Ticket 19) ---
 
 VoiceMode = Literal["push_to_talk", "wake_word", "text_only"]

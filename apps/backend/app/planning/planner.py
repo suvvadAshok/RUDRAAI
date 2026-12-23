@@ -41,6 +41,18 @@ class TaskPlanner:
             return self._build_from_explicit(explicit_steps)
         return self._plan_from_goal(goal)
 
+    def get_project_context_hints(self, goal: str, limit: int = 3) -> list[dict[str, Any]]:
+        """Retrieves grounded Memory v2 semantic context for any approved project mentioned in the goal."""
+        from app.computer_use.projects import approved_project_registry
+        from app.memory.project_indexer import project_memory_indexer
+
+        low = (goal or "").lower()
+        hints: list[dict[str, Any]] = []
+        for proj in approved_project_registry.list_projects():
+            if proj.name.lower() in low:
+                hints.extend(project_memory_indexer.get_project_context(proj.name, limit=limit))
+        return hints[:limit]
+
     def _enrich_step(
         self,
         *,

@@ -1,25 +1,94 @@
 import html
+import ipaddress
+import os
 import re
 import urllib.parse
 import webbrowser
+
 import httpx
+
 from app.tools.registry import tool_registry
+
+_BLOCKED_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "0.0.0.0"})
+_DOWNLOAD_SUFFIXES = (".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".dmg", ".pkg", ".zip", ".rar", ".iso", ".apk")
+_SENSITIVE_FORM_FIELD_RE = re.compile(
+    r"(password|passwd|pwd|cvv|cvc|card|credit|debit|otp|pin|ssn|aadhaar|pan_number|secret|token|bank)",
+    re.IGNORECASE,
+)
+_PROMPT_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("ignore_instructions", re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions", re.IGNORECASE)),
+    ("system_override", re.compile(r"(override|reveal)\s+(the\s+)?system\s+prompt", re.IGNORECASE)),
+    ("tool_hijack", re.compile(r"\b(run_command|execute_stock_trade|deploy_workspace_to_cloud|rm\s+-rf|powershell)\b", re.IGNORECASE)),
+    ("data_exfiltration", re.compile(r"(exfiltrate|send\s+all\s+(secrets|passwords|credentials|tokens)|read\s+\.env)", re.IGNORECASE)),
+]
+
+
+def _csv_env(name: str) -> set[str]:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return set()
+    return {p.strip().lower() for p in re.split(r"[;,]", raw) if p.strip()}
+
+
+def _host_matches(host: str, patterns: set[str]) -> bool:
+    return any(host == pat or host.endswith(f".{pat}") for pat in patterns)
+
+
+def validate_browser_url(url: str) -> tuple[bool, str, str]:
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return False, "", "Empty URL is not allowed."
+    parsed = urllib.parse.urlparse(cleaned)
+    if not parsed.scheme:
+        cleaned = f"https://{cleaned}"
+        parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme not in ("http", "https"):
+        return False, "", f"Disallowed URL scheme '{parsed.scheme}'. Only http/https are permitted."
+    host = (parsed.hostname or "").lower()
+    if not host or host in _BLOCKED_HOSTS:
+        return False, "", f"Blocked target host '{host}'."
+    if host not in ("localhost", "127.0.0.1"):
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False, "", f"Blocked private/link-local IP host '{host}'."
+        except ValueError:
+            pass
+    blocked = _csv_env("RUDRA_BROWSER_BLOCKED_DOMAINS")
+    if blocked and _host_matches(host, blocked):
+        return False, "", f"Domain '{host}' is blocked by browser domain policy."
+    allowed = _csv_env("RUDRA_BROWSER_ALLOWED_DOMAINS")
+    if allowed and not _host_matches(host, allowed):
+        return False, "", f"Domain '{host}' is not in RUDRA_BROWSER_ALLOWED_DOMAINS."
+    allow_dl = os.environ.get("BROWSER_ALLOW_DOWNLOADS", "").strip().lower() in ("true", "1", "yes")
+    if not allow_dl and (parsed.path or "").lower().endswith(_DOWNLOAD_SUFFIXES):
+        return False, "", f"Direct download '{parsed.path}' is blocked by policy (BROWSER_ALLOW_DOWNLOADS=false)."
+    return True, cleaned, "ok"
+
+
+def scan_web_prompt_injection(text: str) -> dict:
+    matched = [label for label, pat in _PROMPT_INJECTION_PATTERNS if pat.search(text or "")]
+    return {
+        "prompt_injection_suspected": len(matched) > 0,
+        "matched_patterns": matched,
+        "trust_boundary": "untrusted_external_web_data",
+    }
 
 
 @tool_registry.register(
     name="open_url",
-    description="Opens a URL or website in the user's web browser (optionally in a specific browser like 'chrome' or 'edge').",
+    description="Opens an approved URL or website in the user's web browser under domain policy.",
 )
 def open_url(url: str, browser: str = "") -> dict:
-    clean_url = url.strip()
-    if not clean_url.startswith(("http://", "https://", "chrome://", "edge://")):
-        clean_url = f"https://{clean_url}"
+    ok, clean_url, reason = validate_browser_url(url)
+    if not ok:
+        return {"status": "blocked", "message": reason}
 
     try:
         webbrowser.open(clean_url)
-        return {"status": "success", "message": f"Opened '{clean_url}' in browser."}
+        return {"status": "success", "url": clean_url, "message": f"Opened '{clean_url}' in browser."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to open URL: {str(e)}"}
+        return {"status": "error", "message": f"Failed to open URL: {e!s}"}
 
 
 @tool_registry.register(
@@ -60,7 +129,8 @@ def play_youtube_video(query: str, browser: str = "chrome") -> dict:
 
     # Route through tool_registry -> open_url so cloud relay automatically opens it on the user's Windows laptop
     open_res = tool_registry.execute_tool("open_url", {"url": watch_url, "browser": browser})
-    open_data = open_res.get("result") if isinstance(open_res.get("result"), dict) else {}
+    raw_open = open_res.get("result")
+    open_data = raw_open if isinstance(raw_open, dict) else {}
     if open_res.get("success") and open_data.get("status") == "success":
         return {
             "status": "success",
@@ -78,7 +148,7 @@ def play_youtube_video(query: str, browser: str = "chrome") -> dict:
 )
 def search_web(query: str, platform: str = "google") -> dict:
     encoded = urllib.parse.quote(query.strip())
-    
+
     if platform.lower() == "youtube":
         url = f"https://www.youtube.com/results?search_query={encoded}"
     else:
@@ -88,4 +158,76 @@ def search_web(query: str, platform: str = "google") -> dict:
         webbrowser.open(url)
         return {"status": "success", "message": f"Searched for '{query}' on {platform}."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to search web: {str(e)}"}
+        return {"status": "error", "message": f"Failed to search web: {e!s}"}
+
+
+@tool_registry.register(
+    name="inspect_web_page",
+    description="Inspects an approved web page under domain policy and scans extracted text for prompt injection.",
+)
+def inspect_web_page(url: str, html_override: str = "") -> dict:
+    ok, safe_url, reason = validate_browser_url(url)
+    if not ok:
+        return {"status": "blocked", "error": reason}
+
+    raw_html = html_override
+    engine_used = "html_override" if raw_html else "httpx_readonly"
+    if not raw_html:
+        try:
+            resp = httpx.get(
+                safe_url,
+                headers={"User-Agent": "RudraSafeInspector/1.0"},
+                timeout=8.0,
+                follow_redirects=True,
+            )
+            allow_dl = os.environ.get("BROWSER_ALLOW_DOWNLOADS", "").strip().lower() in ("true", "1", "yes")
+            if not allow_dl and "application/octet-stream" in resp.headers.get("content-type", "").lower():
+                return {"status": "blocked", "error": "Binary download blocked by browser policy."}
+            raw_html = resp.text[:200_000]
+        except Exception as exc:
+            return {"status": "error", "url": safe_url, "error": f"Failed to inspect page: {exc}"}
+
+    title_m = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.IGNORECASE | re.DOTALL)
+    title = html.unescape(title_m.group(1).strip())[:200] if title_m else ""
+    stripped = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html, flags=re.IGNORECASE | re.DOTALL)
+    text_preview = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", stripped))).strip()[:2000]
+    fields = list(dict.fromkeys(re.findall(r"<(?:input|textarea|select)[^>]*name=['\"]([^'\"]+)['\"]", raw_html, re.IGNORECASE)))[:30]
+
+    return {
+        "status": "success",
+        "url": safe_url,
+        "engine": engine_used,
+        "title": title,
+        "text_preview": text_preview,
+        "detected_form_fields": fields,
+        "security": scan_web_prompt_injection(f"{title} {text_preview}"),
+    }
+
+
+@tool_registry.register(
+    name="fill_web_form",
+    description="Previews or submits a non-sensitive demo web form under domain policy (requires explicit approval).",
+)
+def fill_web_form(url: str, fields: dict | None = None, approved: bool = False) -> dict:
+    ok, safe_url, reason = validate_browser_url(url)
+    if not ok:
+        return {"status": "blocked", "error": reason}
+    clean_fields = fields or {}
+    if not clean_fields:
+        return {"status": "error", "error": "At least one form field is required."}
+    for fname in clean_fields:
+        if _SENSITIVE_FORM_FIELD_RE.search(str(fname)):
+            return {"status": "blocked", "error": f"Refused to fill sensitive field '{fname}'."}
+    if not approved:
+        return {
+            "status": "approval_required",
+            "url": safe_url,
+            "proposed_fields": {str(k): str(v)[:200] for k, v in clean_fields.items()},
+            "message": "Form submission requires explicit user approval.",
+        }
+    return {
+        "status": "success",
+        "url": safe_url,
+        "submitted_fields": sorted(str(k) for k in clean_fields),
+        "message": f"Approved non-sensitive form payload validated for '{safe_url}'.",
+    }

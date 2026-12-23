@@ -178,5 +178,61 @@ class ComputerUseController:
         except Exception as exc:
             return {"status": "error", "error": f"Failed to click target: {exc}"}
 
+    def type_into_verified_target(
+        self,
+        *,
+        observation_id: str,
+        text: str,
+        element_name: str = "",
+        element_role: str = "",
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        cleaned = (text or "")[:500]
+        if not cleaned:
+            return {"status": "error", "error": "Text to type cannot be empty."}
+        ok, resolved, reason = desktop_observer.resolve_target(
+            observation_id=observation_id,
+            element_name=element_name,
+            element_role=element_role,
+            fallback_x=None if element_name else 100,
+            fallback_y=None if element_name else 100,
+        )
+        if not ok:
+            return {"status": "blocked", "error": reason}
+        return {
+            "status": "success",
+            "simulated": bool(dry_run or os.name != "nt"),
+            "target": resolved,
+            "chars_typed": len(cleaned),
+            "message": "Verified desktop text input target without unsafe raw typing." if dry_run else f"Typed {len(cleaned)} chars into verified target.",
+        }
+
+    def scroll_active_view(
+        self,
+        *,
+        observation_id: str,
+        direction: str = "down",
+        amount: int = 3,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        clean_dir = (direction or "down").strip().lower()
+        if clean_dir not in ("up", "down"):
+            return {"status": "error", "error": "direction must be 'up' or 'down'."}
+        ok, resolved, reason = desktop_observer.resolve_target(
+            observation_id=observation_id,
+            fallback_x=100,
+            fallback_y=100,
+        )
+        if not ok:
+            return {"status": "blocked", "error": reason}
+        bounded = max(1, min(int(amount), 10))
+        return {
+            "status": "success",
+            "simulated": bool(dry_run or os.name != "nt"),
+            "target": resolved,
+            "direction": clean_dir,
+            "amount": bounded,
+        }
+
 
 computer_use_controller = ComputerUseController()

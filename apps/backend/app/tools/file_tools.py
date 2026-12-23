@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -6,6 +8,8 @@ from app.safety.policy import get_approved_roots, is_sensitive_path, validate_fi
 from app.tools.registry import tool_registry
 
 MAX_READ_BYTES = 512 * 1024  # 512 KB cap for read_file_content
+MAX_TRANSFER_BYTES = 1024 * 1024  # 1 MB cap for scoped file download/upload
+BLOCKED_UPLOAD_SUFFIXES = (".exe", ".bat", ".cmd", ".ps1", ".vbs", ".msi", ".dll", ".sh", ".scr")
 
 
 @tool_registry.register(
@@ -112,3 +116,98 @@ def open_folder(folder_name: str = "Desktop") -> dict:
         return {"status": "success", "message": f"Opened folder '{path}' in Explorer."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to open folder: {e!s}"}
+
+
+@tool_registry.register(
+    name="list_directory",
+    description="Lists non-sensitive files and folders inside an approved directory.",
+)
+def list_directory(dir_path: str = "", limit: int = 50) -> dict:
+    target = (dir_path or "").strip()
+    if not target:
+        roots = get_approved_roots()
+        target = str(roots[0]) if roots else str(Path.cwd())
+    ok, path, reason = validate_filesystem_path(target)
+    if not ok or path is None:
+        return {"status": "blocked", "error": reason, "count": 0, "entries": []}
+    if not path.exists() or not path.is_dir():
+        return {"status": "error", "error": f"Directory not found: {target}", "count": 0, "entries": []}
+
+    cap = max(1, min(int(limit), 200))
+    entries = []
+    for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if is_sensitive_path(child):
+            continue
+        entries.append(
+            {
+                "name": child.name,
+                "kind": "dir" if child.is_dir() else "file",
+                "size_bytes": child.stat().st_size if child.is_file() else 0,
+            }
+        )
+        if len(entries) >= cap:
+            break
+    return {"status": "success", "dir_path": str(path), "count": len(entries), "entries": entries}
+
+
+@tool_registry.register(
+    name="download_file",
+    description="Downloads a non-sensitive file within approved roots (max 1 MB) as base64 with SHA-256 checksum.",
+)
+def download_file(file_path: str) -> dict:
+    ok, path, reason = validate_filesystem_path(file_path)
+    if not ok or path is None:
+        return {"status": "blocked", "error": reason}
+    if not path.exists() or not path.is_file():
+        return {"status": "error", "error": f"File not found: {file_path}"}
+    if path.stat().st_size > MAX_TRANSFER_BYTES:
+        return {"status": "blocked", "error": f"File exceeds max transfer size ({MAX_TRANSFER_BYTES // 1024} KB)."}
+
+    data = path.read_bytes()
+    return {
+        "status": "success",
+        "file_path": str(path),
+        "size_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "content_base64": base64.b64encode(data).decode("ascii"),
+    }
+
+
+@tool_registry.register(
+    name="upload_file",
+    description="Uploads a non-executable file (max 1 MB) into an approved root with optional SHA-256 verification.",
+)
+def upload_file(
+    target_path: str,
+    content_base64: str,
+    expected_sha256: str = "",
+    overwrite: bool = False,
+) -> dict:
+    ok, path, reason = validate_filesystem_path(target_path)
+    if not ok or path is None:
+        return {"status": "blocked", "error": reason}
+    if path.name.lower().endswith(BLOCKED_UPLOAD_SUFFIXES):
+        return {"status": "blocked", "error": f"Uploading executable/script file '{path.name}' is blocked by policy."}
+    if path.exists() and not overwrite:
+        return {"status": "blocked", "error": f"Target file '{path.name}' already exists (set overwrite=true)."}
+
+    try:
+        raw = base64.b64decode(content_base64.encode("ascii"), validate=True)
+    except Exception as exc:
+        return {"status": "error", "error": f"Invalid base64 payload: {exc}"}
+
+    if len(raw) > MAX_TRANSFER_BYTES:
+        return {"status": "blocked", "error": f"Upload exceeds max transfer size ({MAX_TRANSFER_BYTES // 1024} KB)."}
+
+    actual_sha = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 and actual_sha.lower() != expected_sha256.strip().lower():
+        return {"status": "error", "error": "SHA-256 integrity mismatch; upload aborted."}
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return {
+        "status": "success",
+        "file_path": str(path),
+        "size_bytes": len(raw),
+        "sha256": actual_sha,
+    }

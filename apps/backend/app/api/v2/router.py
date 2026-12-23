@@ -14,6 +14,7 @@ from app.db.session import SessionLocal
 from app.gateway.device_gateway import device_gateway
 from app.integrations.mcp_bridge import scoped_mcp_client, scoped_mcp_server
 from app.integrations.registry import integration_registry
+from app.memory.project_indexer import project_memory_indexer
 from app.memory.service import memory_v2_service
 from app.models.adapters import InferenceRequest
 from app.models.registry import is_cloud_llm_enabled, model_registry
@@ -49,6 +50,8 @@ from app.schemas.v2 import (
     MCPRpcRequest,
     MCPRpcResponse,
     MCPServerRegisterRequest,
+    MemoryProjectIndexRequest,
+    MemoryProjectIndexResponse,
     MemoryV2CreateRequest,
     MemoryV2ExportResponse,
     MemoryV2ListResponse,
@@ -521,6 +524,21 @@ def list_memory_conflicts_v2():
 @router.get("/memory/export", response_model=MemoryV2ExportResponse)
 def export_memories_v2(request: Request):
     return memory_v2_service.export_memories(caller_id=_caller(request))
+
+
+@router.post("/memory/index-project", response_model=MemoryProjectIndexResponse)
+def index_project_into_v2_memory(payload: MemoryProjectIndexRequest, request: Request):
+    try:
+        res = project_memory_indexer.index_approved_project(
+            project_name=payload.project_name,
+            max_files=payload.max_files,
+            caller_id=_caller(request),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return MemoryProjectIndexResponse(**res)
 
 
 @router.post("/memory/search", response_model=MemoryV2SearchResponse)

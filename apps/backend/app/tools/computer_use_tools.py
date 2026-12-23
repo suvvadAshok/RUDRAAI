@@ -55,3 +55,41 @@ def computer_use_click_target(
         fallback_y=fallback_y,
         dry_run=dry_run,
     )
+
+
+@tool_registry.register(
+    name="computer_use_type_text",
+    description="Types bounded text into a freshly observed, accessibility-verified non-sensitive desktop target.",
+)
+def computer_use_type_text(
+    observation_id: str,
+    text: str,
+    element_name: str = "",
+    element_role: str = "",
+    dry_run: bool = True,
+) -> dict:
+    return computer_use_controller.type_into_verified_target(
+        observation_id=observation_id,
+        text=text,
+        element_name=element_name,
+        element_role=element_role,
+        dry_run=dry_run,
+    )
+
+
+@tool_registry.register(
+    name="computer_use_scroll",
+    description="Scrolls up or down in a freshly observed non-sensitive active desktop view.",
+)
+def computer_use_scroll(
+    observation_id: str,
+    direction: str = "down",
+    amount: int = 3,
+    dry_run: bool = True,
+) -> dict:
+    return computer_use_controller.scroll_active_view(
+        observation_id=observation_id,
+        direction=direction,
+        amount=amount,
+        dry_run=dry_run,
+    )
