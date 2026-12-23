@@ -17,7 +17,7 @@ AGENT_ROOT = Path(__file__).resolve().parent.parent
 if str(AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(AGENT_ROOT))
 
-from browser.adapter import inspect_page, open_url, preview_form_fill  # noqa: E402
+from browser.adapter import inspect_page, open_url, preview_form_fill, search_web  # noqa: E402
 from communication.signing import build_signed_headers  # noqa: E402
 from desktop.adapter import (  # noqa: E402
     find_accessible_element,
@@ -31,6 +31,7 @@ from desktop.adapter import (  # noqa: E402
 from filesystem.adapter import (  # noqa: E402
     download_file,
     list_directory,
+    open_folder,
     read_file_content,
     search_files,
     upload_file,
@@ -42,8 +43,12 @@ from system.adapter import (  # noqa: E402
     focus_application,
     get_system_status,
     list_running_applications,
+    lock_laptop,
+    media_control,
     open_application,
     run_allowlisted_command,
+    set_screen_brightness,
+    set_system_volume,
 )
 
 log = logging.getLogger("rudra-windows-agent")
@@ -61,6 +66,10 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "open_application": open_application,
     "focus_application": focus_application,
     "close_application_verified": close_application_verified,
+    "set_system_volume": set_system_volume,
+    "media_control": media_control,
+    "set_screen_brightness": set_screen_brightness,
+    "lock_laptop": lock_laptop,
     "run_command": run_allowlisted_command,
     "check_local_http_health": check_local_http_health,
     "search_files": search_files,
@@ -68,7 +77,9 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "read_file_content": read_file_content,
     "download_file": download_file,
     "upload_file": upload_file,
+    "open_folder": open_folder,
     "open_url": open_url,
+    "search_web": search_web,
     "inspect_web_page": inspect_page,
     "fill_web_form": preview_form_fill,
     "get_active_window": get_active_window,

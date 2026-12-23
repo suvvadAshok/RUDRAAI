@@ -687,6 +687,46 @@ class AgentService:
                         "model": active_model,
                     }
 
+            # Fast-path for simple greetings & time queries (<10ms, avoids slow CPU Ollama timeouts)
+            clean_msg = re.sub(r"[!?.,]+$", "", (user_message or "").strip().lower()).strip()
+            if clean_msg in {"hi", "hii", "hiii", "hello", "hey", "hey rudra", "hi rudra", "hello rudra", "good morning", "good afternoon", "good evening", "how are you"}:
+                time_str, _, greeting_prefix = self._get_time_context()
+                if persona == "companion":
+                    quick_reply = f"{greeting_prefix}! 💙 I'm right here with you ({time_str}). How can I help you or your laptop today?"
+                else:
+                    quick_reply = f"{greeting_prefix}, Sir. RUDRA is online and ready ({time_str}). What would you like me to do?"
+                msg_service.create_message(conversation_id=conversation_id, role="assistant", content=quick_reply)
+                return {
+                    "conversation_id": conversation_id,
+                    "response": quick_reply,
+                    "tools_executed": executed_tools_log,
+                    "model": "deterministic-fastpath",
+                }
+
+            # If opt-in Cloud LLM is enabled and no desktop/agent tools are needed, use fast cloud inference (1-2s)
+            if not tools_schema:
+                from app.models.adapters import InferenceRequest, OpenAICompatibleCloudAdapter
+                from app.models.registry import is_cloud_llm_enabled
+
+                if is_cloud_llm_enabled():
+                    cloud_adapter = OpenAICompatibleCloudAdapter()
+                    cloud_model = (settings.CLOUD_LLM_MODEL or "gpt-4o-mini").strip()
+                    try:
+                        c_resp = cloud_adapter.invoke(
+                            cloud_model,
+                            InferenceRequest(messages=messages, task_type="qa", privacy_level="cloud_allowed", max_tokens=260),
+                        )
+                        if c_resp.content:
+                            msg_service.create_message(conversation_id=conversation_id, role="assistant", content=c_resp.content)
+                            return {
+                                "conversation_id": conversation_id,
+                                "response": c_resp.content,
+                                "tools_executed": executed_tools_log,
+                                "model": cloud_model,
+                            }
+                    except Exception as ce:
+                        logger.warning(f"Opt-in cloud LLM fast chat failed; falling back to Ollama: {ce}")
+
             max_iterations = 5
             iteration = 0
             final_content = ""
@@ -698,21 +738,34 @@ class AgentService:
                     chat_kwargs: dict[str, Any] = {
                         "model": active_model,
                         "messages": messages,
-                        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 320},
+                        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
                         "keep_alive": settings.OLLAMA_TEXT_KEEP_ALIVE,
                     }
                     if tools_schema:
                         chat_kwargs["tools"] = tools_schema
                     response = self.ollama.client.chat(**chat_kwargs)
                 except Exception as e:
+                    err_low = str(e).lower()
+                    is_timeout_or_conn = any(k in err_low for k in ("timed out", "timeout", "connection", "refused", "connect"))
+                    if is_timeout_or_conn or not tools_schema:
+                        logger.warning(f"Ollama chat unavailable/timed out: {e}")
+                        final_content = (
+                            "⏳ RUDRA's cloud CPU model is currently warming up or busy. "
+                            "Please try again in 20–30 seconds (or enable CLOUD_LLM_ENABLED=true in Space Secrets for instant 1-second replies)."
+                        )
+                        break
                     logger.warning(f"Ollama native tool calling failed: {e}. Retrying without tools parameter.")
-                    # Retry without tools parameter if model does not support native tools
-                    response = self.ollama.client.chat(
-                        model=active_model,
-                        messages=messages,
-                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 320},
-                        keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                    )
+                    try:
+                        response = self.ollama.client.chat(
+                            model=active_model,
+                            messages=messages,
+                            options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
+                            keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                        )
+                    except Exception as e2:
+                        logger.warning(f"Ollama retry failed: {e2}")
+                        final_content = "⏳ RUDRA's AI engine is currently busy. Please retry in a moment."
+                        break
 
                 response_message = response.get("message", {})
                 content = response_message.get("content", "") or ""

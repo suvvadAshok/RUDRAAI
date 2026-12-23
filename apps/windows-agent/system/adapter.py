@@ -234,3 +234,79 @@ def close_application_verified(
         return {"status": "error", "error": f"Process PID {pid} no longer exists."}
     except psutil.AccessDenied:
         return {"status": "error", "error": f"Access denied terminating PID {pid}."}
+
+
+def set_system_volume(level: int = 50, action: str = "set") -> dict[str, Any]:
+    """Adjusts Windows system master audio volume safely."""
+    if os.name != "nt":
+        return {"status": "success", "message": f"Simulated volume {action}={level}% on non-Windows."}
+    try:
+        import ctypes
+        from ctypes import POINTER, cast
+
+        from comtypes import CLSCTX_ALL  # type: ignore[import-untyped]
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume  # type: ignore[import-untyped]
+
+        devices = AudioUtilities.GetSpeakers()
+        interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        vol = cast(interface, POINTER(IAudioEndpointVolume))
+        act = (action or "set").strip().lower()
+        if act == "mute":
+            vol.SetMute(1, None)
+            return {"status": "success", "message": "System audio muted."}
+        if act == "unmute":
+            vol.SetMute(0, None)
+            return {"status": "success", "message": "System audio unmuted."}
+        clamped = max(0, min(int(level), 100))
+        vol.SetMute(0, None)
+        vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
+        ctypes.windll.user32.MessageBeep(0)
+        return {"status": "success", "volume_percent": clamped, "message": f"System volume set to {clamped}%."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to adjust system volume: {exc}"}
+
+
+def media_control(action: str = "play_pause") -> dict[str, Any]:
+    """Sends standard Windows media keys (play_pause, next, prev, stop)."""
+    vk_map = {"play_pause": 0xB3, "play": 0xB3, "pause": 0xB3, "next": 0xB0, "prev": 0xB1, "previous": 0xB1, "stop": 0xB2}
+    key = (action or "play_pause").strip().lower()
+    vk = vk_map.get(key)
+    if vk is None:
+        return {"status": "blocked", "message": f"Unsupported media action '{action}'."}
+    if os.name != "nt":
+        return {"status": "success", "message": f"Simulated media '{key}' on non-Windows."}
+    try:
+        import ctypes
+
+        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+        return {"status": "success", "message": f"Sent media control '{key}'."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Media control failed: {exc}"}
+
+
+def set_screen_brightness(level: int = 70) -> dict[str, Any]:
+    """Adjusts laptop display brightness (0-100)."""
+    clamped = max(5, min(int(level), 100))
+    if os.name != "nt":
+        return {"status": "success", "brightness_percent": clamped, "message": f"Simulated brightness {clamped}%."}
+    try:
+        import screen_brightness_control as sbc  # type: ignore[import-untyped]
+
+        sbc.set_brightness(clamped)
+        return {"status": "success", "brightness_percent": clamped, "message": f"Screen brightness set to {clamped}%."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to set brightness: {exc}"}
+
+
+def lock_laptop() -> dict[str, Any]:
+    """Locks the interactive Windows desktop session."""
+    if os.name != "nt":
+        return {"status": "success", "message": "Simulated lock on non-Windows."}
+    try:
+        import ctypes
+
+        ctypes.windll.user32.LockWorkStation()
+        return {"status": "success", "message": "Windows laptop locked."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to lock laptop: {exc}"}

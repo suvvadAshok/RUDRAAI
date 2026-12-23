@@ -226,3 +226,23 @@ def test_android_companion_scaffold_exists_with_no_hardcoded_secrets():
         text = path.read_text(encoding="utf-8")
         assert "hf_" not in text
         assert "AAEndVZ" not in text
+
+
+def test_windows_agent_allowlists_search_web_and_core_laptop_controls():
+    from runtime.agent import ALLOWLISTED_TOOL_DISPATCH
+
+    for expected_tool in (
+        "search_web",
+        "open_url",
+        "open_folder",
+        "list_directory",
+        "download_file",
+        "upload_file",
+        "set_system_volume",
+        "media_control",
+        "set_screen_brightness",
+        "lock_laptop",
+        "get_system_status",
+        "list_running_applications",
+    ):
+        assert expected_tool in ALLOWLISTED_TOOL_DISPATCH, f"Missing {expected_tool} from WindowsAgentRuntime"
