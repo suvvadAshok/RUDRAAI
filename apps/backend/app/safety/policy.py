@@ -83,6 +83,7 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "upload_file": ToolPolicySpec(RiskTier.R2, "files:write", 20),
     "open_folder": ToolPolicySpec(RiskTier.R1, "files:open", 10),
     "open_url": ToolPolicySpec(RiskTier.R1, "browser:open", 10),
+    "get_open_browser_tabs": ToolPolicySpec(RiskTier.R0, "browser:read", 15),
     "inspect_web_page": ToolPolicySpec(RiskTier.R0, "browser:read", 15),
     "fill_web_form": ToolPolicySpec(RiskTier.R2, "browser:form", 15),
     "play_youtube_video": ToolPolicySpec(RiskTier.R1, "browser:open", 15),

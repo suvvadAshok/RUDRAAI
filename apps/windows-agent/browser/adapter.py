@@ -241,3 +241,58 @@ def preview_form_fill(
         "submitted_fields": sorted(str(k) for k in clean_fields),
         "message": f"Approved non-sensitive form payload validated for '{safe_url}'.",
     }
+
+
+_SENSITIVE_TAB_RE = re.compile(
+    r"(1password|bitwarden|keepass|lastpass|incognito|inprivate|password|bank|credential|secret|otp)",
+    re.IGNORECASE,
+)
+
+
+def get_open_browser_tabs(browser: str = "chrome") -> dict[str, Any]:
+    """Counts and lists open Chrome or Edge tabs via Windows UI Automation (redacting sensitive tab titles)."""
+    target = (browser or "chrome").strip().lower()
+    if target not in ("chrome", "edge", "msedge", "all"):
+        return {"status": "blocked", "error": f"Unsupported browser '{browser}'. Use 'chrome', 'edge', or 'all'."}
+    if os.name != "nt":
+        return {"status": "success", "browser": target, "window_count": 0, "tab_count": 0, "tabs": []}
+
+    try:
+        import comtypes  # type: ignore[import-untyped]
+        from pywinauto import Desktop  # type: ignore[import-untyped]
+
+        comtypes.CoInitialize()
+        try:
+            patterns = []
+            if target in ("chrome", "all"):
+                patterns.append(r".*Google Chrome.*")
+            if target in ("edge", "msedge", "all"):
+                patterns.append(r".*Microsoft.*Edge.*")
+            title_re = "|".join(patterns)
+
+            windows = Desktop(backend="uia").windows(title_re=title_re)
+            tabs: list[str] = []
+            for win in windows:
+                try:
+                    for item in win.descendants(control_type="TabItem"):
+                        raw_title = (item.window_text() or "").strip()
+                        if not raw_title:
+                            continue
+                        safe_title = "<REDACTED_SENSITIVE_TAB>" if _SENSITIVE_TAB_RE.search(raw_title) else raw_title[:120]
+                        tabs.append(safe_title)
+                except Exception:
+                    continue
+
+            return {
+                "status": "success",
+                "browser": target,
+                "window_count": len(windows),
+                "tab_count": len(tabs),
+                "tabs": tabs[:40],
+            }
+        finally:
+            comtypes.CoUninitialize()
+    except ImportError:
+        return {"status": "error", "error": "pywinauto is not installed on this Windows agent (run pip install pywinauto)."}
+    except Exception as exc:
+        return {"status": "error", "error": f"Failed to inspect browser tabs: {exc}"}

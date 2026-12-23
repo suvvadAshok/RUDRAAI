@@ -242,6 +242,8 @@ def test_windows_agent_allowlists_search_web_and_core_laptop_controls():
         "media_control",
         "set_screen_brightness",
         "lock_laptop",
+        "press_hotkey",
+        "close_application",
         "get_system_status",
         "list_running_applications",
     ):

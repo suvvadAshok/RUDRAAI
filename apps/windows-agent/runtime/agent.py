@@ -18,7 +18,13 @@ AGENT_ROOT = Path(__file__).resolve().parent.parent
 if str(AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(AGENT_ROOT))
 
-from browser.adapter import inspect_page, open_url, preview_form_fill, search_web  # noqa: E402
+from browser.adapter import (  # noqa: E402
+    get_open_browser_tabs,
+    inspect_page,
+    open_url,
+    preview_form_fill,
+    search_web,
+)
 from communication.signing import build_signed_headers  # noqa: E402
 from desktop.adapter import (  # noqa: E402
     find_accessible_element,
@@ -40,6 +46,7 @@ from filesystem.adapter import (  # noqa: E402
 from system.adapter import (  # noqa: E402
     AGENT_VERSION,
     check_local_http_health,
+    close_application,
     close_application_verified,
     focus_application,
     get_system_status,
@@ -47,6 +54,7 @@ from system.adapter import (  # noqa: E402
     lock_laptop,
     media_control,
     open_application,
+    press_hotkey,
     run_allowlisted_command,
     set_screen_brightness,
     set_system_volume,
@@ -65,12 +73,14 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "get_system_status": get_system_status,
     "list_running_applications": list_running_applications,
     "open_application": open_application,
+    "close_application": close_application,
     "focus_application": focus_application,
     "close_application_verified": close_application_verified,
     "set_system_volume": set_system_volume,
     "media_control": media_control,
     "set_screen_brightness": set_screen_brightness,
     "lock_laptop": lock_laptop,
+    "press_hotkey": press_hotkey,
     "run_command": run_allowlisted_command,
     "check_local_http_health": check_local_http_health,
     "search_files": search_files,
@@ -81,6 +91,7 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "open_folder": open_folder,
     "open_url": open_url,
     "search_web": search_web,
+    "get_open_browser_tabs": get_open_browser_tabs,
     "inspect_web_page": inspect_page,
     "fill_web_form": preview_form_fill,
     "get_active_window": get_active_window,

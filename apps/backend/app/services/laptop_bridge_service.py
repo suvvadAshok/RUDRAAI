@@ -34,6 +34,7 @@ LAPTOP_REMOTE_TOOLS = frozenset({
     "upload_file",
     "open_url",
     "search_web",
+    "get_open_browser_tabs",
     "run_command",
 })
 
