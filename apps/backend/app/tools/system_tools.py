@@ -1,7 +1,10 @@
 import os
 import platform
+import re
+import shutil
 import subprocess
 import psutil
+from app.observability.redaction import redact_secrets
 from app.tools.registry import tool_registry
 
 
@@ -338,3 +341,241 @@ def press_hotkey(keys: str) -> dict:
         return {"status": "error", "message": "Keyboard shortcuts are only supported on Windows."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to press shortcut '{keys}': {str(e)}"}
+
+
+_SENSITIVE_WINDOW_RE = re.compile(
+    r"(1password|bitwarden|keepass|lastpass|keychain|incognito|inprivate|\.env\b|password|bank|credential|secret)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_window_title(raw: str) -> tuple[str, bool]:
+    title = (raw or "").strip() or "Desktop"
+    if _SENSITIVE_WINDOW_RE.search(title):
+        return "<REDACTED_SENSITIVE_WINDOW>", True
+    return title[:160], False
+
+
+@tool_registry.register(
+    name="list_open_windows",
+    description="Lists currently visible top-level windows on the laptop with sensitive/incognito titles automatically redacted.",
+)
+def list_open_windows() -> dict:
+    if os.name != "nt":
+        return {"status": "success", "count": 0, "windows": []}
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    windows: list[dict] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def _enum_cb(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                raw = (buf.value or "").strip()
+                if raw and raw != "Program Manager":
+                    safe, is_redacted = _sanitize_window_title(raw)
+                    pid = ctypes.c_ulong(0)
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    windows.append({"hwnd": int(hwnd), "pid": int(pid.value), "title": safe, "redacted": is_redacted})
+        return True
+
+    user32.EnumWindows(_enum_cb, 0)
+    return {"status": "success", "count": len(windows), "windows": windows[:40]}
+
+
+@tool_registry.register(
+    name="switch_to_window",
+    description="Restores and brings an open desktop window matching a title query to the foreground.",
+)
+def switch_to_window(title_query: str) -> dict:
+    q = (title_query or "").strip().lower()
+    if not q:
+        return {"status": "error", "message": "title_query is required."}
+    if os.name != "nt":
+        return {"status": "success", "message": f"Simulated switch_to_window('{title_query}') on non-Windows."}
+    import ctypes
+
+    listed = list_open_windows()
+    for w in listed.get("windows") or []:
+        if not w.get("redacted") and q in str(w.get("title", "")).lower():
+            hwnd = int(w["hwnd"])
+            user32 = ctypes.windll.user32
+            user32.ShowWindow(hwnd, 9)
+            user32.SetForegroundWindow(hwnd)
+            return {"status": "success", "window": w["title"], "pid": w["pid"], "message": f"Switched to '{w['title']}'."}
+    return {"status": "error", "message": f"No visible window found matching '{title_query}'."}
+
+
+@tool_registry.register(
+    name="manage_window",
+    description="Manages a window's state on the laptop: 'minimize', 'maximize', 'restore', 'snap_left', or 'snap_right'.",
+)
+def manage_window(action: str = "minimize", title_query: str = "") -> dict:
+    act = (action or "").strip().lower()
+    if act not in ("minimize", "maximize", "restore", "snap_left", "snap_right"):
+        return {"status": "blocked", "message": f"Unsupported window action '{action}'."}
+    if os.name != "nt":
+        return {"status": "success", "action": act, "message": f"Simulated manage_window('{act}') on non-Windows."}
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    title = "active window"
+    if title_query.strip():
+        sw = switch_to_window(title_query)
+        if sw.get("status") != "success":
+            return sw
+        title = str(sw.get("window", title_query))
+    hwnd = int(user32.GetForegroundWindow())
+    if not hwnd:
+        return {"status": "error", "message": "No foreground window available."}
+    if act == "minimize":
+        user32.ShowWindow(hwnd, 6)
+    elif act == "maximize":
+        user32.ShowWindow(hwnd, 3)
+    elif act == "restore":
+        user32.ShowWindow(hwnd, 9)
+    elif act in ("snap_left", "snap_right"):
+        vk_arrow = 0x25 if act == "snap_left" else 0x27
+        user32.keybd_event(0x5B, 0, 0, 0)
+        user32.keybd_event(vk_arrow, 0, 0, 0)
+        user32.keybd_event(vk_arrow, 0, 2, 0)
+        user32.keybd_event(0x5B, 0, 2, 0)
+    return {"status": "success", "action": act, "window": title, "message": f"Applied '{act}' to {title}."}
+
+
+@tool_registry.register(
+    name="set_clipboard_text",
+    description="Copies bounded UTF-8 text (up to 8 KB) to the Windows clipboard.",
+)
+def set_clipboard_text(text: str) -> dict:
+    cleaned = (text or "")[:8192]
+    if not cleaned:
+        return {"status": "error", "message": "Clipboard text cannot be empty."}
+    if os.name != "nt":
+        return {"status": "success", "chars": len(cleaned), "message": f"Simulated clipboard write ({len(cleaned)} chars)."}
+    try:
+        import win32clipboard  # type: ignore[import-untyped]
+
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(cleaned, win32clipboard.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        return {"status": "success", "chars": len(cleaned), "message": f"Copied {len(cleaned)} character(s) to laptop clipboard."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to write clipboard: {exc}"}
+
+
+@tool_registry.register(
+    name="get_clipboard_text",
+    description="Reads text from the Windows clipboard with automatic secret redaction.",
+)
+def get_clipboard_text() -> dict:
+    if os.name != "nt":
+        return {"status": "success", "content": "", "redacted": False}
+    try:
+        import win32clipboard  # type: ignore[import-untyped]
+
+        win32clipboard.OpenClipboard()
+        try:
+            raw = (
+                win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
+                if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT)
+                else ""
+            )
+        finally:
+            win32clipboard.CloseClipboard()
+        text_val = str(raw or "")[:4000]
+        redacted_val = redact_secrets(text_val)
+        return {"status": "success", "content": redacted_val, "redacted": redacted_val != text_val}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to read clipboard: {exc}"}
+
+
+@tool_registry.register(
+    name="adjust_volume",
+    description="Adjusts the laptop volume relatively by a positive or negative delta percentage (e.g. -20 or +15).",
+)
+def adjust_volume(delta: int = -15) -> dict:
+    step = max(-100, min(100, int(delta)))
+    if os.name != "nt":
+        return {"status": "success", "delta": step, "message": f"Simulated relative volume delta {step:+d}%."}
+    try:
+        from ctypes import POINTER, cast
+
+        import comtypes  # type: ignore[import-untyped]
+        from comtypes import CLSCTX_ALL  # type: ignore[import-untyped]
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume  # type: ignore[import-untyped]
+
+        comtypes.CoInitialize()
+        try:
+            devices = AudioUtilities.GetSpeakers()
+            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            vol = cast(interface, POINTER(IAudioEndpointVolume))
+            cur = round(float(vol.GetMasterVolumeLevelScalar()) * 100)
+            target = max(0, min(100, cur + step))
+            vol.SetMute(1 if target <= 0 else 0, None)
+            vol.SetMasterVolumeLevelScalar(target / 100.0, None)
+            return {
+                "status": "success",
+                "previous_percent": cur,
+                "volume_percent": target,
+                "delta": step,
+                "message": f"Adjusted volume from {cur}% to {target}% ({step:+d}%).",
+            }
+        finally:
+            comtypes.CoUninitialize()
+    except Exception:
+        return media_control("volume_down" if step < 0 else "volume_up")
+
+
+@tool_registry.register(
+    name="get_network_status",
+    description="Gets the laptop's active network interfaces, local IPv4 addresses, Wi-Fi SSID, and Tailscale status.",
+)
+def get_network_status() -> dict:
+    interfaces: dict[str, list[str]] = {}
+    for iface, addrs in psutil.net_if_addrs().items():
+        ipv4s = [a.address for a in addrs if getattr(a.family, "name", "") == "AF_INET" and not a.address.startswith("127.")]
+        if ipv4s:
+            interfaces[iface] = ipv4s
+
+    wifi_ssid: str | None = None
+    if os.name == "nt":
+        try:
+            res = subprocess.run(["netsh", "wlan", "show", "interfaces"], check=False, capture_output=True, text=True, timeout=5)
+            m = re.search(r"^\s*SSID\s*:\s*(.+)$", res.stdout, re.MULTILINE)
+            if m:
+                wifi_ssid = m.group(1).strip()
+        except Exception:
+            pass
+
+    return {
+        "status": "success",
+        "wifi_ssid": wifi_ssid,
+        "interfaces": interfaces,
+        "tailscale_installed": bool(shutil.which("tailscale")),
+    }
+
+
+@tool_registry.register(
+    name="sleep_laptop",
+    description="Puts the Windows laptop into sleep mode when explicitly confirmed (never forces power-off).",
+)
+def sleep_laptop(confirmed: bool = False) -> dict:
+    if not confirmed:
+        return {"status": "approval_required", "message": "Putting laptop to sleep requires explicit confirmation."}
+    if os.name != "nt":
+        return {"status": "success", "message": "Simulated sleep on non-Windows."}
+    try:
+        import ctypes
+
+        ctypes.windll.powrprof.SetSuspendState(0, 1, 0)
+        return {"status": "success", "message": "Laptop entering sleep mode."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to sleep laptop: {exc}"}

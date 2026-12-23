@@ -119,17 +119,19 @@ class AgentService:
             selected.update(["remember_fact", "recall_memory", "get_user_profile"])
 
         # Only attach specific laptop OS control tools when explicitly requested
-        # (Avoids dumping 13 JSON tool schemas into plain conversational prompts, making CPU responses 5x faster!)
-        if any(k in msg for k in ["open", "launch", "start", "close", "kill", "running", "app"]):
-            selected.update(["open_application", "close_application", "list_running_applications", "open_url"])
-        if any(k in msg for k in ["volume", "mute", "unmute", "sound", "play", "pause", "music", "song", "brightness", "lock", "hotkey"]):
-            selected.update(["set_system_volume", "media_control", "set_screen_brightness", "lock_laptop", "press_hotkey"])
-        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "system", "vitals", "laptop status", "pc status", "health"]):
-            selected.update(["get_system_status", "get_health_status"])
+        # (Avoids dumping JSON tool schemas into plain conversational prompts, making CPU responses 5x faster!)
+        if any(k in msg for k in ["open", "launch", "start", "close", "kill", "running", "app", "window", "minimize", "maximize", "snap", "switch to", "focus"]):
+            selected.update(["open_application", "close_application", "list_running_applications", "list_open_windows", "switch_to_window", "manage_window", "open_url"])
+        if any(k in msg for k in ["volume", "mute", "unmute", "sound", "play", "pause", "music", "song", "brightness", "lock", "sleep", "hotkey"]):
+            selected.update(["set_system_volume", "adjust_volume", "media_control", "set_screen_brightness", "lock_laptop", "sleep_laptop", "press_hotkey"])
+        if any(k in msg for k in ["clipboard", "copy", "paste"]):
+            selected.update(["set_clipboard_text", "get_clipboard_text"])
+        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale"]):
+            selected.update(["get_system_status", "get_network_status", "get_health_status"])
         if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory"]):
             selected.update(["search_files", "read_file_content", "open_folder"])
         if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play ", "tab", "tabs", "chrome", "edge", "browser"]):
-            selected.update(["play_youtube_video", "open_url", "search_web", "get_open_browser_tabs"])
+            selected.update(["play_youtube_video", "open_url", "search_web", "get_open_browser_tabs", "switch_browser_tab", "close_browser_tab"])
         if any(k in msg for k in ["command", "powershell", "terminal", "cmd", "shell"]):
             selected.update(["run_command"])
 
@@ -140,7 +142,7 @@ class AgentService:
         msg = user_message.strip()
         lower = msg.lower()
 
-        # 0. Count / list open Chrome or Edge browser tabs
+        # 0. Count / list / switch / close Chrome or Edge browser tabs
         if re.search(r"\b(how many|count|list|open|number of)\b.*\b(chrome|edge|browser)\b.*\btabs?\b|\b(chrome|edge|browser)\s+tabs?\b", lower):
             browser_target = "edge" if "edge" in lower else ("chrome" if "chrome" in lower else "all")
             res = tool_registry.execute_tool("get_open_browser_tabs", {"browser": browser_target})
@@ -155,6 +157,81 @@ class AgentService:
                 return reply, [{"tool": "get_open_browser_tabs", "arguments": {"browser": browser_target}, "result": f"{tcount} tabs"}]
             err = data.get("error") or res.get("error") or "Could not inspect browser tabs."
             return f"I couldn't inspect your browser tabs right now: {err}", [{"tool": "get_open_browser_tabs", "arguments": {"browser": browser_target}, "result": err}]
+
+        m_sw_tab = re.search(r"\b(?:switch|go|jump)\s+to\s+(?:the\s+)?(.+?)\s+tab\b", msg, re.IGNORECASE)
+        if m_sw_tab:
+            q_tab = m_sw_tab.group(1).strip(" .?!")
+            browser_target = "edge" if "edge" in lower else "chrome"
+            res = tool_registry.execute_tool("switch_browser_tab", {"query": q_tab, "browser": browser_target})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"🌐 **{data.get('message', f'Switched to {q_tab} tab.')}**", [{"tool": "switch_browser_tab", "arguments": {"query": q_tab, "browser": browser_target}, "result": data.get("tab", q_tab)}]
+            return f"⚠️ {data.get('error') or res.get('error') or f'Could not find tab matching {q_tab}.'}", []
+
+        m_cl_tab = re.search(r"\bclose\s+(?:the\s+)?(?!this\b|current\b)(.+?)\s+tab\b", msg, re.IGNORECASE)
+        if m_cl_tab:
+            q_tab = m_cl_tab.group(1).strip(" .?!")
+            browser_target = "edge" if "edge" in lower else "chrome"
+            res = tool_registry.execute_tool("close_browser_tab", {"query": q_tab, "browser": browser_target})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"❌ **{data.get('message', f'Closed {q_tab} tab.')}**", [{"tool": "close_browser_tab", "arguments": {"query": q_tab, "browser": browser_target}, "result": data.get("closed_tab", q_tab)}]
+            return f"⚠️ {data.get('error') or res.get('error') or f'Could not close tab matching {q_tab}.'}", []
+
+        # 0b. Open Windows Management, Clipboard & Network Diagnostics (Freefall-inspired local commands)
+        if any(p in lower for p in ["list open windows", "open windows", "show open windows", "what windows are open", "visible windows"]):
+            res = tool_registry.execute_tool("list_open_windows", {})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                wins = data.get("windows") or []
+                preview = "\n".join(f"- {w.get('title', 'Window')}" for w in wins[:15])
+                reply = f"🪟 **Open Windows ({len(wins)}):**\n{preview}" if preview else "🪟 No visible top-level windows detected."
+                return reply, [{"tool": "list_open_windows", "arguments": {}, "result": f"{len(wins)} windows"}]
+            return f"⚠️ {data.get('message') or res.get('error') or 'Could not list open windows.'}", []
+
+        m_sw_win = re.search(r"^(?:please\s+)?(?:switch\s+to|focus|bring\s+up)\s+(.+?)(?:\s+window)?$", msg, re.IGNORECASE)
+        if m_sw_win and "tab" not in lower:
+            target_win = m_sw_win.group(1).strip(" .?!")
+            res = tool_registry.execute_tool("switch_to_window", {"title_query": target_win})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"🔀 **{data.get('message', f'Switched to {target_win}.')}**", [{"tool": "switch_to_window", "arguments": {"title_query": target_win}, "result": data.get("window", target_win)}]
+            return f"⚠️ {data.get('message') or res.get('error') or f'No open window found matching {target_win}.'}", []
+
+        m_win_act = re.search(r"\b(minimize|minimise|maximize|maximise|restore|snap\s+left|snap\s+right)(?:\s+(?:the\s+)?(.+?))?(?:\s+window)?$", lower)
+        if m_win_act and "minimize all" not in lower and "minimise all" not in lower:
+            raw_act = m_win_act.group(1).replace("minimise", "minimize").replace("maximise", "maximize").replace(" ", "_")
+            win_target = (m_win_act.group(2) or "").strip(" .?!")
+            if win_target in ("window", "this", "current", "active", "active window", "current window", "this window"):
+                win_target = ""
+            res = tool_registry.execute_tool("manage_window", {"action": raw_act, "title_query": win_target})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"🪟 **{data.get('message', f'Applied {raw_act}.')}**", [{"tool": "manage_window", "arguments": {"action": raw_act, "title_query": win_target}, "result": raw_act}]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
+
+        m_clip_set = re.search(r"^(?:please\s+)?copy\s+(.+?)\s+to\s+(?:the\s+)?clipboard$", msg, re.IGNORECASE)
+        if m_clip_set:
+            clip_text = m_clip_set.group(1).strip().strip("\"'")
+            res = tool_registry.execute_tool("set_clipboard_text", {"text": clip_text})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"📋 **{data.get('message', 'Copied to clipboard.')}**", [{"tool": "set_clipboard_text", "arguments": {"text": clip_text[:60]}, "result": "copied"}]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
+
+        if any(p in lower for p in ["wifi status", "wi-fi status", "check wifi", "check wi-fi", "network status", "check network", "what is my ip", "my ip address"]):
+            res = tool_registry.execute_tool("get_network_status", {})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                ssid = data.get("wifi_ssid") or "Ethernet / Unknown"
+                ifaces = data.get("interfaces") or {}
+                iface_lines = "\n".join(f"• **{k}:** {', '.join(v)}" for k, v in list(ifaces.items())[:6])
+                ts = "Installed" if data.get("tailscale_installed") else "Not installed"
+                reply = f"📡 **Network Status**\n• **Wi-Fi SSID:** {ssid}\n• **Tailscale:** {ts}"
+                if iface_lines:
+                    reply += f"\n{iface_lines}"
+                return reply, [{"tool": "get_network_status", "arguments": {}, "result": ssid}]
+            return f"⚠️ {data.get('message') or res.get('error') or 'Could not fetch network status.'}", []
 
         # 1a. Execute Buy / Sell Trade (e.g. "Buy 10 shares of NVDA", "Sell 5 RELIANCE.NS", "Buy $500 of AAPL")
         m_trade_usd = re.search(r"\b(buy|sell)\s+\$(\d+(?:\.\d+)?)\s+(?:of\s+|in\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
@@ -365,6 +442,20 @@ class AgentService:
                     f"• **Free Disk:** {s.get('disk_free_gb')} / {s.get('disk_total_gb')} GB"
                 )
                 return reply, [{"tool": "get_system_status", "arguments": {}, "result": "Fetched laptop vitals"}]
+
+        m_vol_delta = re.search(
+            r"\b(increase|raise|turn\s+up|decrease|lower|turn\s+down|reduce)\s+(?:the\s+)?(?:laptop\s+|system\s+)?volume\s+by\s+(\d{1,3})\s*%?\b",
+            lower,
+        )
+        if m_vol_delta:
+            is_down = m_vol_delta.group(1) in ("decrease", "lower", "turn down", "reduce") or "down" in m_vol_delta.group(1)
+            amt = max(1, min(100, int(m_vol_delta.group(2))))
+            delta = -amt if is_down else amt
+            res = tool_registry.execute_tool("adjust_volume", {"delta": delta})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                return f"🔊 **{data.get('message', f'Adjusted volume by {delta:+d}%.')}**", [{"tool": "adjust_volume", "arguments": {"delta": delta}, "result": f"{delta:+d}%"}]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
 
         m_vol = re.search(r"\b(?:set\s+)?(?:laptop\s+|system\s+)?volume\s+(?:to\s+|at\s+)?(\d{1,3})\s*%?\b", lower)
         if m_vol:

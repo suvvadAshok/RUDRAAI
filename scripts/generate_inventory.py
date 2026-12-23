@@ -150,14 +150,22 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
 TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     # System / Desktop
     "get_system_status": {"data": "System", "side_effects": "Read-only", "scope": "system:read", "risk": "R0"},
+    "get_network_status": {"data": "System/Network", "side_effects": "Read-only Wi-Fi, IPv4 & Tailscale Status", "scope": "system:read", "risk": "R0"},
     "get_health_status": {"data": "Personal", "side_effects": "Read-only", "scope": "wellness:read", "risk": "R0"},
     "list_running_applications": {"data": "System", "side_effects": "Read-only", "scope": "apps:read", "risk": "R0"},
+    "list_open_windows": {"data": "Personal/Desktop", "side_effects": "Read-only Redacted Visible Window List", "scope": "apps:read", "risk": "R0"},
+    "switch_to_window": {"data": "System/Desktop", "side_effects": "Restores & Focuses Visible Window", "scope": "apps:focus", "risk": "R1"},
+    "manage_window": {"data": "System/Desktop", "side_effects": "Minimizes, Maximizes, Restores, or Snaps Window", "scope": "apps:window", "risk": "R1"},
     "open_application": {"data": "System", "side_effects": "Launches Desktop App", "scope": "apps:open", "risk": "R1"},
     "close_application": {"data": "System", "side_effects": "Terminates Process", "scope": "apps:close", "risk": "R2"},
     "set_system_volume": {"data": "System", "side_effects": "Changes Audio Volume", "scope": "system:settings", "risk": "R1"},
+    "adjust_volume": {"data": "System", "side_effects": "Adjusts Audio Volume Relatively by Delta Percent", "scope": "system:settings", "risk": "R1"},
     "media_control": {"data": "System", "side_effects": "Sends Media Key", "scope": "system:settings", "risk": "R1"},
     "set_screen_brightness": {"data": "System", "side_effects": "Changes Display Brightness", "scope": "system:settings", "risk": "R1"},
+    "set_clipboard_text": {"data": "Personal/Clipboard", "side_effects": "Copies Bounded UTF-8 Text to Clipboard", "scope": "clipboard:write", "risk": "R1"},
+    "get_clipboard_text": {"data": "Personal/Clipboard", "side_effects": "Reads Redacted Text from Clipboard", "scope": "clipboard:read", "risk": "R2"},
     "lock_laptop": {"data": "System", "side_effects": "Locks Desktop Session", "scope": "system:lock", "risk": "R2"},
+    "sleep_laptop": {"data": "System", "side_effects": "Confirmation-Gated Laptop Sleep (No Force Power-Off)", "scope": "system:power", "risk": "R2"},
     "press_hotkey": {"data": "System", "side_effects": "Injects Keyboard Input", "scope": "desktop:input", "risk": "R2"},
     # Filesystem
     "search_files": {"data": "Personal/Files", "side_effects": "Filesystem Walk (Must Scope Roots)", "scope": "files:read", "risk": "R0"},
@@ -169,6 +177,8 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     # Browser
     "open_url": {"data": "External", "side_effects": "Opens Domain-Checked Browser Tab", "scope": "browser:open", "risk": "R1"},
     "get_open_browser_tabs": {"data": "Personal/Browser", "side_effects": "Read-only Redacted Chrome/Edge UIA Tab Listing", "scope": "browser:read", "risk": "R0"},
+    "switch_browser_tab": {"data": "Personal/Browser", "side_effects": "Switches Chrome/Edge to Matching Tab via UIA", "scope": "browser:control", "risk": "R1"},
+    "close_browser_tab": {"data": "Personal/Browser", "side_effects": "Closes Single Matching Chrome/Edge Tab via UIA", "scope": "browser:control", "risk": "R2"},
     "inspect_web_page": {"data": "External", "side_effects": "Read-only Domain-Checked Page Inspection & Prompt-Injection Scan", "scope": "browser:read", "risk": "R0"},
     "fill_web_form": {"data": "External", "side_effects": "Approval-Gated Non-Sensitive Demo Form Submission", "scope": "browser:form", "risk": "R2"},
     "play_youtube_video": {"data": "External", "side_effects": "HTTP Search + Opens Browser", "scope": "browser:open", "risk": "R1"},

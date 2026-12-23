@@ -5,7 +5,7 @@
 
 ## Summary
 - **HTTP Endpoints:** 110 total (`R0`: 54, `R1`: 28, `R2`: 26, `R3`: 2)
-- **Registered Tools:** 63 total (`R0`: 25, `R1`: 18, `R2`: 15, `R3`: 5)
+- **Registered Tools:** 73 total (`R0`: 27, `R1`: 23, `R2`: 18, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -133,6 +133,7 @@
 | Tool Name | Data Sensitivity | Side Effects | Permission Scope | Target Risk |
 |---|---|---|---|---|
 | `add_schedule_item` | Personal | DB Write | `organizer:write` | **R1** |
+| `adjust_volume` | System | Adjusts Audio Volume Relatively by Delta Percent | `system:settings` | **R1** |
 | `analyze_news_and_market_impact` | Public/Market | External HTTP + LLM | `news:read` | **R0** |
 | `analyze_stock` | External/Market | External HTTP Read | `trader:read` | **R0** |
 | `build_test_and_deploy_code` | Workspace/Code | Writes Files, Installs Packages, Executes Code | `devpilot:execute` | **R3** |
@@ -140,6 +141,7 @@
 | `capture_screen` | Personal/Screen | Captures & Saves Screenshot | `screen:capture` | **R2** |
 | `check_unread_emails` | Personal/Email | IMAP Read-only | `email:read` | **R2** |
 | `close_application` | System | Terminates Process | `apps:close` | **R2** |
+| `close_browser_tab` | Personal/Browser | Closes Single Matching Chrome/Edge Tab via UIA | `browser:control` | **R2** |
 | `complete_schedule_item` | Personal | DB Write | `organizer:write` | **R1** |
 | `computer_use_click_target` | System/Desktop | Clicks Verified Accessible/Validated Target | `computer_use:input` | **R2** |
 | `computer_use_scroll` | System/Desktop | Scrolls Freshly Observed Active Desktop View | `computer_use:input` | **R2** |
@@ -152,10 +154,12 @@
 | `download_file` | Personal/Files | Bounded Base64 File Download with SHA-256 | `files:read` | **R2** |
 | `execute_stock_trade` | Personal/Financial | Trade Execution (Must Gate/Disable) | `trader:execute` | **R3** |
 | `fill_web_form` | External | Approval-Gated Non-Sensitive Demo Form Submission | `browser:form` | **R2** |
+| `get_clipboard_text` | Personal/Clipboard | Reads Redacted Text from Clipboard | `clipboard:read` | **R2** |
 | `get_daily_briefing` | Personal | Aggregates Weather/Email/News/System | `briefing:read` | **R0** |
 | `get_health_status` | Personal | Read-only | `wellness:read` | **R0** |
 | `get_inbox_summary` | Personal/Email | IMAP Read + Optional LLM | `email:read` | **R2** |
 | `get_latest_news` | Public | External HTTP Read | `news:read` | **R0** |
+| `get_network_status` | System/Network | Read-only Wi-Fi, IPv4 & Tailscale Status | `system:read` | **R0** |
 | `get_night_shift_reports` | Personal | Read-only | `organizer:read` | **R0** |
 | `get_open_browser_tabs` | Personal/Browser | Read-only Redacted Chrome/Edge UIA Tab Listing | `browser:read` | **R0** |
 | `get_phone_status` | Device | Read-only | `phone:read` | **R0** |
@@ -168,8 +172,10 @@
 | `list_alarms` | Personal | Read-only | `organizer:read` | **R0** |
 | `list_directory` | Personal/Files | Read-only Approved Directory Listing | `files:read` | **R0** |
 | `list_ideas` | Personal | Read-only | `organizer:read` | **R0** |
+| `list_open_windows` | Personal/Desktop | Read-only Redacted Visible Window List | `apps:read` | **R0** |
 | `list_running_applications` | System | Read-only | `apps:read` | **R0** |
 | `lock_laptop` | System | Locks Desktop Session | `system:lock` | **R2** |
+| `manage_window` | System/Desktop | Minimizes, Maximizes, Restores, or Snaps Window | `apps:window` | **R1** |
 | `media_control` | System | Sends Media Key | `system:settings` | **R1** |
 | `observe_desktop_state` | Personal/Screen | On-Demand Redacted Desktop Observation | `computer_use:observe` | **R0** |
 | `open_application` | System | Launches Desktop App | `apps:open` | **R1** |
@@ -187,10 +193,14 @@
 | `search_files` | Personal/Files | Filesystem Walk (Must Scope Roots) | `files:read` | **R0** |
 | `search_web` | External | Opens Browser Search | `browser:open` | **R1** |
 | `set_alarm` | Personal | DB Write | `organizer:write` | **R1** |
+| `set_clipboard_text` | Personal/Clipboard | Copies Bounded UTF-8 Text to Clipboard | `clipboard:write` | **R1** |
 | `set_screen_brightness` | System | Changes Display Brightness | `system:settings` | **R1** |
 | `set_system_volume` | System | Changes Audio Volume | `system:settings` | **R1** |
 | `size_and_risk_check_portfolio` | External/Market | Proposal Calculation | `trader:read` | **R0** |
+| `sleep_laptop` | System | Confirmation-Gated Laptop Sleep (No Force Power-Off) | `system:power` | **R2** |
 | `speak_aloud` | Personal | Local TTS Audio Output | `voice:speak` | **R1** |
+| `switch_browser_tab` | Personal/Browser | Switches Chrome/Edge to Matching Tab via UIA | `browser:control` | **R1** |
+| `switch_to_window` | System/Desktop | Restores & Focuses Visible Window | `apps:focus` | **R1** |
 | `track_congress_pelosi_trades` | External/Market | House Clerk Read | `trader:read` | **R0** |
 | `upload_file` | Personal/Files | Bounded Non-Executable File Upload within Approved Roots | `files:write` | **R2** |
 | `verify_project_health` | System/Project | Localhost-Only HTTP Health Probe | `computer_use:health` | **R0** |

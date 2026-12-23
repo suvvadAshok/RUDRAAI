@@ -19,20 +19,26 @@ if str(AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(AGENT_ROOT))
 
 from browser.adapter import (  # noqa: E402
+    close_browser_tab,
     get_open_browser_tabs,
     inspect_page,
     open_url,
     preview_form_fill,
     search_web,
+    switch_browser_tab,
 )
 from communication.signing import build_signed_headers  # noqa: E402
 from desktop.adapter import (  # noqa: E402
+    click_element_by_index,
     find_accessible_element,
     get_active_window,
     get_desktop_session_name,
+    list_open_windows,
+    manage_window,
     observe_desktop_state,
     open_approved_project,
     scroll_active_view,
+    switch_to_window,
     type_into_verified_target,
 )
 from filesystem.adapter import (  # noqa: E402
@@ -45,10 +51,13 @@ from filesystem.adapter import (  # noqa: E402
 )
 from system.adapter import (  # noqa: E402
     AGENT_VERSION,
+    adjust_volume,
     check_local_http_health,
     close_application,
     close_application_verified,
     focus_application,
+    get_clipboard_text,
+    get_network_status,
     get_system_status,
     list_running_applications,
     lock_laptop,
@@ -56,8 +65,10 @@ from system.adapter import (  # noqa: E402
     open_application,
     press_hotkey,
     run_allowlisted_command,
+    set_clipboard_text,
     set_screen_brightness,
     set_system_volume,
+    sleep_laptop,
 )
 
 log = logging.getLogger("rudra-windows-agent")
@@ -71,15 +82,23 @@ def _verify_project_health_wrapper(project_name: str = "rudra", health_url: str 
 
 ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "get_system_status": get_system_status,
+    "get_network_status": get_network_status,
     "list_running_applications": list_running_applications,
+    "list_open_windows": list_open_windows,
+    "switch_to_window": switch_to_window,
+    "manage_window": manage_window,
     "open_application": open_application,
     "close_application": close_application,
     "focus_application": focus_application,
     "close_application_verified": close_application_verified,
     "set_system_volume": set_system_volume,
+    "adjust_volume": adjust_volume,
     "media_control": media_control,
     "set_screen_brightness": set_screen_brightness,
+    "set_clipboard_text": set_clipboard_text,
+    "get_clipboard_text": get_clipboard_text,
     "lock_laptop": lock_laptop,
+    "sleep_laptop": sleep_laptop,
     "press_hotkey": press_hotkey,
     "run_command": run_allowlisted_command,
     "check_local_http_health": check_local_http_health,
@@ -92,11 +111,14 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "open_url": open_url,
     "search_web": search_web,
     "get_open_browser_tabs": get_open_browser_tabs,
+    "switch_browser_tab": switch_browser_tab,
+    "close_browser_tab": close_browser_tab,
     "inspect_web_page": inspect_page,
     "fill_web_form": preview_form_fill,
     "get_active_window": get_active_window,
     "observe_desktop_state": observe_desktop_state,
     "find_accessible_element": find_accessible_element,
+    "click_element_by_index": click_element_by_index,
     "open_approved_project": open_approved_project,
     "verify_project_health": _verify_project_health_wrapper,
     "computer_use_type_text": type_into_verified_target,

@@ -1,0 +1,260 @@
+"""Tests for Freefall-inspired 100% local voice & Windows system control upgrades."""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+AGENT_DIR = ROOT_DIR / "apps" / "windows-agent"
+SCRIPTS_DIR = ROOT_DIR / "scripts"
+if str(AGENT_DIR) not in sys.path:
+    sys.path.insert(0, str(AGENT_DIR))
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from app.safety.policy import TOOL_POLICY_MAP, RiskTier  # noqa: E402
+from app.services.agent_service import AgentService  # noqa: E402
+from app.services.laptop_bridge_service import LAPTOP_REMOTE_TOOLS  # noqa: E402
+from app.tools.registry import tool_registry  # noqa: E402
+
+NEW_LOCAL_CONTROL_TOOLS = (
+    "list_open_windows",
+    "switch_to_window",
+    "manage_window",
+    "set_clipboard_text",
+    "get_clipboard_text",
+    "adjust_volume",
+    "get_network_status",
+    "sleep_laptop",
+    "switch_browser_tab",
+    "close_browser_tab",
+)
+
+
+def test_all_10_new_tools_registered_across_backend_policy_bridge_and_agent():
+    from runtime.agent import ALLOWLISTED_TOOL_DISPATCH
+
+    registered_names = {t.name for t in tool_registry.get_all_tools()}
+    for name in NEW_LOCAL_CONTROL_TOOLS:
+        assert name in registered_names, f"Missing from tool_registry: {name}"
+        assert name in TOOL_POLICY_MAP, f"Missing from TOOL_POLICY_MAP: {name}"
+        assert name in LAPTOP_REMOTE_TOOLS, f"Missing from LAPTOP_REMOTE_TOOLS: {name}"
+        assert name in ALLOWLISTED_TOOL_DISPATCH, f"Missing from WindowsAgentRuntime allowlist: {name}"
+
+    # Verify risk tiers match approved safety boundaries
+    assert TOOL_POLICY_MAP["list_open_windows"].risk_tier == RiskTier.R0
+    assert TOOL_POLICY_MAP["get_network_status"].risk_tier == RiskTier.R0
+    assert TOOL_POLICY_MAP["switch_to_window"].risk_tier == RiskTier.R1
+    assert TOOL_POLICY_MAP["manage_window"].risk_tier == RiskTier.R1
+    assert TOOL_POLICY_MAP["adjust_volume"].risk_tier == RiskTier.R1
+    assert TOOL_POLICY_MAP["set_clipboard_text"].risk_tier == RiskTier.R1
+    assert TOOL_POLICY_MAP["switch_browser_tab"].risk_tier == RiskTier.R1
+    assert TOOL_POLICY_MAP["get_clipboard_text"].risk_tier == RiskTier.R2
+    assert TOOL_POLICY_MAP["close_browser_tab"].risk_tier == RiskTier.R2
+    assert TOOL_POLICY_MAP["sleep_laptop"].risk_tier == RiskTier.R2
+
+
+def test_win_input_tagged_dry_run_unicode_and_escape_interrupt(monkeypatch):
+    from desktop import win_input
+
+    assert win_input.OUR_TAG == 0x52554452
+
+    monkeypatch.setattr(win_input, "is_escape_pressed", lambda: False)
+    click_res = win_input.send_click(320, 240, button="left", clicks=2, dry_run=True)
+    assert click_res["status"] == "success"
+    assert click_res["simulated"] is True
+    assert click_res["clicks"] == 2
+    assert click_res["tag"] == hex(win_input.OUR_TAG)
+
+    bad_btn = win_input.send_click(10, 10, button="invalid", dry_run=True)
+    assert bad_btn["status"] == "error"
+
+    drag_res = win_input.send_drag(10, 20, 200, 300, dry_run=True)
+    assert drag_res["status"] == "success"
+    assert drag_res["from"] == [10, 20]
+    assert drag_res["to"] == [200, 300]
+
+    scroll_res = win_input.send_scroll("down", 5, dry_run=True)
+    assert scroll_res["status"] == "success"
+    assert scroll_res["direction"] == "down"
+
+    # Supports both English & Telugu Unicode typing
+    uni_res = win_input.send_unicode_text("Hello Rudra హలో రుద్ర", dry_run=True)
+    assert uni_res["status"] == "success"
+    assert uni_res["chars_typed"] == len("Hello Rudra హలో రుద్ర")
+
+    # Human takeover: pressing Esc immediately aborts automation
+    monkeypatch.setattr(win_input, "is_escape_pressed", lambda: True)
+    assert win_input.send_click(10, 10, dry_run=True)["status"] == "interrupted"
+    assert win_input.send_drag(0, 0, 10, 10, dry_run=True)["status"] == "interrupted"
+    assert win_input.send_scroll("up", 2, dry_run=True)["status"] == "interrupted"
+    assert win_input.send_unicode_text("abc", dry_run=True)["status"] == "interrupted"
+
+
+def test_desktop_numbered_uia_observation_masks_sensitive_and_clicks_by_index(monkeypatch):
+    from desktop import adapter as desktop_adapter
+    from desktop import win_input
+
+    monkeypatch.setattr(win_input, "is_escape_pressed", lambda: False)
+    monkeypatch.setattr(
+        desktop_adapter,
+        "get_active_window",
+        lambda: {"status": "success", "desktop_session": "Default", "active_window": "Visual Studio Code", "redacted": False},
+    )
+
+    obs_res = desktop_adapter.observe_desktop_state(
+        elements_override=[
+            {"name": "Run Tests", "role": "Button", "x": 450, "y": 120},
+            {"name": "Master Password Field", "role": "Edit", "x": 500, "y": 200},
+            {"name": "Explorer", "role": "Button", "x": 40, "y": 90},
+        ]
+    )
+    assert obs_res["status"] == "success"
+    obs = obs_res["observation"]
+    names = [el["name"] for el in obs["elements"]]
+    assert "Run Tests" in names
+    assert "Explorer" in names
+    assert "Master Password Field" not in names  # Sensitive element stripped
+
+    first_idx = obs["elements"][0]["index"]
+    click_res = desktop_adapter.click_element_by_index(
+        observation_id=obs["observation_id"],
+        element_index=first_idx,
+        dry_run=True,
+    )
+    assert click_res["status"] == "success"
+    assert click_res["element"]["name"] == "Run Tests"
+
+    missing = desktop_adapter.click_element_by_index(
+        observation_id=obs["observation_id"],
+        element_index=999,
+        dry_run=True,
+    )
+    assert missing["status"] == "blocked"
+
+    # Window title redaction & invalid window management action guard
+    safe_title, is_redacted = desktop_adapter._sanitize_title("1Password Vault — Incognito")
+    assert is_redacted is True
+    assert safe_title == "<REDACTED_SENSITIVE_WINDOW>"
+    assert desktop_adapter.manage_window(action="destroy_all")["status"] == "blocked"
+
+
+def test_system_and_browser_adapters_safety_guards():
+    from browser import adapter as browser_adapter
+    from system import adapter as sys_adapter
+
+    # Sleep requires explicit confirmation
+    sleep_unconfirmed = sys_adapter.sleep_laptop(confirmed=False)
+    assert sleep_unconfirmed["status"] == "approval_required"
+
+    # Clipboard rejects empty text
+    assert sys_adapter.set_clipboard_text("")["status"] == "error"
+
+    # Clipboard secret redaction pattern
+    redacted_sample = sys_adapter._CLIPBOARD_SECRET_RE.sub(
+        "<REDACTED>",
+        "token Bearer abcdef1234567890 and hf_ABCDEFGHIJKLMN123",
+    )
+    assert "abcdef1234567890" not in redacted_sample
+    assert "hf_ABCDEFGHIJKLMN123" not in redacted_sample
+
+    # Network status returns structured schema on both Windows and Linux
+    net = sys_adapter.get_network_status()
+    assert net["status"] == "success"
+    assert "wifi_ssid" in net
+    assert isinstance(net["interfaces"], dict)
+    assert isinstance(net["tailscale_installed"], bool)
+
+    # Browser tab switching/closing guards
+    assert browser_adapter.switch_browser_tab(query="")["status"] == "error"
+    assert browser_adapter.close_browser_tab(query="")["status"] == "blocked"
+    assert browser_adapter.switch_browser_tab(query="docs", browser="opera")["status"] == "blocked"
+
+
+def test_agent_fast_intent_routes_for_freefall_local_commands(monkeypatch):
+    executed_calls: list[tuple[str, dict]] = []
+
+    def fake_execute(tool_name: str, arguments: dict | None = None):
+        args = arguments or {}
+        executed_calls.append((tool_name, args))
+        if tool_name == "adjust_volume":
+            return {"success": True, "result": {"status": "success", "message": f"Adjusted volume ({args.get('delta'):+d}%)."}}
+        if tool_name == "get_network_status":
+            return {"success": True, "result": {"status": "success", "wifi_ssid": "HomeFiber-5G", "interfaces": {"Wi-Fi": ["192.168.1.42"]}, "tailscale_installed": True}}
+        if tool_name == "list_open_windows":
+            return {"success": True, "result": {"status": "success", "count": 2, "windows": [{"title": "VS Code"}, {"title": "Chrome"}]}}
+        if tool_name == "manage_window":
+            return {"success": True, "result": {"status": "success", "message": f"Applied '{args.get('action')}'."}}
+        if tool_name == "set_clipboard_text":
+            return {"success": True, "result": {"status": "success", "message": "Copied to clipboard."}}
+        if tool_name == "switch_browser_tab":
+            return {"success": True, "result": {"status": "success", "tab": "YouTube", "message": "Switched to tab 'YouTube'."}}
+        if tool_name == "close_browser_tab":
+            return {"success": True, "result": {"status": "success", "closed_tab": "GitHub", "message": "Closed tab 'GitHub'."}}
+        return {"success": True, "result": {"status": "success"}}
+
+    monkeypatch.setattr(tool_registry, "execute_tool", fake_execute)
+    svc = AgentService()
+
+    r_vol = svc._try_fast_intent_route("decrease volume by 20", "jarvis")
+    assert r_vol is not None and r_vol[1][0]["tool"] == "adjust_volume"
+    assert r_vol[1][0]["arguments"]["delta"] == -20
+
+    r_net = svc._try_fast_intent_route("check wifi status", "jarvis")
+    assert r_net is not None and "HomeFiber-5G" in r_net[0]
+
+    r_win = svc._try_fast_intent_route("list open windows", "jarvis")
+    assert r_win is not None and "VS Code" in r_win[0]
+
+    r_snap = svc._try_fast_intent_route("snap left window", "jarvis")
+    assert r_snap is not None and r_snap[1][0]["tool"] == "manage_window"
+    assert r_snap[1][0]["arguments"]["action"] == "snap_left"
+
+    r_clip = svc._try_fast_intent_route("copy hello rudra to clipboard", "jarvis")
+    assert r_clip is not None and r_clip[1][0]["tool"] == "set_clipboard_text"
+
+    r_sw_tab = svc._try_fast_intent_route("switch to youtube tab", "jarvis")
+    assert r_sw_tab is not None and r_sw_tab[1][0]["tool"] == "switch_browser_tab"
+
+    r_cl_tab = svc._try_fast_intent_route("close github tab", "jarvis")
+    assert r_cl_tab is not None and r_cl_tab[1][0]["tool"] == "close_browser_tab"
+
+
+def test_local_voice_controller_cli_normalization_barge_in_and_r2_confirmation(monkeypatch):
+    import rudra_voice_control as rvc
+
+    # 1. --help exits 0 cleanly
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "rudra_voice_control.py"), "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0
+    assert "RUDRA 100% Local Voice" in proc.stdout
+
+    # 2. Telugu-English normalization & barge-in
+    t_vol = rvc.prepare_utterance("Rudra volume thagginchu")
+    assert "volume down" in t_vol["command"].lower()
+    assert t_vol["barge_in"] is False
+
+    t_stop = rvc.prepare_utterance("Aapu Rudra stop cheyyi")
+    assert t_stop["barge_in"] is True
+
+    # 3. R2 sensitive command detection
+    assert rvc.detect_sensitive_command("put laptop to sleep")[0] == "sleep_laptop"
+    assert rvc.detect_sensitive_command("lock my laptop")[0] == "lock_laptop"
+    assert rvc.detect_sensitive_command("read my clipboard")[0] == "get_clipboard_text"
+    assert rvc.detect_sensitive_command("check wifi status") is None
+
+    # 4. Client barge-in & confirmation cancellation (offline deterministic)
+    client = rvc.LocalRudraClient(base_url="http://127.0.0.1:8000", api_token="test-tok")
+    monkeypatch.setattr(client, "send_interrupt", lambda reason="": {"status": "interrupted", "reason": reason})
+    barge_out = client.send_command("Aapu Rudra")
+    assert barge_out["status"] == "interrupted"
+
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "no")
+    cancel_out = client.send_command("put laptop to sleep", auto_confirm=False)
+    assert cancel_out["status"] == "cancelled"
