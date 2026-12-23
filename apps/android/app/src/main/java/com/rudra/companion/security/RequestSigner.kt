@@ -77,7 +77,7 @@ class CredentialStore(context: Context) {
         baseUrl = prefs.getString("base_url", DEFAULT_CLOUD_URL) ?: DEFAULT_CLOUD_URL,
         deviceId = prefs.getString("device_id", "") ?: "",
         deviceSecret = prefs.getString("device_secret", "") ?: "",
-        hfSpaceToken = prefs.getString("hf_space_token", "") ?: "",
+        hfSpaceToken = prefs.getString("cloud_space_token", "") ?: "",
     )
 
     fun save(creds: RudraCredentials) {
@@ -85,7 +85,7 @@ class CredentialStore(context: Context) {
             .putString("base_url", creds.baseUrl.trim().trimEnd('/'))
             .putString("device_id", creds.deviceId.trim())
             .putString("device_secret", creds.deviceSecret.trim())
-            .putString("hf_space_token", creds.hfSpaceToken.trim())
+            .putString("cloud_space_token", creds.hfSpaceToken.trim())
             .apply()
     }
 
