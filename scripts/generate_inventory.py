@@ -118,6 +118,12 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v2/models/registry"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Model Registry & Availability", "scope": "models:read", "risk": "R0"},
     ("POST", "/api/v2/models/route"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Policy-Aware Model Routing & Trace Recording", "scope": "models:invoke", "risk": "R1"},
     ("GET", "/api/v2/models/traces"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Sanitized Model Routing Traces", "scope": "models:read", "risk": "R0"},
+    # Phase 8 Scoped MCP & Policy-Gated Integrations
+    ("GET", "/api/v2/integrations"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Integration & Kill-Switch Status", "scope": "integrations:read", "risk": "R0"},
+    ("POST", "/api/v2/integrations/{integration_id}/toggle"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Toggles Per-Integration Kill Switch (Audited)", "scope": "integrations:admin", "risk": "R2"},
+    ("POST", "/api/v2/mcp/servers"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Registers Allowlisted External MCP Server", "scope": "mcp:admin", "risk": "R2"},
+    ("POST", "/api/v2/mcp/servers/{server_id}/invoke"): {"caller": "Android / HUD / API", "data": "Personal/External", "side_effects": "Invokes Allowlisted External MCP Tool (Audited)", "scope": "mcp:invoke", "risk": "R2"},
+    ("POST", "/api/v2/mcp/rpc"): {"caller": "Scoped MCP Client", "data": "Personal/System", "side_effects": "Policy-Gated JSON-RPC 2.0 MCP Server Bridge", "scope": "mcp:rpc", "risk": "R2"},
 }
 
 # Explicit tool classification: tool_name -> metadata
