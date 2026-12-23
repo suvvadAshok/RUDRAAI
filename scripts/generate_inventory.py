@@ -83,8 +83,10 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
     ("POST", "/api/v1/phone/ask"): {"caller": "Phone Voice Shortcut", "data": "Personal", "side_effects": "Agent Execution", "scope": "agent:chat", "risk": "R2"},
     # RUDRA v2 Control Plane (Phase 1 / Tickets 09-12)
+    ("POST", "/api/v2/devices/pairing-challenge"): {"caller": "Admin / HUD / Android", "data": "Credentials/Secret", "side_effects": "Issues One-Time Expiring Pairing Challenge", "scope": "devices:pair", "risk": "R2"},
     ("POST", "/api/v2/devices/pair"): {"caller": "Android / Windows Agent", "data": "Credentials/Secret", "side_effects": "Creates Device Identity", "scope": "devices:pair", "risk": "R2"},
     ("GET", "/api/v2/devices"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only (Sanitized)", "scope": "devices:read", "risk": "R0"},
+    ("POST", "/api/v2/devices/{device_id}/rotate"): {"caller": "Android / HUD / API", "data": "Credentials/Secret", "side_effects": "Rotates Device Signing Secret Immediately", "scope": "devices:rotate", "risk": "R2"},
     ("POST", "/api/v2/devices/{device_id}/revoke"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Revokes Device Access", "scope": "devices:revoke", "risk": "R2"},
     ("POST", "/api/v2/tasks"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Plans & Runs Policy-Checked Task", "scope": "tasks:create", "risk": "R2"},
     ("GET", "/api/v2/tasks/{task_id}"): {"caller": "Android / HUD / API", "data": "Personal/System", "side_effects": "Read-only Timeline & Audit", "scope": "tasks:read", "risk": "R0"},
@@ -140,6 +142,7 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v2/ops/diagnostics"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Zero-Secret Production Diagnostics Bundle", "scope": "ops:read", "risk": "R0"},
     ("POST", "/api/v2/ops/crashes"): {"caller": "Backend / Windows Agent / Android / HUD", "data": "System", "side_effects": "Records Secret-Redacted Crash Report", "scope": "ops:write", "risk": "R1"},
     ("GET", "/api/v2/ops/crashes"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Sanitized Crash Reports", "scope": "ops:read", "risk": "R0"},
+    ("GET", "/api/v2/ops/migrations"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Applied Versioned Schema Migrations", "scope": "ops:read", "risk": "R0"},
 }
 
 # Explicit tool classification: tool_name -> metadata

@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 106 total (`R0`: 53, `R1`: 27, `R2`: 24, `R3`: 2)
+- **HTTP Endpoints:** 109 total (`R0`: 54, `R1`: 27, `R2`: 26, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -79,7 +79,9 @@
 | `POST` | `/api/v2/computer-use/workflows/project-health` | Android / HUD / API | System/Project | Runs Approved Project Health Workflow | `computer_use:project` | **R1** |
 | `GET` | `/api/v2/devices` | Android / HUD / API | System | Read-only (Sanitized) | `devices:read` | **R0** |
 | `POST` | `/api/v2/devices/pair` | Android / Windows Agent | Credentials/Secret | Creates Device Identity | `devices:pair` | **R2** |
+| `POST` | `/api/v2/devices/pairing-challenge` | Admin / HUD / Android | Credentials/Secret | Issues One-Time Expiring Pairing Challenge | `devices:pair` | **R2** |
 | `POST` | `/api/v2/devices/{device_id}/revoke` | Android / HUD / API | System | Revokes Device Access | `devices:revoke` | **R2** |
+| `POST` | `/api/v2/devices/{device_id}/rotate` | Android / HUD / API | Credentials/Secret | Rotates Device Signing Secret Immediately | `devices:rotate` | **R2** |
 | `POST` | `/api/v2/emergency-stop` | Android / HUD / API | System | Global Kill Switch | `safety:emergency_stop` | **R1** |
 | `POST` | `/api/v2/emergency-stop/reset` | Android / HUD / API | System | Clears Emergency Stop | `safety:emergency_stop` | **R2** |
 | `GET` | `/api/v2/integrations` | Android / HUD / API | System | Read-only Integration & Kill-Switch Status | `integrations:read` | **R0** |
@@ -102,6 +104,7 @@
 | `GET` | `/api/v2/ops/crashes` | Android / HUD / Ops | System | Read-only Sanitized Crash Reports | `ops:read` | **R0** |
 | `POST` | `/api/v2/ops/crashes` | Backend / Windows Agent / Android / HUD | System | Records Secret-Redacted Crash Report | `ops:write` | **R1** |
 | `GET` | `/api/v2/ops/diagnostics` | Android / HUD / Ops | System | Read-only Zero-Secret Production Diagnostics Bundle | `ops:read` | **R0** |
+| `GET` | `/api/v2/ops/migrations` | Android / HUD / Ops | System | Read-only Applied Versioned Schema Migrations | `ops:read` | **R0** |
 | `POST` | `/api/v2/proactive/evaluate` | Android / HUD / Scheduler | Personal | Generates Grounded Proposal-Only Suggestions | `proactive:evaluate` | **R0** |
 | `GET` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Read-only Proactive Preferences & Quiet Hours | `proactive:read` | **R0** |
 | `PUT` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Updates Opt-In & Quiet Hours Preferences (Audited) | `proactive:write` | **R1** |

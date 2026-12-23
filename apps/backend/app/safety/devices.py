@@ -8,11 +8,11 @@ import os
 import secrets
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.config import settings
-from app.db.models.device import Device
+from app.db.models.device import Device, PairingChallengeRecord
 from app.db.session import SessionLocal
 
 
@@ -100,28 +100,142 @@ class DeviceRegistryService:
             self._seen_nonces[key] = now + ttl_seconds
             return True
 
-    def register_device(self, label: str, device_type: str = "windows_agent") -> dict[str, Any]:
-        """Creates a new paired device and returns its one-time secret (never retrievable again)."""
+    def _clear_nonces_for_device(self, device_id: str) -> None:
+        prefix = f"{device_id}:"
+        with self._nonce_lock:
+            to_drop = [k for k in self._seen_nonces if k.startswith(prefix)]
+            for k in to_drop:
+                self._seen_nonces.pop(k, None)
+
+    def create_pairing_challenge(
+        self,
+        *,
+        label_hint: str = "",
+        device_type: str = "android",
+        ttl_seconds: int = 180,
+    ) -> dict[str, Any]:
+        """Issues a one-time expiring pairing challenge; only the salted hash is persisted."""
+        ttl = max(30, min(int(ttl_seconds), 900))
+        raw_code = secrets.token_urlsafe(18)
+        salt = secrets.token_hex(16)
+        code_hash = _hash_secret(raw_code, salt)
+        now = _utcnow()
+        expires_at = now + timedelta(seconds=ttl)
+
+        with SessionLocal() as db:
+            rec = PairingChallengeRecord(
+                code_salt=salt,
+                code_hash=code_hash,
+                label_hint=(label_hint or "").strip()[:100],
+                device_type=(device_type or "android").strip()[:40],
+                status="pending",
+                expires_at=expires_at,
+            )
+            db.add(rec)
+            db.commit()
+            db.refresh(rec)
+            return {
+                "challenge_id": rec.id,
+                "pairing_code": raw_code,
+                "label_hint": rec.label_hint,
+                "device_type": rec.device_type,
+                "expires_at": rec.expires_at.isoformat(),
+                "ttl_seconds": ttl,
+            }
+
+    def register_device(
+        self,
+        label: str,
+        device_type: str = "windows_agent",
+        *,
+        challenge_id: str | None = None,
+        pairing_code: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Creates a new paired device and returns its one-time secret (never retrievable again).
+        When challenge_id or pairing_code is supplied, strictly validates & consumes the one-time challenge.
+        """
+        using_challenge = bool(challenge_id or pairing_code)
+        if using_challenge and not (challenge_id and pairing_code):
+            raise PermissionError("Both challenge_id and pairing_code are required for challenge pairing.")
+
         raw_secret = secrets.token_urlsafe(32)
         salt = secrets.token_hex(16)
         secret_hash = _hash_secret(raw_secret, salt)
         sealed = _seal_secret(raw_secret)
+        now = _utcnow()
 
         with SessionLocal() as db:
+            challenge: PairingChallengeRecord | None = None
+            if using_challenge:
+                challenge = (
+                    db.query(PairingChallengeRecord)
+                    .filter(PairingChallengeRecord.id == challenge_id)
+                    .first()
+                )
+                if challenge is None:
+                    raise PermissionError("Invalid pairing challenge.")
+                if challenge.status != "pending":
+                    raise PermissionError(f"Pairing challenge is already '{challenge.status}'.")
+                if challenge.expires_at <= now:
+                    challenge.status = "expired"
+                    db.commit()
+                    raise PermissionError("Pairing challenge has expired.")
+                expected_hash = _hash_secret((pairing_code or "").strip(), challenge.code_salt)
+                if not hmac.compare_digest(expected_hash, challenge.code_hash):
+                    raise PermissionError("Invalid pairing code.")
+
             device = Device(
-                label=label.strip() or "Unnamed Device",
-                device_type=device_type.strip() or "windows_agent",
+                label=label.strip() or (challenge.label_hint if challenge and challenge.label_hint else "Unnamed Device"),
+                device_type=device_type.strip() or (challenge.device_type if challenge else "windows_agent"),
                 secret_salt=salt,
                 secret_hash=secret_hash,
                 signing_key_sealed=sealed,
                 status="active",
-                last_seen=_utcnow(),
+                last_seen=now,
             )
             db.add(device)
+            db.flush()
+
+            if challenge is not None:
+                challenge.status = "redeemed"
+                challenge.redeemed_at = now
+                challenge.redeemed_device_id = device.id
+
             db.commit()
             db.refresh(device)
             sanitized = device.to_sanitized_dict()
 
+        return {
+            "device": sanitized,
+            "device_secret": raw_secret,
+        }
+
+    def rotate_device_secret(self, device_id: str) -> dict[str, Any]:
+        """Atomically rotates an active device's credentials, immediately invalidating the previous secret."""
+        raw_secret = secrets.token_urlsafe(32)
+        salt = secrets.token_hex(16)
+        secret_hash = _hash_secret(raw_secret, salt)
+        sealed = _seal_secret(raw_secret)
+        now = _utcnow()
+
+        with SessionLocal() as db:
+            device = db.query(Device).filter(Device.id == device_id).first()
+            if not device:
+                raise KeyError(f"Device '{device_id}' not found.")
+            if device.status != "active":
+                raise PermissionError("Cannot rotate credentials for a revoked device.")
+
+            device.secret_salt = salt
+            device.secret_hash = secret_hash
+            device.signing_key_sealed = sealed
+            device.rotated_at = now
+            device.last_seen = now
+            db.commit()
+            db.refresh(device)
+            sanitized = device.to_sanitized_dict()
+
+        self._clear_nonces_for_device(device_id)
         return {
             "device": sanitized,
             "device_secret": raw_secret,

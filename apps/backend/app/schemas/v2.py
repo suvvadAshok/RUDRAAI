@@ -33,6 +33,23 @@ StepStatus = Literal[
 class DevicePairRequest(BaseModel):
     label: str = Field(..., min_length=1, max_length=100)
     device_type: Literal["windows_agent", "android", "hud", "api_client"] = "windows_agent"
+    challenge_id: str | None = Field(default=None, max_length=100)
+    pairing_code: str | None = Field(default=None, max_length=200)
+
+
+class PairingChallengeRequest(BaseModel):
+    label_hint: str = Field(default="", max_length=100)
+    device_type: Literal["windows_agent", "android", "hud", "api_client"] = "android"
+    ttl_seconds: int = Field(default=180, ge=30, le=900)
+
+
+class PairingChallengeResponse(BaseModel):
+    challenge_id: str
+    pairing_code: str = Field(..., description="One-time pairing code; only its salted hash is stored.")
+    label_hint: str
+    device_type: str
+    expires_at: str
+    ttl_seconds: int
 
 
 class DeviceView(BaseModel):
@@ -45,6 +62,7 @@ class DeviceView(BaseModel):
     telemetry: dict[str, Any] = Field(default_factory=dict)
     last_seen: str | None = None
     created_at: str | None = None
+    rotated_at: str | None = None
     revoked_at: str | None = None
 
 
@@ -737,6 +755,17 @@ class DiagnosticsBundleResponse(BaseModel):
     hardware: dict[str, Any]
     security_posture: dict[str, Any]
     health: dict[str, Any]
+
+
+class SchemaMigrationView(BaseModel):
+    version: str
+    description: str
+    applied_at: str
+
+
+class SchemaMigrationListResponse(BaseModel):
+    count: int
+    migrations: list[SchemaMigrationView]
 
 
 
