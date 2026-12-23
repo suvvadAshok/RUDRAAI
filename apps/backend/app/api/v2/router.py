@@ -27,6 +27,9 @@ from app.safety.policy import safety_policy_engine
 from app.schemas.v2 import (
     ApprovedProjectView,
     ComputerUseStatusResponse,
+    ContentDraftCreateRequest,
+    ContentDraftListResponse,
+    ContentDraftView,
     DeviceListResponse,
     DevicePairRequest,
     DevicePairResponse,
@@ -57,6 +60,9 @@ from app.schemas.v2 import (
     MultimodalProposeResponse,
     ObservationSessionRequest,
     ObservationSessionResponse,
+    PaperOrderRequest,
+    PaperOrderResponse,
+    PaperPortfolioResponse,
     ProactiveEvaluateRequest,
     ProactiveEvaluateResponse,
     ProactivePreferencesUpdateRequest,
@@ -67,6 +73,7 @@ from app.schemas.v2 import (
     ProjectHealthWorkflowRequest,
     RemoteSessionRequest,
     RemoteSessionResponse,
+    SpecialistStatusResponse,
     TaskApproveRequest,
     TaskCancelRequest,
     TaskCreateRequest,
@@ -80,6 +87,8 @@ from app.schemas.v2 import (
     VoiceSessionRequest,
     VoiceSessionStatusResponse,
 )
+from app.specialists.content_studio import content_studio_service, is_content_studio_enabled
+from app.specialists.india_paper_trader import india_paper_trader, is_india_paper_trading_enabled
 from app.tools.registry import tool_registry
 from app.voice.multimodal import multimodal_screen_pipeline
 from app.voice.session import voice_session_manager
@@ -734,6 +743,72 @@ def respond_to_proactive_suggestion(suggestion_id: str, payload: ProactiveRespon
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ProactiveSuggestionView(**updated)
+
+
+# --- Phase 10: Isolated & Hardened Specialist Modules ---
+
+
+@router.get("/specialists/status", response_model=SpecialistStatusResponse)
+def get_specialists_status():
+    return SpecialistStatusResponse(
+        india_paper_trading_enabled=is_india_paper_trading_enabled(),
+        india_live_trading_supported=False,
+        content_studio_enabled=is_content_studio_enabled(),
+        content_auto_publish_supported=False,
+    )
+
+
+@router.get("/specialists/india-paper/portfolio", response_model=PaperPortfolioResponse)
+def get_india_paper_portfolio():
+    return PaperPortfolioResponse(**india_paper_trader.get_portfolio_summary())
+
+
+@router.post("/specialists/india-paper/orders", response_model=PaperOrderResponse)
+def place_india_paper_order(payload: PaperOrderRequest, request: Request):
+    try:
+        result = india_paper_trader.place_paper_order(
+            symbol=payload.symbol,
+            side=payload.side,
+            quantity=payload.quantity,
+            price_inr=payload.price_inr,
+            mode=payload.mode,
+            rationale=payload.rationale,
+            caller_id=_caller(request),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return PaperOrderResponse(**result)
+
+
+@router.post("/specialists/content-studio/drafts", response_model=ContentDraftView)
+def create_content_studio_draft(payload: ContentDraftCreateRequest, request: Request):
+    try:
+        draft = content_studio_service.create_draft(
+            title=payload.title,
+            prompt=payload.prompt,
+            content_format=payload.content_format,
+            language=payload.language,
+            consent_confirmed=payload.consent_confirmed,
+            original_assets_only=payload.original_assets_only,
+            no_voice_or_face_cloning=payload.no_voice_or_face_cloning,
+            caller_id=_caller(request),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ContentDraftView(**draft)
+
+
+@router.get("/specialists/content-studio/drafts", response_model=ContentDraftListResponse)
+def list_content_studio_drafts(limit: int = 25):
+    rows = content_studio_service.list_drafts(limit=limit)
+    return ContentDraftListResponse(
+        count=len(rows),
+        drafts=[ContentDraftView(**item) for item in rows],
+    )
 
 
 

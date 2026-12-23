@@ -130,6 +130,12 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v2/proactive/evaluate"): {"caller": "Android / HUD / Scheduler", "data": "Personal", "side_effects": "Generates Grounded Proposal-Only Suggestions", "scope": "proactive:evaluate", "risk": "R0"},
     ("GET", "/api/v2/proactive/suggestions"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Proactive Suggestions Queue", "scope": "proactive:read", "risk": "R0"},
     ("POST", "/api/v2/proactive/suggestions/{suggestion_id}/respond"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Acknowledges, Snoozes, or Dismisses Suggestion", "scope": "proactive:write", "risk": "R1"},
+    # Phase 10 Isolated Specialist Modules (Disabled by default; Paper-only & Consent-guarded)
+    ("GET", "/api/v2/specialists/status"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Specialist Feature Flag Status", "scope": "specialists:read", "risk": "R0"},
+    ("GET", "/api/v2/specialists/india-paper/portfolio"): {"caller": "Android / HUD / API", "data": "Personal/Simulated", "side_effects": "Read-only Simulated INR Paper Portfolio", "scope": "specialists:read", "risk": "R0"},
+    ("POST", "/api/v2/specialists/india-paper/orders"): {"caller": "Android / HUD / API", "data": "Personal/Simulated", "side_effects": "Records Risk-Checked Paper-Only NSE/BSE Order", "scope": "specialists:paper_trade", "risk": "R1"},
+    ("POST", "/api/v2/specialists/content-studio/drafts"): {"caller": "Android / HUD / API", "data": "Personal/Creative", "side_effects": "Generates Consent & Copyright-Checked Reel Draft", "scope": "specialists:content", "risk": "R1"},
+    ("GET", "/api/v2/specialists/content-studio/drafts"): {"caller": "Android / HUD / API", "data": "Personal/Creative", "side_effects": "Read-only Content Studio Drafts List", "scope": "specialists:read", "risk": "R0"},
 }
 
 # Explicit tool classification: tool_name -> metadata

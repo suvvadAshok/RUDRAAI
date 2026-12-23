@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 98 total (`R0`: 48, `R1`: 24, `R2`: 24, `R3`: 2)
+- **HTTP Endpoints:** 103 total (`R0`: 51, `R1`: 26, `R2`: 24, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -105,6 +105,11 @@
 | `GET` | `/api/v2/proactive/suggestions` | Android / HUD / API | Personal | Read-only Proactive Suggestions Queue | `proactive:read` | **R0** |
 | `POST` | `/api/v2/proactive/suggestions/{suggestion_id}/respond` | Android / HUD / API | Personal | Acknowledges, Snoozes, or Dismisses Suggestion | `proactive:write` | **R1** |
 | `POST` | `/api/v2/remote-session` | Android Companion | System | Returns Manual Remote Handoff | `remote:handoff` | **R1** |
+| `GET` | `/api/v2/specialists/content-studio/drafts` | Android / HUD / API | Personal/Creative | Read-only Content Studio Drafts List | `specialists:read` | **R0** |
+| `POST` | `/api/v2/specialists/content-studio/drafts` | Android / HUD / API | Personal/Creative | Generates Consent & Copyright-Checked Reel Draft | `specialists:content` | **R1** |
+| `POST` | `/api/v2/specialists/india-paper/orders` | Android / HUD / API | Personal/Simulated | Records Risk-Checked Paper-Only NSE/BSE Order | `specialists:paper_trade` | **R1** |
+| `GET` | `/api/v2/specialists/india-paper/portfolio` | Android / HUD / API | Personal/Simulated | Read-only Simulated INR Paper Portfolio | `specialists:read` | **R0** |
+| `GET` | `/api/v2/specialists/status` | Android / HUD / API | System | Read-only Specialist Feature Flag Status | `specialists:read` | **R0** |
 | `POST` | `/api/v2/tasks` | Android / HUD / API | Personal/System | Plans & Runs Policy-Checked Task | `tasks:create` | **R2** |
 | `GET` | `/api/v2/tasks/{task_id}` | Android / HUD / API | Personal/System | Read-only Timeline & Audit | `tasks:read` | **R0** |
 | `POST` | `/api/v2/tasks/{task_id}/approve` | Android / HUD / API | System | Approves/Denies Bound Action | `tasks:approve` | **R2** |
