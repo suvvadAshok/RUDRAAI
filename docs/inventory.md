@@ -4,8 +4,8 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 70 total (`R0`: 33, `R1`: 18, `R2`: 17, `R3`: 2)
-- **Registered Tools:** 51 total (`R0`: 20, `R1`: 17, `R2`: 9, `R3`: 5)
+- **HTTP Endpoints:** 73 total (`R0`: 35, `R1`: 19, `R2`: 17, `R3`: 2)
+- **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -74,6 +74,9 @@
 | `POST` | `/api/v1/voice/listen` | HUD / API | Personal/Audio | Microphone Capture | `voice:listen` | **R2** |
 | `POST` | `/api/v1/voice/speak` | HUD / API | Personal | Local Audio Playback | `voice:speak` | **R1** |
 | `GET` | `/api/v1/voice/status` | HUD / API | System | Read-only | `voice:read` | **R0** |
+| `GET` | `/api/v2/computer-use/projects` | Android / HUD / API | System | Read-only Approved Projects | `computer_use:read` | **R0** |
+| `GET` | `/api/v2/computer-use/status` | Android / HUD / API | System | Read-only Feature Flag Status | `computer_use:read` | **R0** |
+| `POST` | `/api/v2/computer-use/workflows/project-health` | Android / HUD / API | System/Project | Runs Approved Project Health Workflow | `computer_use:project` | **R1** |
 | `GET` | `/api/v2/devices` | Android / HUD / API | System | Read-only (Sanitized) | `devices:read` | **R0** |
 | `POST` | `/api/v2/devices/pair` | Android / Windows Agent | Credentials/Secret | Creates Device Identity | `devices:pair` | **R2** |
 | `POST` | `/api/v2/devices/{device_id}/revoke` | Android / HUD / API | System | Revokes Device Access | `devices:revoke` | **R2** |
@@ -101,6 +104,7 @@
 | `check_unread_emails` | Personal/Email | IMAP Read-only | `email:read` | **R2** |
 | `close_application` | System | Terminates Process | `apps:close` | **R2** |
 | `complete_schedule_item` | Personal | DB Write | `organizer:write` | **R1** |
+| `computer_use_click_target` | System/Desktop | Clicks Verified Accessible/Validated Target | `computer_use:input` | **R2** |
 | `control_android_phone` | Personal/Device | Remote Android Action | `phone:control` | **R2** |
 | `copycat_superinvestor_13f` | External/Market | SEC EDGAR Read | `trader:read` | **R0** |
 | `delete_alarm` | Personal | DB Delete | `organizer:write` | **R1** |
@@ -123,7 +127,9 @@
 | `list_running_applications` | System | Read-only | `apps:read` | **R0** |
 | `lock_laptop` | System | Locks Desktop Session | `system:lock` | **R2** |
 | `media_control` | System | Sends Media Key | `system:settings` | **R1** |
+| `observe_desktop_state` | Personal/Screen | On-Demand Redacted Desktop Observation | `computer_use:observe` | **R0** |
 | `open_application` | System | Launches Desktop App | `apps:open` | **R1** |
+| `open_approved_project` | Workspace/Project | Verifies/Opens Approved Project Directory | `computer_use:project` | **R1** |
 | `open_folder` | Personal/Files | Opens Explorer Window | `files:open` | **R1** |
 | `open_url` | External | Opens Browser Tab | `browser:open` | **R1** |
 | `play_youtube_video` | External | HTTP Search + Opens Browser | `browser:open` | **R1** |
@@ -142,4 +148,5 @@
 | `size_and_risk_check_portfolio` | External/Market | Proposal Calculation | `trader:read` | **R0** |
 | `speak_aloud` | Personal | Local TTS Audio Output | `voice:speak` | **R1** |
 | `track_congress_pelosi_trades` | External/Market | House Clerk Read | `trader:read` | **R0** |
+| `verify_project_health` | System/Project | Localhost-Only HTTP Health Probe | `computer_use:health` | **R0** |
 | `write_or_edit_code_file` | Workspace/Code | Modifies Workspace Files | `devpilot:write` | **R2** |

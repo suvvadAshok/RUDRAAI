@@ -13,6 +13,7 @@ import app.tools.organizer_tools
 import app.tools.trader_tools
 import app.tools.phone_tools
 import app.tools.devpilot_tools
+import app.tools.computer_use_tools
 
 __all__ = [
     "BaseTool",

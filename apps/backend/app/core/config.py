@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     RUDRA_ALLOW_DEVPILOT_MUTATIONS: bool = False
     RUDRA_BRIDGE_SIGNATURE_TTL_SECONDS: int = 120
 
+    # Phase 4 Computer-Use Feature Flags (disabled by default per Blueprint Section 13)
+    COMPUTER_USE_ENABLED: bool = False
+    COMPUTER_USE_ALLOW_DRIVE: bool = False
+    RUDRA_APPROVED_PROJECTS: str = ""
+
     AUTOMATE_SECRET: str | None = None
     AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
 

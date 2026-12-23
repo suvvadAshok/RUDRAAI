@@ -20,7 +20,12 @@ if str(AGENT_ROOT) not in sys.path:
 
 from browser.adapter import open_url
 from communication.signing import build_signed_headers
-from desktop.adapter import get_active_window, get_desktop_session_name
+from desktop.adapter import (
+    get_active_window,
+    get_desktop_session_name,
+    observe_desktop_state,
+    open_approved_project,
+)
 from filesystem.adapter import read_file_content, search_files
 from system.adapter import (
     AGENT_VERSION,
@@ -33,6 +38,13 @@ from system.adapter import (
 
 log = logging.getLogger("rudra-windows-agent")
 
+def _verify_project_health_wrapper(project_name: str = "rudra", health_url: str = "") -> dict[str, Any]:
+    url = (health_url or "http://127.0.0.1:8000/api/v1/health").strip()
+    res = check_local_http_health(url)
+    res["project"] = project_name
+    return res
+
+
 ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "get_system_status": get_system_status,
     "list_running_applications": list_running_applications,
@@ -43,6 +55,9 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "read_file_content": read_file_content,
     "open_url": open_url,
     "get_active_window": get_active_window,
+    "observe_desktop_state": observe_desktop_state,
+    "open_approved_project": open_approved_project,
+    "verify_project_health": _verify_project_health_wrapper,
 }
 
 

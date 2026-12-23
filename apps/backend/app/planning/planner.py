@@ -99,6 +99,58 @@ class TaskPlanner:
         steps: list[PlannedStep] = []
         seq = 1
 
+        # Flagship v1 Workflow (Blueprint Section 19 / Ticket 16):
+        # Open approved project -> run predefined safe health check -> observe verified desktop state
+        if "project" in lower and any(k in lower for k in ("health", "check", "verify", "open")):
+            m_proj = re.search(r"project\s+['\"]?([a-zA-Z0-9_\-]+)['\"]?", goal, re.IGNORECASE)
+            project_name = m_proj.group(1).lower() if m_proj else "rudra"
+            m_url = re.search(r"(https?://(?:127\.0\.0\.1|localhost)(?::\d+)?/[^\s'\"]*)", goal, re.IGNORECASE)
+            health_url = m_url.group(1) if m_url else ""
+
+            steps.append(
+                self._enrich_step(
+                    sequence=seq,
+                    action_type="open_approved_project",
+                    tool_name="open_approved_project",
+                    arguments={"project_name": project_name, "launch_editor": False},
+                    preconditions=[f"Project '{project_name}' is listed in approved_project_registry"],
+                    expected_result=f"Approved project '{project_name}' directory verified and opened",
+                    idempotent=True,
+                    max_retries=1,
+                )
+            )
+            seq += 1
+
+            if any(k in lower for k in ("health", "verify", "check")):
+                steps.append(
+                    self._enrich_step(
+                        sequence=seq,
+                        action_type="verify_project_health",
+                        tool_name="verify_project_health",
+                        arguments={"project_name": project_name, "health_url": health_url},
+                        preconditions=["Health target is strictly localhost/127.0.0.1"],
+                        expected_result=f"Health endpoint for '{project_name}' responds HTTP 2xx",
+                        idempotent=True,
+                        max_retries=1,
+                    )
+                )
+                seq += 1
+
+                steps.append(
+                    self._enrich_step(
+                        sequence=seq,
+                        action_type="observe_desktop_state",
+                        tool_name="observe_desktop_state",
+                        arguments={},
+                        preconditions=["On-demand observation redacts sensitive windows"],
+                        expected_result="Sanitized postcondition desktop observation captured",
+                        idempotent=True,
+                        max_retries=0,
+                    )
+                )
+                seq += 1
+            return steps
+
         # Deterministic safe multi-step plans for known core workflows
         if any(k in lower for k in ("system status", "health check", "laptop status", "battery", "vitals")):
             steps.append(

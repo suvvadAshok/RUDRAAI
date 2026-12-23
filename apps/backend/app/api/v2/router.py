@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 
+from app.computer_use.controller import computer_use_controller
+from app.computer_use.projects import approved_project_registry
 from app.db.models.device import Device
 from app.db.models.task import ObservationSessionRecord
 from app.db.session import SessionLocal
@@ -14,12 +16,16 @@ from app.safety.audit import audit_service
 from app.safety.devices import device_registry
 from app.safety.policy import safety_policy_engine
 from app.schemas.v2 import (
+    ApprovedProjectView,
+    ComputerUseStatusResponse,
     DeviceListResponse,
     DevicePairRequest,
     DevicePairResponse,
     EmergencyStopResponse,
+    ExplicitStepSpec,
     ObservationSessionRequest,
     ObservationSessionResponse,
+    ProjectHealthWorkflowRequest,
     RemoteSessionRequest,
     RemoteSessionResponse,
     TaskApproveRequest,
@@ -282,3 +288,60 @@ def stop_observation_session(session_id: str, request: Request):
         summary=f"Stopped observation session {out.id[:8]}",
     )
     return out
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 — Controlled Computer-Use & First AI Desktop Workflow (Ticket 16)
+# ---------------------------------------------------------------------------
+
+@router.get("/computer-use/status", response_model=ComputerUseStatusResponse)
+def get_computer_use_status():
+    return computer_use_controller.get_status()
+
+
+@router.get("/computer-use/projects", response_model=list[ApprovedProjectView])
+def list_approved_projects():
+    return [p.to_dict() for p in approved_project_registry.list_projects()]
+
+
+@router.post("/computer-use/workflows/project-health", response_model=TaskDetailResponse)
+def run_project_health_workflow(payload: ProjectHealthWorkflowRequest, request: Request):
+    """
+    Rudra v1 Flagship Workflow (Blueprint Section 19 / Ticket 16):
+    Open approved project -> run predefined localhost health check -> capture redacted observation.
+    Respects feature flags, Guide/Dry-run/Drive modes, exact approvals, and cancellation.
+    """
+    steps = [
+        ExplicitStepSpec(
+            action_type="open_approved_project",
+            tool_name="open_approved_project",
+            arguments={"project_name": payload.project_name, "launch_editor": payload.launch_editor},
+            expected_result=f"Approved project '{payload.project_name}' verified and opened",
+            idempotent=True,
+            max_retries=1,
+        ),
+        ExplicitStepSpec(
+            action_type="verify_project_health",
+            tool_name="verify_project_health",
+            arguments={"project_name": payload.project_name, "health_url": payload.health_url},
+            expected_result=f"Health endpoint for '{payload.project_name}' responds HTTP 2xx",
+            idempotent=True,
+            max_retries=1,
+        ),
+        ExplicitStepSpec(
+            action_type="observe_desktop_state",
+            tool_name="observe_desktop_state",
+            arguments={},
+            expected_result="Sanitized postcondition desktop observation captured",
+            idempotent=True,
+            max_retries=0,
+        ),
+    ]
+    return task_orchestrator.create_and_advance_task(
+        goal=f"Open approved project '{payload.project_name}' and verify health endpoint",
+        mode=payload.mode,
+        target_device_id=payload.target_device_id,
+        explicit_steps=steps,
+        caller_id=_caller(request),
+    )
+

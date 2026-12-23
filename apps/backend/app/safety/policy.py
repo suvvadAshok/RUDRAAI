@@ -117,6 +117,11 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "build_test_and_deploy_code": ToolPolicySpec(RiskTier.R3, "devpilot:execute", 60),
     "write_or_edit_code_file": ToolPolicySpec(RiskTier.R2, "devpilot:write", 20),
     "deploy_workspace_to_cloud": ToolPolicySpec(RiskTier.R3, "devpilot:deploy", 30),
+    # Phase 4 Controlled Computer-Use (feature-flagged, disabled by default)
+    "observe_desktop_state": ToolPolicySpec(RiskTier.R0, "computer_use:observe", 10),
+    "open_approved_project": ToolPolicySpec(RiskTier.R1, "computer_use:project", 15),
+    "verify_project_health": ToolPolicySpec(RiskTier.R0, "computer_use:health", 15),
+    "computer_use_click_target": ToolPolicySpec(RiskTier.R2, "computer_use:input", 10),
 }
 
 
@@ -301,6 +306,33 @@ class SafetyPolicyEngine:
                 ok, _, reason = validate_filesystem_path(folder_name)
                 if not ok:
                     return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
+
+        # 4b. Feature flags for Phase 4 Computer-Use subsystem (disabled by default per Blueprint Section 13)
+        if tool_name in ("observe_desktop_state", "open_approved_project", "verify_project_health", "computer_use_click_target"):
+            from app.computer_use.controller import is_computer_use_enabled, is_drive_mode_enabled
+
+            if not is_computer_use_enabled():
+                return PolicyDecision(
+                    allowed=False,
+                    risk_tier=spec.risk_tier,
+                    scope=spec.permission_scope,
+                    reason=(
+                        f"Computer-use tool '{tool_name}' is disabled by default "
+                        "(set COMPUTER_USE_ENABLED=true to enable controlled computer-use)."
+                    ),
+                    requires_approval=True,
+                )
+            if tool_name == "computer_use_click_target" and not is_drive_mode_enabled():
+                return PolicyDecision(
+                    allowed=False,
+                    risk_tier=spec.risk_tier,
+                    scope=spec.permission_scope,
+                    reason=(
+                        "Active UI click input requires bounded Drive mode "
+                        "(set COMPUTER_USE_ALLOW_DRIVE=true after safety verification)."
+                    ),
+                    requires_approval=True,
+                )
 
         # 5. Remaining R3 tools default-deny without explicit approval
         if spec.risk_tier == RiskTier.R3 and not approved:
