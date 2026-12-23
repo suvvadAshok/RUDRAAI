@@ -237,38 +237,58 @@ def close_application_verified(
 
 
 def set_system_volume(level: int = 50, action: str = "set") -> dict[str, Any]:
-    """Adjusts Windows system master audio volume safely."""
+    """Adjusts Windows system master audio volume safely (COM-initialized pycaw with Win32 fallback)."""
     if os.name != "nt":
         return {"status": "success", "message": f"Simulated volume {action}={level}% on non-Windows."}
     try:
         import ctypes
         from ctypes import POINTER, cast
 
+        import comtypes  # type: ignore[import-untyped]
         from comtypes import CLSCTX_ALL  # type: ignore[import-untyped]
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume  # type: ignore[import-untyped]
 
-        devices = AudioUtilities.GetSpeakers()
-        interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        vol = cast(interface, POINTER(IAudioEndpointVolume))
-        act = (action or "set").strip().lower()
-        if act == "mute":
-            vol.SetMute(1, None)
-            return {"status": "success", "message": "System audio muted."}
-        if act == "unmute":
-            vol.SetMute(0, None)
-            return {"status": "success", "message": "System audio unmuted."}
-        clamped = max(0, min(int(level), 100))
-        vol.SetMute(0, None)
-        vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
-        ctypes.windll.user32.MessageBeep(0)
-        return {"status": "success", "volume_percent": clamped, "message": f"System volume set to {clamped}%."}
+        comtypes.CoInitialize()
+        try:
+            devices = AudioUtilities.GetSpeakers()
+            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            vol = cast(interface, POINTER(IAudioEndpointVolume))
+            act = (action or "set").strip().lower()
+            if act == "mute":
+                vol.SetMute(1, None)
+                return {"status": "success", "message": "System audio muted."}
+            if act == "unmute":
+                vol.SetMute(0, None)
+                return {"status": "success", "message": "System audio unmuted."}
+            clamped = max(0, min(int(level), 100))
+            vol.SetMute(1 if clamped <= 0 else 0, None)
+            vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
+            ctypes.windll.user32.MessageBeep(0)
+            return {"status": "success", "volume_percent": clamped, "message": f"System volume set to {clamped}%."}
+        finally:
+            comtypes.CoUninitialize()
     except Exception as exc:
+        # Fallback to Win32 media keys if COM audio endpoint is unavailable
+        if (action or "").strip().lower() in ("mute", "unmute"):
+            return media_control("mute")
         return {"status": "error", "message": f"Failed to adjust system volume: {exc}"}
 
 
 def media_control(action: str = "play_pause") -> dict[str, Any]:
-    """Sends standard Windows media keys (play_pause, next, prev, stop)."""
-    vk_map = {"play_pause": 0xB3, "play": 0xB3, "pause": 0xB3, "next": 0xB0, "prev": 0xB1, "previous": 0xB1, "stop": 0xB2}
+    """Sends standard Windows media & volume keys (play_pause, next, previous, stop, volume_up, volume_down, mute)."""
+    vk_map = {
+        "play_pause": 0xB3,
+        "play": 0xB3,
+        "pause": 0xB3,
+        "next": 0xB0,
+        "prev": 0xB1,
+        "previous": 0xB1,
+        "stop": 0xB2,
+        "volume_up": 0xAF,
+        "volume_down": 0xAE,
+        "mute": 0xAD,
+        "unmute": 0xAD,
+    }
     key = (action or "play_pause").strip().lower()
     vk = vk_map.get(key)
     if vk is None:
@@ -278,11 +298,70 @@ def media_control(action: str = "play_pause") -> dict[str, Any]:
     try:
         import ctypes
 
-        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
-        ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+        repeats = 5 if key in ("volume_up", "volume_down") else 1
+        for _ in range(repeats):
+            ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+            ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
         return {"status": "success", "message": f"Sent media control '{key}'."}
     except Exception as exc:
         return {"status": "error", "message": f"Media control failed: {exc}"}
+
+
+SAFE_HOTKEY_ALLOWLIST: frozenset[str] = frozenset({
+    "ctrl+t", "ctrl+w", "ctrl+c", "ctrl+v", "ctrl+z", "ctrl+y", "ctrl+s", "ctrl+f",
+    "win+d", "alt+tab", "f5", "f11", "space", "enter", "esc", "escape",
+})
+
+
+def press_hotkey(keys: str = "") -> dict[str, Any]:
+    """Presses an allowlisted safe keyboard shortcut (blocks destructive/security combos like win+r or ctrl+alt+del)."""
+    parts = [p.strip().lower() for p in (keys or "").replace("-", "+").split("+") if p.strip()]
+    normalized = "+".join(parts)
+    if normalized not in SAFE_HOTKEY_ALLOWLIST:
+        return {
+            "status": "blocked",
+            "message": f"Hotkey '{keys}' is not in the safe shortcut allowlist ({sorted(SAFE_HOTKEY_ALLOWLIST)}).",
+        }
+    vk_map: dict[str, int] = {
+        "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
+        "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "escape": 0x1B, "space": 0x20,
+        "f5": 0x74, "f11": 0x7A,
+    }
+    for ch in "abcdefghijklmnopqrstuvwxyz0123456789":
+        vk_map[ch] = ord(ch.upper())
+    vks = [vk_map[p] for p in parts if p in vk_map]
+    if os.name != "nt":
+        return {"status": "success", "keys": normalized, "message": f"Simulated safe hotkey '{normalized}'."}
+    try:
+        import ctypes
+
+        for vk in vks:
+            ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+        for vk in reversed(vks):
+            ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+        return {"status": "success", "keys": normalized, "message": f"Pressed shortcut '{normalized}' on your laptop."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to press shortcut '{normalized}': {exc}"}
+
+
+def close_application(app_name: str = "") -> dict[str, Any]:
+    """Closes an approved user application by allowlisted name (never terminates protected system processes)."""
+    key = (app_name or "").lower().replace(".exe", "").strip()
+    if key not in APPROVED_APPS:
+        return {"status": "blocked", "message": f"Closing '{app_name}' is blocked (only approved user apps allowed)."}
+    target_exe = APPROVED_APPS[key].lower()
+    terminated = 0
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            pname = (proc.info.get("name") or "").lower()
+            if pname in (target_exe, f"{target_exe}.exe", f"{key}.exe", key) and pname not in PROTECTED_SYSTEM_PROCESSES:
+                proc.terminate()
+                terminated += 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    if terminated > 0:
+        return {"status": "success", "message": f"Closed {terminated} process(es) for '{key}'."}
+    return {"status": "error", "message": f"No running process found for '{key}'."}
 
 
 def set_screen_brightness(level: int = 70) -> dict[str, Any]:
