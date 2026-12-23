@@ -87,6 +87,14 @@ class DeviceGateway:
                 return False
             return (time.time() - sess.last_heartbeat_at) <= self.HEARTBEAT_TTL_SECONDS
 
+    def get_first_online_device_id(self) -> str | None:
+        now = time.time()
+        with self._lock:
+            for dev_id, sess in self._sessions.items():
+                if (now - sess.last_heartbeat_at) <= self.HEARTBEAT_TTL_SECONDS:
+                    return dev_id
+        return None
+
     def get_device_runtime_status(self, device_id: str) -> dict[str, Any]:
         with self._lock:
             sess = self._sessions.get(device_id)

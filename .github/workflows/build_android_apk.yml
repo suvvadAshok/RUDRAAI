@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - deploy/**
+      - feat/**
     paths:
       - "apps/android/**"
       - ".github/workflows/build_android_apk.yml"
