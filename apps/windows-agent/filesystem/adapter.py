@@ -198,3 +198,30 @@ def upload_file(
         "size_bytes": len(raw),
         "sha256": actual_sha,
     }
+
+
+def open_folder(folder_name: str = "Desktop") -> dict[str, Any]:
+    """Opens an approved folder in Windows File Explorer."""
+    import subprocess
+
+    home = Path.home()
+    aliases = {
+        "desktop": str(home / "Desktop"),
+        "downloads": str(home / "Downloads"),
+        "documents": str(home / "Documents"),
+        "pictures": str(home / "Pictures"),
+        "music": str(home / "Music"),
+        "videos": str(home / "Videos"),
+    }
+    raw_target = aliases.get((folder_name or "Desktop").strip().lower(), (folder_name or "Desktop").strip())
+    ok, path, reason = validate_path(raw_target)
+    if not ok or path is None:
+        return {"status": "blocked", "message": reason}
+    if not path.exists():
+        return {"status": "error", "message": f"Folder not found: {raw_target}"}
+    try:
+        if os.name == "nt":
+            subprocess.Popen(["explorer.exe", str(path)])
+        return {"status": "success", "path": str(path), "message": f"Opened folder '{path}'."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to open folder: {exc}"}

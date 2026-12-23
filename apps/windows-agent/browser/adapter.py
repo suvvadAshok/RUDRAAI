@@ -107,7 +107,7 @@ def _extract_html_summary(raw_html: str) -> tuple[str, str, list[str]]:
     return title[:200], text[:2000], field_names[:30]
 
 
-def open_url(url: str = "") -> dict[str, Any]:
+def open_url(url: str = "", browser: str = "") -> dict[str, Any]:
     ok, safe_url, reason = validate_url(url)
     if not ok:
         return {"status": "blocked", "message": reason}
@@ -116,6 +116,28 @@ def open_url(url: str = "") -> dict[str, Any]:
         return {"status": "success", "url": safe_url, "message": f"Opened '{safe_url}' in browser."}
     except Exception as exc:
         return {"status": "error", "message": f"Failed to open URL: {exc}"}
+
+
+def search_web(query: str = "", platform: str = "google") -> dict[str, Any]:
+    """Searches Google or YouTube in the user's browser under domain policy."""
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return {"status": "error", "message": "Search query cannot be empty."}
+    encoded = urllib.parse.quote_plus(clean_q)
+    plat = (platform or "google").strip().lower()
+    url = (
+        f"https://www.youtube.com/results?search_query={encoded}"
+        if plat == "youtube"
+        else f"https://www.google.com/search?q={encoded}"
+    )
+    ok, safe_url, reason = validate_url(url)
+    if not ok:
+        return {"status": "blocked", "message": reason}
+    try:
+        webbrowser.open(safe_url)
+        return {"status": "success", "url": safe_url, "message": f"Searched '{clean_q}' on {plat} in browser."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to open web search: {exc}"}
 
 
 def inspect_page(

@@ -11,7 +11,7 @@ from app.exceptions.custom_exceptions import (
 
 class OllamaService:
     def __init__(self):
-        self.client = ollama.Client(host=settings.OLLAMA_HOST)
+        self.client = ollama.Client(host=settings.OLLAMA_HOST, timeout=45.0)
 
     def is_connected(self) -> bool:
         try:
