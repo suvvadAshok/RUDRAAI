@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -187,10 +189,13 @@ private fun RudraCompanionApp(store: CredentialStore) {
                 2 -> PairingSettingsScreen(
                     current = creds,
                     statusMessage = statusMessage,
-                    onPair = { baseUrl, label, bootstrapToken, challengeId, pairingCode ->
+                    onPair = { baseUrl, label, bootstrapToken, hfToken, challengeId, pairingCode ->
                         scope.launch {
                             isBusy = true
-                            val updated = creds.copy(baseUrl = baseUrl.trim().trimEnd('/'))
+                            val updated = creds.copy(
+                                baseUrl = baseUrl.trim().trimEnd('/'),
+                                hfSpaceToken = hfToken.trim(),
+                            )
                             creds = updated
                             store.save(updated)
                             api.pairThisPhone(label, bootstrapToken, challengeId, pairingCode).fold(
@@ -240,30 +245,43 @@ private fun RudraCompanionApp(store: CredentialStore) {
 private fun PairingSettingsScreen(
     current: RudraCredentials,
     statusMessage: String?,
-    onPair: (baseUrl: String, label: String, bootstrapToken: String, challengeId: String, pairingCode: String) -> Unit,
+    onPair: (baseUrl: String, label: String, bootstrapToken: String, hfToken: String, challengeId: String, pairingCode: String) -> Unit,
     onRotate: () -> Unit,
     onClear: () -> Unit,
 ) {
     var baseUrl by remember(current.baseUrl) { mutableStateOf(current.baseUrl) }
     var label by remember { mutableStateOf("My Android Phone") }
     var bootstrapToken by remember { mutableStateOf("") }
+    var hfToken by remember(current.hfSpaceToken) { mutableStateOf(current.hfSpaceToken) }
     var challengeId by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text("Pair Android Companion", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Enter your Windows laptop's Tailscale backend URL, bootstrap token, and optional one-time pairing challenge from /api/v2/devices/pairing-challenge.",
-            style = MaterialTheme.typography.bodySmall,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = baseUrl.contains(".hf.space", ignoreCase = true),
+                onClick = { baseUrl = CredentialStore.DEFAULT_CLOUD_URL },
+                label = { Text("Cloud HF Space") },
+            )
+            FilterChip(
+                selected = !baseUrl.contains(".hf.space", ignoreCase = true),
+                onClick = { baseUrl = CredentialStore.DEFAULT_TAILSCALE_URL },
+                label = { Text("Tailscale Local") },
+            )
+        }
         OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Rudra Backend URL") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Phone Label") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = bootstrapToken, onValueChange = { bootstrapToken = it }, label = { Text("Bootstrap RUDRA_API_TOKEN (one-time)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = bootstrapToken, onValueChange = { bootstrapToken = it }, label = { Text("RUDRA_API_TOKEN (bootstrap)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = hfToken, onValueChange = { hfToken = it }, label = { Text("HF Token (only if Space is Private)") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = challengeId, onValueChange = { challengeId = it }, label = { Text("Challenge ID (optional one-time)") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = pairingCode, onValueChange = { pairingCode = it }, label = { Text("Pairing Code (optional one-time)") }, modifier = Modifier.fillMaxWidth())
 
         Button(
-            onClick = { onPair(baseUrl, label, bootstrapToken, challengeId, pairingCode) },
+            onClick = { onPair(baseUrl, label, bootstrapToken, hfToken, challengeId, pairingCode) },
             enabled = baseUrl.isNotBlank() && bootstrapToken.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {

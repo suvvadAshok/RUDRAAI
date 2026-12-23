@@ -30,7 +30,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           git remote add hf "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}"
-          git fetch hf main --depth=1
+          git fetch hf main
 
           if git diff --quiet hf/main..HEAD; then
             echo "Hugging Face Space is already up to date with main. Skipping push."

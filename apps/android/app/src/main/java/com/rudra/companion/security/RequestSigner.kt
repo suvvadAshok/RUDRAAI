@@ -56,9 +56,15 @@ data class RudraCredentials(
     val baseUrl: String,
     val deviceId: String,
     val deviceSecret: String,
+    val hfSpaceToken: String = "",
 )
 
 class CredentialStore(context: Context) {
+    companion object {
+        const val DEFAULT_CLOUD_URL = "https://suvvada1403-rudra-ai.hf.space"
+        const val DEFAULT_TAILSCALE_URL = "http://100.64.0.1:8000"
+    }
+
     private val prefs = EncryptedSharedPreferences.create(
         context,
         "rudra_secure_prefs",
@@ -68,9 +74,10 @@ class CredentialStore(context: Context) {
     )
 
     fun load(): RudraCredentials = RudraCredentials(
-        baseUrl = prefs.getString("base_url", "http://100.64.0.1:8000") ?: "http://100.64.0.1:8000",
+        baseUrl = prefs.getString("base_url", DEFAULT_CLOUD_URL) ?: DEFAULT_CLOUD_URL,
         deviceId = prefs.getString("device_id", "") ?: "",
         deviceSecret = prefs.getString("device_secret", "") ?: "",
+        hfSpaceToken = prefs.getString("hf_space_token", "") ?: "",
     )
 
     fun save(creds: RudraCredentials) {
@@ -78,6 +85,7 @@ class CredentialStore(context: Context) {
             .putString("base_url", creds.baseUrl.trim().trimEnd('/'))
             .putString("device_id", creds.deviceId.trim())
             .putString("device_secret", creds.deviceSecret.trim())
+            .putString("hf_space_token", creds.hfSpaceToken.trim())
             .apply()
     }
 

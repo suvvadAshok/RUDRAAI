@@ -74,8 +74,16 @@ class RudraApiClient(private val credsProvider: () -> RudraCredentials) {
         val bodyBytes = body?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
 
         val builder = Request.Builder().url(url)
+        // If connecting to a Private Hugging Face Space, attach HF Space bearer token via Authorization
+        // while using X-Rudra-Token or per-device HMAC headers for Rudra's own API auth.
+        if (creds.hfSpaceToken.isNotBlank() && url.contains(".hf.space", ignoreCase = true)) {
+            builder.header("Authorization", "Bearer ${creds.hfSpaceToken.trim()}")
+        }
         if (!bootstrapToken.isNullOrBlank()) {
-            builder.header("Authorization", "Bearer ${bootstrapToken.trim()}")
+            builder.header("X-Rudra-Token", bootstrapToken.trim())
+            if (creds.hfSpaceToken.isBlank()) {
+                builder.header("Authorization", "Bearer ${bootstrapToken.trim()}")
+            }
         } else if (creds.deviceId.isNotBlank() && creds.deviceSecret.isNotBlank()) {
             val signed = RequestSigner.signHeaders(
                 deviceId = creds.deviceId,
