@@ -100,6 +100,14 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v2/computer-use/status"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Feature Flag Status", "scope": "computer_use:read", "risk": "R0"},
     ("GET", "/api/v2/computer-use/projects"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Approved Projects", "scope": "computer_use:read", "risk": "R0"},
     ("POST", "/api/v2/computer-use/workflows/project-health"): {"caller": "Android / HUD / API", "data": "System/Project", "side_effects": "Runs Approved Project Health Workflow", "scope": "computer_use:project", "risk": "R1"},
+    # Phase 5 Personal Memory v2 (Tickets 17-18)
+    ("POST", "/api/v2/memory"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Typed Memory Write + Provenance", "scope": "memory:write", "risk": "R1"},
+    ("GET", "/api/v2/memory"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Memory Inspection", "scope": "memory:read", "risk": "R0"},
+    ("GET", "/api/v2/memory/conflicts"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Uncertain/Conflict Queue", "scope": "memory:read", "risk": "R0"},
+    ("GET", "/api/v2/memory/export"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Exports Durable Memories (JSON)", "scope": "memory:read", "risk": "R0"},
+    ("POST", "/api/v2/memory/search"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Hybrid Retrieval", "scope": "memory:read", "risk": "R0"},
+    ("PATCH", "/api/v2/memory/{memory_id}"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Corrects/Verifies Memory Record", "scope": "memory:write", "risk": "R1"},
+    ("DELETE", "/api/v2/memory/{memory_id}"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Permanent Memory Deletion", "scope": "memory:delete", "risk": "R2"},
 }
 
 # Explicit tool classification: tool_name -> metadata
