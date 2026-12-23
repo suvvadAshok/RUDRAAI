@@ -168,6 +168,7 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "open_folder": {"data": "Personal/Files", "side_effects": "Opens Explorer Window", "scope": "files:open", "risk": "R1"},
     # Browser
     "open_url": {"data": "External", "side_effects": "Opens Domain-Checked Browser Tab", "scope": "browser:open", "risk": "R1"},
+    "get_open_browser_tabs": {"data": "Personal/Browser", "side_effects": "Read-only Redacted Chrome/Edge UIA Tab Listing", "scope": "browser:read", "risk": "R0"},
     "inspect_web_page": {"data": "External", "side_effects": "Read-only Domain-Checked Page Inspection & Prompt-Injection Scan", "scope": "browser:read", "risk": "R0"},
     "fill_web_form": {"data": "External", "side_effects": "Approval-Gated Non-Sensitive Demo Form Submission", "scope": "browser:form", "risk": "R2"},
     "play_youtube_video": {"data": "External", "side_effects": "HTTP Search + Opens Browser", "scope": "browser:open", "risk": "R1"},

@@ -5,7 +5,7 @@
 
 ## Summary
 - **HTTP Endpoints:** 110 total (`R0`: 54, `R1`: 28, `R2`: 26, `R3`: 2)
-- **Registered Tools:** 62 total (`R0`: 24, `R1`: 18, `R2`: 15, `R3`: 5)
+- **Registered Tools:** 63 total (`R0`: 25, `R1`: 18, `R2`: 15, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -157,6 +157,7 @@
 | `get_inbox_summary` | Personal/Email | IMAP Read + Optional LLM | `email:read` | **R2** |
 | `get_latest_news` | Public | External HTTP Read | `news:read` | **R0** |
 | `get_night_shift_reports` | Personal | Read-only | `organizer:read` | **R0** |
+| `get_open_browser_tabs` | Personal/Browser | Read-only Redacted Chrome/Edge UIA Tab Listing | `browser:read` | **R0** |
 | `get_phone_status` | Device | Read-only | `phone:read` | **R0** |
 | `get_portfolio_summary` | Personal/Financial | Read-only | `trader:read` | **R0** |
 | `get_system_status` | System | Read-only | `system:read` | **R0** |

@@ -128,8 +128,8 @@ class AgentService:
             selected.update(["get_system_status", "get_health_status"])
         if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory"]):
             selected.update(["search_files", "read_file_content", "open_folder"])
-        if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play "]):
-            selected.update(["play_youtube_video", "open_url", "search_web"])
+        if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play ", "tab", "tabs", "chrome", "edge", "browser"]):
+            selected.update(["play_youtube_video", "open_url", "search_web", "get_open_browser_tabs"])
         if any(k in msg for k in ["command", "powershell", "terminal", "cmd", "shell"]):
             selected.update(["run_command"])
 
@@ -139,6 +139,22 @@ class AgentService:
         """Fast deterministic intent router for lightweight local models (qwen2.5:3b) on complex multi-tool skills."""
         msg = user_message.strip()
         lower = msg.lower()
+
+        # 0. Count / list open Chrome or Edge browser tabs
+        if re.search(r"\b(how many|count|list|open|number of)\b.*\b(chrome|edge|browser)\b.*\btabs?\b|\b(chrome|edge|browser)\s+tabs?\b", lower):
+            browser_target = "edge" if "edge" in lower else ("chrome" if "chrome" in lower else "all")
+            res = tool_registry.execute_tool("get_open_browser_tabs", {"browser": browser_target})
+            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            if res.get("success") and data.get("status") == "success":
+                tcount = data.get("tab_count", 0)
+                wcount = data.get("window_count", 0)
+                tab_list = data.get("tabs") or []
+                preview = "\n".join(f"- {t}" for t in tab_list[:10])
+                extra = f"\n\nOpen tabs:\n{preview}" if preview else ""
+                reply = f"You currently have **{tcount} open {browser_target} tab(s)** across {wcount} window(s).{extra}"
+                return reply, [{"tool": "get_open_browser_tabs", "arguments": {"browser": browser_target}, "result": f"{tcount} tabs"}]
+            err = data.get("error") or res.get("error") or "Could not inspect browser tabs."
+            return f"I couldn't inspect your browser tabs right now: {err}", [{"tool": "get_open_browser_tabs", "arguments": {"browser": browser_target}, "result": err}]
 
         # 1a. Execute Buy / Sell Trade (e.g. "Buy 10 shares of NVDA", "Sell 5 RELIANCE.NS", "Buy $500 of AAPL")
         m_trade_usd = re.search(r"\b(buy|sell)\s+\$(\d+(?:\.\d+)?)\s+(?:of\s+|in\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)

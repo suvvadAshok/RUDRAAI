@@ -18,7 +18,13 @@ AGENT_ROOT = Path(__file__).resolve().parent.parent
 if str(AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(AGENT_ROOT))
 
-from browser.adapter import inspect_page, open_url, preview_form_fill, search_web  # noqa: E402
+from browser.adapter import (  # noqa: E402
+    get_open_browser_tabs,
+    inspect_page,
+    open_url,
+    preview_form_fill,
+    search_web,
+)
 from communication.signing import build_signed_headers  # noqa: E402
 from desktop.adapter import (  # noqa: E402
     find_accessible_element,
@@ -85,6 +91,7 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "open_folder": open_folder,
     "open_url": open_url,
     "search_web": search_web,
+    "get_open_browser_tabs": get_open_browser_tabs,
     "inspect_web_page": inspect_page,
     "fill_web_form": preview_form_fill,
     "get_active_window": get_active_window,
