@@ -63,6 +63,13 @@ class Settings(BaseSettings):
     INTEGRATION_GMAIL_ENABLED: bool = True
     INTEGRATION_ORGANIZER_ENABLED: bool = True
 
+    # Phase 9 Proactive Intelligence (opt-in by default, quiet-hours-aware, anti-spam)
+    PROACTIVE_ENABLED: bool = False
+    PROACTIVE_QUIET_START: str = "22:00"
+    PROACTIVE_QUIET_END: str = "07:00"
+    PROACTIVE_COOLDOWN_MINUTES: int = 120
+    PROACTIVE_MAX_DAILY_NUDGES: int = 5
+
     AUTOMATE_SECRET: str | None = None
     AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
 

@@ -537,6 +537,74 @@ class MCPRpcResponse(BaseModel):
     error: dict[str, Any] | None = None
 
 
+# --- Phase 9 Proactive Intelligence ---
+
+ProactiveCategory = Literal["schedule", "goal", "memory_conflict"]
+ProactiveResponseAction = Literal["acknowledge", "snooze", "dismiss"]
+
+
+class ProactivePreferencesView(BaseModel):
+    enabled: bool
+    quiet_hours_enabled: bool
+    quiet_start: str
+    quiet_end: str
+    cooldown_minutes: int
+    max_daily_nudges: int
+    allowed_categories: list[str]
+    updated_at: str
+
+
+class ProactivePreferencesUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    quiet_hours_enabled: bool | None = None
+    quiet_start: str | None = Field(default=None, min_length=5, max_length=5)
+    quiet_end: str | None = Field(default=None, min_length=5, max_length=5)
+    cooldown_minutes: int | None = Field(default=None, ge=1, le=1440)
+    max_daily_nudges: int | None = Field(default=None, ge=1, le=50)
+    allowed_categories: list[ProactiveCategory] | None = None
+
+
+class ProactiveEvaluateRequest(BaseModel):
+    now_hhmm: str | None = Field(default=None, min_length=5, max_length=5)
+    date_str: str | None = Field(default=None, min_length=10, max_length=10)
+
+
+class ProactiveSuggestionView(BaseModel):
+    id: str
+    dedupe_key: str
+    category: str
+    title: str
+    message: str
+    explanation: str
+    source_type: str
+    source_id: str
+    confidence: float
+    suggested_action: str | None = None
+    status: str
+    snooze_until: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class ProactiveEvaluateResponse(BaseModel):
+    evaluated_at: str
+    eval_time: str
+    suppressed_reason: str | None = None
+    generated_count: int
+    generated: list[ProactiveSuggestionView]
+
+
+class ProactiveSuggestionListResponse(BaseModel):
+    count: int
+    suggestions: list[ProactiveSuggestionView]
+
+
+class ProactiveRespondRequest(BaseModel):
+    action: ProactiveResponseAction
+    snooze_minutes: int = Field(default=60, ge=5, le=1440)
+
+
+
 
 
 
