@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     PROACTIVE_COOLDOWN_MINUTES: int = 120
     PROACTIVE_MAX_DAILY_NUDGES: int = 5
 
+    # Phase 10 Isolated Specialist Modules (strictly disabled by default)
+    SPECIALIST_INDIA_PAPER_TRADING_ENABLED: bool = False
+    SPECIALIST_CONTENT_STUDIO_ENABLED: bool = False
+    PAPER_TRADING_INITIAL_CASH_INR: float = 500000.0
+    PAPER_TRADING_MAX_ORDER_PCT: float = 20.0
+    PAPER_TRADING_MIN_CASH_BUFFER_PCT: float = 10.0
+
     AUTOMATE_SECRET: str | None = None
     AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
 

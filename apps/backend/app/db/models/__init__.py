@@ -6,6 +6,7 @@ from app.db.models.device import Device
 from app.db.models.memory_v2 import MemoryRecord
 from app.db.models.model_trace import ModelTraceRecord
 from app.db.models.proactive import ProactivePreferenceRecord, ProactiveSuggestionRecord
+from app.db.models.specialists import ContentProjectRecord, PaperTradeRecord
 from app.db.models.task import (
     ActionEventRecord,
     ApprovalRecord,
@@ -22,6 +23,8 @@ __all__ = [
     "ModelTraceRecord",
     "ProactivePreferenceRecord",
     "ProactiveSuggestionRecord",
+    "PaperTradeRecord",
+    "ContentProjectRecord",
     "Alarm",
     "ScheduleItem",
     "IdeaNote",

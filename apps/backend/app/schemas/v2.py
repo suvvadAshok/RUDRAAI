@@ -604,6 +604,104 @@ class ProactiveRespondRequest(BaseModel):
     snooze_minutes: int = Field(default=60, ge=5, le=1440)
 
 
+# --- Phase 10 Isolated Specialist Modules ---
+
+ContentFormat = Literal["reel_short", "explainer_video", "carousel"]
+ContentLanguage = Literal["en", "te", "te-en"]
+
+
+class SpecialistStatusResponse(BaseModel):
+    india_paper_trading_enabled: bool
+    india_live_trading_supported: bool
+    content_studio_enabled: bool
+    content_auto_publish_supported: bool
+
+
+class PaperHoldingView(BaseModel):
+    symbol: str
+    exchange: str
+    quantity: int
+    avg_cost_inr: float
+    mark_price_inr: float
+    market_value_inr: float
+
+
+class PaperPortfolioResponse(BaseModel):
+    enabled: bool
+    mode: str
+    live_execution_supported: bool
+    currency: str
+    initial_cash_inr: float
+    cash_inr: float
+    invested_value_inr: float
+    total_equity_inr: float
+    holdings: list[PaperHoldingView]
+    trade_count: int
+    disclaimer: str
+
+
+class PaperOrderRequest(BaseModel):
+    symbol: str = Field(..., min_length=4, max_length=25)
+    side: Literal["BUY", "SELL"]
+    quantity: int = Field(..., ge=1, le=100000)
+    price_inr: float | None = Field(default=None, gt=0)
+    mode: str = Field(default="paper", min_length=1, max_length=20)
+    rationale: str = Field(default="", max_length=500)
+
+
+class PaperTradeView(BaseModel):
+    id: str
+    symbol: str
+    exchange: str
+    side: str
+    quantity: int
+    price_inr: float
+    notional_inr: float
+    mode: str
+    rationale: str
+    risk_verdict: str
+    created_at: str
+
+
+class PaperOrderResponse(BaseModel):
+    trade: PaperTradeView
+    portfolio: PaperPortfolioResponse
+
+
+class ContentDraftCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=160)
+    prompt: str = Field(..., min_length=5, max_length=2000)
+    content_format: ContentFormat = "reel_short"
+    language: ContentLanguage = "en"
+    consent_confirmed: bool = False
+    original_assets_only: bool = False
+    no_voice_or_face_cloning: bool = False
+
+
+class ContentDraftView(BaseModel):
+    id: str
+    title: str
+    content_format: str
+    language: str
+    prompt: str
+    consent_confirmed: bool
+    original_assets_only: bool
+    no_voice_or_face_cloning: bool
+    guardrail_status: str
+    guardrail_notes: str
+    storyboard: list[dict[str, Any]]
+    provenance_label: str
+    auto_publish_supported: bool
+    status: str
+    created_at: str
+
+
+class ContentDraftListResponse(BaseModel):
+    count: int
+    drafts: list[ContentDraftView]
+
+
+
 
 
 
