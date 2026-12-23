@@ -12,13 +12,28 @@ android {
         applicationId = "com.rudra.companion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = System.getenv("APK_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("APK_VERSION_NAME") ?: "1.0.0"
+    }
+
+    val ksPath = System.getenv("KEYSTORE_PATH")
+    signingConfigs {
+        if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: "rudra"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (signingConfigs.findByName("release") != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

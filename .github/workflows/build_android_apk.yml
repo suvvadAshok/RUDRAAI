@@ -17,6 +17,9 @@ on:
       - ".github/workflows/build_android_apk.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -41,12 +44,27 @@ jobs:
             yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Build installable Android APK (Debug & Release-signed)
+      - name: Build installable Android APK (Release if keystore configured, else Debug)
         working-directory: apps/android
+        env:
+          APK_VERSION_CODE: ${{ github.run_number }}
+          APK_VERSION_NAME: 1.0.${{ github.run_number }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle assembleDebug --no-daemon --stacktrace
           mkdir -p build/apks
-          cp app/build/outputs/apk/debug/app-debug.apk build/apks/rudra-companion-cloud.apk
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            export KEYSTORE_PATH="$PWD/release.keystore"
+            gradle assembleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk build/apks/rudra-companion-cloud.apk
+            rm -f release.keystore
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk build/apks/rudra-companion-cloud.apk
+          fi
           ls -lh build/apks/rudra-companion-cloud.apk
 
       - name: Upload installable RUDRA Companion APK artifact
@@ -55,3 +73,34 @@ jobs:
           name: rudra-companion-apk
           path: apps/android/build/apks/rudra-companion-cloud.apk
           retention-days: 30
+
+      - name: Publish direct APK to GitHub Release 'latest' (on main)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK="apps/android/build/apks/rudra-companion-cloud.apk"
+          NOTES="Automated RUDRA Android Companion build v1.0.${GITHUB_RUN_NUMBER} (commit ${GITHUB_SHA:0:7}). Download and tap rudra-companion-cloud.apk directly on Android."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "$APK" --clobber
+            gh release edit latest --title "RUDRA Companion APK (Latest v1.0.${GITHUB_RUN_NUMBER})" --notes "$NOTES"
+          else
+            gh release create latest "$APK" --title "RUDRA Companion APK (Latest v1.0.${GITHUB_RUN_NUMBER})" --notes "$NOTES" --latest
+          fi
+
+      - name: Auto-send updated APK straight to your phone via Telegram (on main)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT_ID" ]; then
+            echo "Telegram auto-delivery skipped (add TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_CHAT_ID in GitHub Repo Secrets to auto-send every new APK directly to your phone)."
+            exit 0
+          fi
+          curl -fsS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendDocument" \
+            -F "chat_id=${TG_CHAT_ID}" \
+            -F "document=@apps/android/build/apks/rudra-companion-cloud.apk" \
+            -F "caption=⚡ RUDRA Companion APK v1.0.${GITHUB_RUN_NUMBER} (${GITHUB_SHA:0:7}) ready! Tap to install/update directly on your phone." \
+            > /dev/null
+          echo "Sent updated APK directly to Telegram chat."

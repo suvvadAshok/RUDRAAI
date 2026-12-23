@@ -1,5 +1,7 @@
 package com.rudra.companion
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -294,6 +296,7 @@ private fun PairingSettingsScreen(
     var hfToken by remember(current.hfSpaceToken) { mutableStateOf(current.hfSpaceToken) }
     var challengeId by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -333,6 +336,16 @@ private fun PairingSettingsScreen(
                 OutlinedButton(onClick = onRotate) { Text("Rotate Key") }
                 OutlinedButton(onClick = onClear) { Text("Clear Local Credentials") }
             }
+        }
+
+        OutlinedButton(
+            onClick = {
+                val url = "https://github.com/suvvadAshok/RUDRAAI/releases/latest/download/rudra-companion-cloud.apk"
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Download Latest APK Update")
         }
 
         statusMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
