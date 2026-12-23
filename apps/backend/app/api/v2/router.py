@@ -11,6 +11,7 @@ from app.db.models.device import Device
 from app.db.models.task import ObservationSessionRecord
 from app.db.session import SessionLocal
 from app.gateway.device_gateway import device_gateway
+from app.memory.service import memory_v2_service
 from app.orchestration.task_orchestrator import TaskNotFoundError, task_orchestrator
 from app.safety.approvals import ApprovalError
 from app.safety.audit import audit_service
@@ -24,6 +25,13 @@ from app.schemas.v2 import (
     DevicePairResponse,
     EmergencyStopResponse,
     ExplicitStepSpec,
+    MemoryV2CreateRequest,
+    MemoryV2ExportResponse,
+    MemoryV2ListResponse,
+    MemoryV2RecordView,
+    MemoryV2SearchRequest,
+    MemoryV2SearchResponse,
+    MemoryV2UpdateRequest,
     ObservationSessionRequest,
     ObservationSessionResponse,
     ProjectHealthWorkflowRequest,
@@ -346,4 +354,91 @@ def run_project_health_workflow(payload: ProjectHealthWorkflowRequest, request: 
         explicit_steps=steps,
         caller_id=_caller(request),
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 5 — Personal Memory v2 (Typed Provenance, Conflicts, Export, Delete)
+# ---------------------------------------------------------------------------
+
+@router.post("/memory", response_model=MemoryV2RecordView)
+def create_memory_v2(payload: MemoryV2CreateRequest, request: Request):
+    return memory_v2_service.create_memory(
+        memory_type=payload.memory_type,
+        key=payload.key,
+        value=payload.value,
+        origin_type=payload.origin_type,
+        source=payload.source,
+        confidence=payload.confidence,
+        retention_policy=payload.retention_policy,
+        verified_by_user=payload.verified_by_user,
+        task_id=payload.task_id,
+        tags=payload.tags,
+        caller_id=_caller(request),
+    )
+
+
+@router.get("/memory", response_model=MemoryV2ListResponse)
+def list_memories_v2(
+    memory_type: str | None = None,
+    origin_type: str | None = None,
+    status: str | None = None,
+    include_uncertain: bool = True,
+):
+    items = memory_v2_service.list_memories(
+        memory_type=memory_type,
+        origin_type=origin_type,
+        status=status,
+        include_uncertain=include_uncertain,
+    )
+    return {"count": len(items), "items": items}
+
+
+@router.get("/memory/conflicts", response_model=MemoryV2ListResponse)
+def list_memory_conflicts_v2():
+    items = memory_v2_service.list_conflicts()
+    return {"count": len(items), "items": items}
+
+
+@router.get("/memory/export", response_model=MemoryV2ExportResponse)
+def export_memories_v2(request: Request):
+    return memory_v2_service.export_memories(caller_id=_caller(request))
+
+
+@router.post("/memory/search", response_model=MemoryV2SearchResponse)
+def search_memories_v2(payload: MemoryV2SearchRequest):
+    return memory_v2_service.search_memories(
+        query=payload.query,
+        memory_types=list(payload.memory_types) if payload.memory_types else None,
+        limit=payload.limit,
+        include_uncertain=payload.include_uncertain,
+        require_verified_procedural=payload.require_verified_procedural,
+    )
+
+
+@router.patch("/memory/{memory_id}", response_model=MemoryV2RecordView)
+def update_memory_v2(memory_id: str, payload: MemoryV2UpdateRequest, request: Request):
+    updated = memory_v2_service.update_memory(
+        memory_id,
+        value=payload.value,
+        confidence=payload.confidence,
+        retention_policy=payload.retention_policy,
+        verified_by_user=payload.verified_by_user,
+        status=payload.status,
+        source=payload.source,
+        tags=payload.tags,
+        resolve_conflict=payload.resolve_conflict,
+        caller_id=_caller(request),
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Memory record not found.")
+    return updated
+
+
+@router.delete("/memory/{memory_id}")
+def delete_memory_v2(memory_id: str, request: Request):
+    ok = memory_v2_service.delete_memory(memory_id, caller_id=_caller(request))
+    if not ok:
+        raise HTTPException(status_code=404, detail="Memory record not found.")
+    return {"deleted": True, "memory_id": memory_id}
+
 

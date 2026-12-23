@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 73 total (`R0`: 35, `R1`: 19, `R2`: 17, `R3`: 2)
+- **HTTP Endpoints:** 80 total (`R0`: 39, `R1`: 21, `R2`: 18, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -82,6 +82,13 @@
 | `POST` | `/api/v2/devices/{device_id}/revoke` | Android / HUD / API | System | Revokes Device Access | `devices:revoke` | **R2** |
 | `POST` | `/api/v2/emergency-stop` | Android / HUD / API | System | Global Kill Switch | `safety:emergency_stop` | **R1** |
 | `POST` | `/api/v2/emergency-stop/reset` | Android / HUD / API | System | Clears Emergency Stop | `safety:emergency_stop` | **R2** |
+| `GET` | `/api/v2/memory` | Android / HUD / API | Personal | Read-only Memory Inspection | `memory:read` | **R0** |
+| `POST` | `/api/v2/memory` | Android / HUD / API | Personal | Typed Memory Write + Provenance | `memory:write` | **R1** |
+| `GET` | `/api/v2/memory/conflicts` | Android / HUD / API | Personal | Read-only Uncertain/Conflict Queue | `memory:read` | **R0** |
+| `GET` | `/api/v2/memory/export` | Android / HUD / API | Personal | Exports Durable Memories (JSON) | `memory:read` | **R0** |
+| `POST` | `/api/v2/memory/search` | Android / HUD / API | Personal | Read-only Hybrid Retrieval | `memory:read` | **R0** |
+| `DELETE` | `/api/v2/memory/{memory_id}` | Android / HUD / API | Personal | Permanent Memory Deletion | `memory:delete` | **R2** |
+| `PATCH` | `/api/v2/memory/{memory_id}` | Android / HUD / API | Personal | Corrects/Verifies Memory Record | `memory:write` | **R1** |
 | `POST` | `/api/v2/observation/session` | Android / HUD / API | Personal/Screen | Starts Consented Screen Session | `screen:observe` | **R2** |
 | `POST` | `/api/v2/observation/session/{session_id}/stop` | Android / HUD / API | System | Stops Screen Observation | `screen:observe` | **R0** |
 | `POST` | `/api/v2/remote-session` | Android Companion | System | Returns Manual Remote Handoff | `remote:handoff` | **R1** |

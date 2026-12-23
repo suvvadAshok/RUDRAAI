@@ -238,3 +238,87 @@ class ProjectHealthWorkflowRequest(BaseModel):
     target_device_id: str | None = None
     launch_editor: bool = False
 
+
+# --- Phase 5 Personal Memory v2 (Tickets 17-18) ---
+
+MemoryType = Literal["profile", "semantic", "episodic", "procedural", "goal"]
+MemoryOriginType = Literal["user_stated", "model_inferred", "device_observation", "task_outcome"]
+MemoryRetentionPolicy = Literal["permanent", "90d", "30d", "session"]
+MemoryStatus = Literal["active", "uncertain", "superseded"]
+
+
+class MemoryV2CreateRequest(BaseModel):
+    memory_type: MemoryType
+    key: str = Field(..., min_length=1, max_length=120)
+    value: str = Field(..., min_length=1, max_length=4000)
+    origin_type: MemoryOriginType = "user_stated"
+    source: str = Field(default="user:direct", min_length=1, max_length=200)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    retention_policy: MemoryRetentionPolicy = "permanent"
+    verified_by_user: bool | None = None
+    task_id: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class MemoryV2UpdateRequest(BaseModel):
+    value: str | None = Field(default=None, min_length=1, max_length=4000)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    retention_policy: MemoryRetentionPolicy | None = None
+    verified_by_user: bool | None = None
+    status: MemoryStatus | None = None
+    source: str | None = Field(default=None, min_length=1, max_length=200)
+    tags: list[str] | None = None
+    resolve_conflict: bool = False
+
+
+class MemoryV2RecordView(BaseModel):
+    id: str
+    memory_type: str
+    key: str
+    value: str
+    origin_type: str
+    source: str
+    confidence: float
+    retention_policy: str
+    expires_at: str | None = None
+    verified_by_user: bool
+    version: int
+    status: str
+    conflict_with_id: str | None = None
+    task_id: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class MemoryV2ListResponse(BaseModel):
+    count: int
+    items: list[MemoryV2RecordView]
+
+
+class MemoryV2SearchRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500)
+    memory_types: list[MemoryType] | None = None
+    limit: int = Field(default=5, ge=1, le=25)
+    include_uncertain: bool = False
+    require_verified_procedural: bool = True
+
+
+class MemoryV2SearchHit(BaseModel):
+    record: MemoryV2RecordView
+    score: float
+    match_reason: str
+
+
+class MemoryV2SearchResponse(BaseModel):
+    query: str
+    count: int
+    hits: list[MemoryV2SearchHit]
+
+
+class MemoryV2ExportResponse(BaseModel):
+    exported_at: str
+    count: int
+    items: list[MemoryV2RecordView]
+
+
