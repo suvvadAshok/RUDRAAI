@@ -91,11 +91,13 @@ class WindowsAgentRuntime:
         device_id: str,
         device_secret: str,
         heartbeat_interval: float = 15.0,
+        hf_space_token: str = "",
     ) -> None:
         self.ws_url = ws_url
         self.device_id = device_id
         self.device_secret = device_secret
         self.heartbeat_interval = heartbeat_interval
+        self.hf_space_token = hf_space_token.strip()
         self._cancelled_cmds: set[str] = set()
 
     def build_telemetry(self) -> dict[str, Any]:
@@ -150,6 +152,8 @@ class WindowsAgentRuntime:
                 method="GET",
                 path=ws_path,
             )
+            if self.hf_space_token and ".hf.space" in self.ws_url.lower():
+                headers["Authorization"] = f"Bearer {self.hf_space_token}"
             try:
                 log.info(f"Connecting Windows agent (device={self.device_id[:8]}) to {self.ws_url}...")
                 async with websockets.connect(self.ws_url, additional_headers=headers) as ws:

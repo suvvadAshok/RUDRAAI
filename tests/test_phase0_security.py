@@ -287,3 +287,27 @@ def test_secret_redaction_strips_telegram_bearer_and_headers():
     )
     assert filt.filter(rec) is True
     assert "AAAnotherSecretTokenXYZ123456" not in rec.getMessage()
+
+
+def test_x_rudra_token_takes_precedence_over_private_hf_bearer(auth_headers):
+    """When Private HF Space requires Authorization: Bearer <hf_token>, X-Rudra-Token must win for RUDRA auth."""
+    client = _client()
+    rudra_token = auth_headers["Authorization"].split(" ", 1)[1]
+
+    r_ok = client.get(
+        "/api/v2/devices",
+        headers={
+            "Authorization": "Bearer proxy-hf-space-token-ignored-by-rudra",
+            "X-Rudra-Token": rudra_token,
+        },
+    )
+    assert r_ok.status_code == 200
+
+    r_bad = client.get(
+        "/api/v2/devices",
+        headers={
+            "Authorization": f"Bearer {rudra_token}",
+            "X-Rudra-Token": "wrong-rudra-token",
+        },
+    )
+    assert r_bad.status_code == 403

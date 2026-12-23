@@ -43,11 +43,17 @@ def main() -> int:
     ws_url = _get("RUDRA_WS_URL", "ws://127.0.0.1:8000/api/v2/ws/agent")
     device_id = _get("RUDRA_DEVICE_ID")
     device_secret = _get("RUDRA_DEVICE_SECRET")
+    hf_space_token = _get("HF_SPACE_TOKEN") or _get("HF_TOKEN")
     if not (device_id and device_secret):
         print("ERROR: Set RUDRA_DEVICE_ID and RUDRA_DEVICE_SECRET in .env (issue via POST /api/v2/devices/pair).")
         return 1
 
-    runtime = WindowsAgentRuntime(ws_url=ws_url, device_id=device_id, device_secret=device_secret)
+    runtime = WindowsAgentRuntime(
+        ws_url=ws_url,
+        device_id=device_id,
+        device_secret=device_secret,
+        hf_space_token=hf_space_token,
+    )
     try:
         asyncio.run(runtime.run_forever())
     except KeyboardInterrupt:
