@@ -19,6 +19,7 @@ from app.models.registry import is_cloud_llm_enabled, model_registry
 from app.models.router import ModelRoutingError, model_router
 from app.models.traces import model_trace_service
 from app.orchestration.task_orchestrator import TaskNotFoundError, task_orchestrator
+from app.proactive.engine import proactive_engine
 from app.safety.approvals import ApprovalError
 from app.safety.audit import audit_service
 from app.safety.devices import device_registry
@@ -56,6 +57,13 @@ from app.schemas.v2 import (
     MultimodalProposeResponse,
     ObservationSessionRequest,
     ObservationSessionResponse,
+    ProactiveEvaluateRequest,
+    ProactiveEvaluateResponse,
+    ProactivePreferencesUpdateRequest,
+    ProactivePreferencesView,
+    ProactiveRespondRequest,
+    ProactiveSuggestionListResponse,
+    ProactiveSuggestionView,
     ProjectHealthWorkflowRequest,
     RemoteSessionRequest,
     RemoteSessionResponse,
@@ -655,6 +663,77 @@ def handle_scoped_mcp_rpc(payload: MCPRpcRequest, request: Request):
         approved=payload.approved,
     )
     return MCPRpcResponse(**resp)
+
+
+# --- Phase 9: Grounded, Explainable, Quiet-Hours-Aware Proactive Intelligence ---
+
+
+@router.get("/proactive/preferences", response_model=ProactivePreferencesView)
+def get_proactive_preferences():
+    return ProactivePreferencesView(**proactive_engine.get_preferences())
+
+
+@router.put("/proactive/preferences", response_model=ProactivePreferencesView)
+def update_proactive_preferences(payload: ProactivePreferencesUpdateRequest, request: Request):
+    try:
+        updated = proactive_engine.update_preferences(
+            enabled=payload.enabled,
+            quiet_hours_enabled=payload.quiet_hours_enabled,
+            quiet_start=payload.quiet_start,
+            quiet_end=payload.quiet_end,
+            cooldown_minutes=payload.cooldown_minutes,
+            max_daily_nudges=payload.max_daily_nudges,
+            allowed_categories=list(payload.allowed_categories) if payload.allowed_categories is not None else None,
+            caller_id=_caller(request),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ProactivePreferencesView(**updated)
+
+
+@router.post("/proactive/evaluate", response_model=ProactiveEvaluateResponse)
+def evaluate_proactive_suggestions(request: Request, payload: ProactiveEvaluateRequest | None = None):
+    req = payload or ProactiveEvaluateRequest()
+    try:
+        result = proactive_engine.evaluate_suggestions(
+            now_hhmm=req.now_hhmm,
+            date_str=req.date_str,
+            caller_id=_caller(request),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ProactiveEvaluateResponse(
+        evaluated_at=result["evaluated_at"],
+        eval_time=result["eval_time"],
+        suppressed_reason=result["suppressed_reason"],
+        generated_count=result["generated_count"],
+        generated=[ProactiveSuggestionView(**item) for item in result["generated"]],
+    )
+
+
+@router.get("/proactive/suggestions", response_model=ProactiveSuggestionListResponse)
+def list_proactive_suggestions(status: str | None = None, limit: int = 25):
+    rows = proactive_engine.list_suggestions(status=status, limit=limit)
+    return ProactiveSuggestionListResponse(
+        count=len(rows),
+        suggestions=[ProactiveSuggestionView(**item) for item in rows],
+    )
+
+
+@router.post("/proactive/suggestions/{suggestion_id}/respond", response_model=ProactiveSuggestionView)
+def respond_to_proactive_suggestion(suggestion_id: str, payload: ProactiveRespondRequest, request: Request):
+    try:
+        updated = proactive_engine.respond_to_suggestion(
+            suggestion_id,
+            action=payload.action,
+            snooze_minutes=payload.snooze_minutes,
+            caller_id=_caller(request),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ProactiveSuggestionView(**updated)
 
 
 

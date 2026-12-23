@@ -124,6 +124,12 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v2/mcp/servers"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Registers Allowlisted External MCP Server", "scope": "mcp:admin", "risk": "R2"},
     ("POST", "/api/v2/mcp/servers/{server_id}/invoke"): {"caller": "Android / HUD / API", "data": "Personal/External", "side_effects": "Invokes Allowlisted External MCP Tool (Audited)", "scope": "mcp:invoke", "risk": "R2"},
     ("POST", "/api/v2/mcp/rpc"): {"caller": "Scoped MCP Client", "data": "Personal/System", "side_effects": "Policy-Gated JSON-RPC 2.0 MCP Server Bridge", "scope": "mcp:rpc", "risk": "R2"},
+    # Phase 9 Proactive Intelligence (Opt-in, Quiet-Hours-Aware, Explainable)
+    ("GET", "/api/v2/proactive/preferences"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Proactive Preferences & Quiet Hours", "scope": "proactive:read", "risk": "R0"},
+    ("PUT", "/api/v2/proactive/preferences"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Updates Opt-In & Quiet Hours Preferences (Audited)", "scope": "proactive:write", "risk": "R1"},
+    ("POST", "/api/v2/proactive/evaluate"): {"caller": "Android / HUD / Scheduler", "data": "Personal", "side_effects": "Generates Grounded Proposal-Only Suggestions", "scope": "proactive:evaluate", "risk": "R0"},
+    ("GET", "/api/v2/proactive/suggestions"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Proactive Suggestions Queue", "scope": "proactive:read", "risk": "R0"},
+    ("POST", "/api/v2/proactive/suggestions/{suggestion_id}/respond"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Acknowledges, Snoozes, or Dismisses Suggestion", "scope": "proactive:write", "risk": "R1"},
 }
 
 # Explicit tool classification: tool_name -> metadata

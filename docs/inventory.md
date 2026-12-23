@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 93 total (`R0`: 45, `R1`: 22, `R2`: 24, `R3`: 2)
+- **HTTP Endpoints:** 98 total (`R0`: 48, `R1`: 24, `R2`: 24, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -99,6 +99,11 @@
 | `GET` | `/api/v2/models/traces` | Android / HUD / API | System | Read-only Sanitized Model Routing Traces | `models:read` | **R0** |
 | `POST` | `/api/v2/observation/session` | Android / HUD / API | Personal/Screen | Starts Consented Screen Session | `screen:observe` | **R2** |
 | `POST` | `/api/v2/observation/session/{session_id}/stop` | Android / HUD / API | System | Stops Screen Observation | `screen:observe` | **R0** |
+| `POST` | `/api/v2/proactive/evaluate` | Android / HUD / Scheduler | Personal | Generates Grounded Proposal-Only Suggestions | `proactive:evaluate` | **R0** |
+| `GET` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Read-only Proactive Preferences & Quiet Hours | `proactive:read` | **R0** |
+| `PUT` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Updates Opt-In & Quiet Hours Preferences (Audited) | `proactive:write` | **R1** |
+| `GET` | `/api/v2/proactive/suggestions` | Android / HUD / API | Personal | Read-only Proactive Suggestions Queue | `proactive:read` | **R0** |
+| `POST` | `/api/v2/proactive/suggestions/{suggestion_id}/respond` | Android / HUD / API | Personal | Acknowledges, Snoozes, or Dismisses Suggestion | `proactive:write` | **R1** |
 | `POST` | `/api/v2/remote-session` | Android Companion | System | Returns Manual Remote Handoff | `remote:handoff` | **R1** |
 | `POST` | `/api/v2/tasks` | Android / HUD / API | Personal/System | Plans & Runs Policy-Checked Task | `tasks:create` | **R2** |
 | `GET` | `/api/v2/tasks/{task_id}` | Android / HUD / API | Personal/System | Read-only Timeline & Audit | `tasks:read` | **R0** |
