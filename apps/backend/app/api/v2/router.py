@@ -11,6 +11,8 @@ from app.db.models.device import Device
 from app.db.models.task import ObservationSessionRecord
 from app.db.session import SessionLocal
 from app.gateway.device_gateway import device_gateway
+from app.integrations.mcp_bridge import scoped_mcp_client, scoped_mcp_server
+from app.integrations.registry import integration_registry
 from app.memory.service import memory_v2_service
 from app.models.adapters import InferenceRequest
 from app.models.registry import is_cloud_llm_enabled, model_registry
@@ -29,6 +31,14 @@ from app.schemas.v2 import (
     DevicePairResponse,
     EmergencyStopResponse,
     ExplicitStepSpec,
+    IntegrationListResponse,
+    IntegrationSpecView,
+    IntegrationToggleRequest,
+    MCPClientInvokeRequest,
+    MCPClientInvokeResponse,
+    MCPRpcRequest,
+    MCPRpcResponse,
+    MCPServerRegisterRequest,
     MemoryV2CreateRequest,
     MemoryV2ExportResponse,
     MemoryV2ListResponse,
@@ -568,6 +578,83 @@ def list_model_traces(limit: int = 25):
         count=len(rows),
         traces=[ModelTraceView(**row) for row in rows],
     )
+
+
+# --- Phase 8: Scoped MCP & Policy-Gated Integrations ---
+
+
+@router.get("/integrations", response_model=IntegrationListResponse)
+def list_integrations():
+    items = [IntegrationSpecView(**spec.to_dict()) for spec in integration_registry.list_integrations()]
+    return IntegrationListResponse(count=len(items), integrations=items)
+
+
+@router.post("/integrations/{integration_id}/toggle", response_model=IntegrationSpecView)
+def toggle_integration_kill_switch(integration_id: str, payload: IntegrationToggleRequest, request: Request):
+    try:
+        updated = integration_registry.set_enabled(
+            integration_id,
+            payload.enabled,
+            caller_id=_caller(request),
+            reason=payload.reason,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return IntegrationSpecView(**updated.to_dict())
+
+
+@router.post("/mcp/servers", response_model=IntegrationSpecView)
+def register_scoped_mcp_server(payload: MCPServerRegisterRequest, request: Request):
+    try:
+        spec = integration_registry.register_mcp_client(
+            server_id=payload.server_id,
+            display_name=payload.display_name,
+            transport=payload.transport,
+            endpoint=payload.endpoint,
+            allowed_tools=payload.allowed_tools,
+            allowed_scopes=payload.allowed_scopes,
+            max_risk_tier=payload.max_risk_tier,
+            rate_limit_per_minute=payload.rate_limit_per_minute,
+            enabled=payload.enabled,
+            description=payload.description,
+            caller_id=_caller(request),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IntegrationSpecView(**spec.to_dict())
+
+
+@router.post("/mcp/servers/{server_id}/invoke", response_model=MCPClientInvokeResponse)
+def invoke_external_mcp_tool(server_id: str, payload: MCPClientInvokeRequest, request: Request):
+    try:
+        data = scoped_mcp_client.invoke_tool(
+            server_id=server_id,
+            tool_name=payload.tool_name,
+            arguments=payload.arguments,
+            risk_tier=payload.risk_tier,
+            approved=payload.approved,
+            caller_id=_caller(request),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return MCPClientInvokeResponse(**data)
+
+
+@router.post("/mcp/rpc", response_model=MCPRpcResponse)
+def handle_scoped_mcp_rpc(payload: MCPRpcRequest, request: Request):
+    resp = scoped_mcp_server.handle_rpc(
+        method=payload.method,
+        params=payload.params,
+        req_id=payload.id,
+        caller_id=_caller(request),
+        granted_scopes=payload.granted_scopes,
+        approved=payload.approved,
+    )
+    return MCPRpcResponse(**resp)
 
 
 

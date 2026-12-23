@@ -465,5 +465,78 @@ class ModelTraceListResponse(BaseModel):
     traces: list[ModelTraceView]
 
 
+# --- Phase 8 Scoped MCP & Policy-Gated Integrations ---
+
+
+class IntegrationSpecView(BaseModel):
+    integration_id: str
+    display_name: str
+    kind: str
+    enabled: bool
+    allowed_scopes: list[str]
+    allowed_tools: list[str]
+    max_risk_tier: str
+    rate_limit_per_minute: int
+    transport: str
+    endpoint: str | None = None
+    sandbox_mode: str
+    description: str
+
+
+class IntegrationListResponse(BaseModel):
+    count: int
+    integrations: list[IntegrationSpecView]
+
+
+class IntegrationToggleRequest(BaseModel):
+    enabled: bool
+    reason: str = Field(default="", max_length=300)
+
+
+class MCPServerRegisterRequest(BaseModel):
+    server_id: str = Field(..., min_length=2, max_length=49)
+    display_name: str = Field(default="", max_length=120)
+    transport: Literal["stdio", "http"] = "http"
+    endpoint: str = Field(..., min_length=1, max_length=500)
+    allowed_tools: list[str] = Field(..., min_length=1)
+    allowed_scopes: list[str] | None = None
+    max_risk_tier: Literal["R0", "R1", "R2"] = "R1"
+    rate_limit_per_minute: int = Field(default=20, ge=1, le=120)
+    enabled: bool = False
+    description: str = Field(default="", max_length=300)
+
+
+class MCPClientInvokeRequest(BaseModel):
+    tool_name: str = Field(..., min_length=1, max_length=120)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    risk_tier: Literal["R0", "R1", "R2"] = "R1"
+    approved: bool = False
+
+
+class MCPClientInvokeResponse(BaseModel):
+    server_id: str
+    tool_name: str
+    risk_tier: str
+    latency_ms: int
+    result: Any
+
+
+class MCPRpcRequest(BaseModel):
+    jsonrpc: str = "2.0"
+    id: int | str = 1
+    method: str = Field(..., min_length=1, max_length=100)
+    params: dict[str, Any] = Field(default_factory=dict)
+    granted_scopes: list[str] | None = None
+    approved: bool = False
+
+
+class MCPRpcResponse(BaseModel):
+    jsonrpc: str = "2.0"
+    id: int | str
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+
+
+
 
 

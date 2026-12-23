@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 88 total (`R0`: 44, `R1`: 22, `R2`: 20, `R3`: 2)
+- **HTTP Endpoints:** 93 total (`R0`: 45, `R1`: 22, `R2`: 24, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -82,6 +82,11 @@
 | `POST` | `/api/v2/devices/{device_id}/revoke` | Android / HUD / API | System | Revokes Device Access | `devices:revoke` | **R2** |
 | `POST` | `/api/v2/emergency-stop` | Android / HUD / API | System | Global Kill Switch | `safety:emergency_stop` | **R1** |
 | `POST` | `/api/v2/emergency-stop/reset` | Android / HUD / API | System | Clears Emergency Stop | `safety:emergency_stop` | **R2** |
+| `GET` | `/api/v2/integrations` | Android / HUD / API | System | Read-only Integration & Kill-Switch Status | `integrations:read` | **R0** |
+| `POST` | `/api/v2/integrations/{integration_id}/toggle` | Android / HUD / API | System | Toggles Per-Integration Kill Switch (Audited) | `integrations:admin` | **R2** |
+| `POST` | `/api/v2/mcp/rpc` | Scoped MCP Client | Personal/System | Policy-Gated JSON-RPC 2.0 MCP Server Bridge | `mcp:rpc` | **R2** |
+| `POST` | `/api/v2/mcp/servers` | Android / HUD / API | System | Registers Allowlisted External MCP Server | `mcp:admin` | **R2** |
+| `POST` | `/api/v2/mcp/servers/{server_id}/invoke` | Android / HUD / API | Personal/External | Invokes Allowlisted External MCP Tool (Audited) | `mcp:invoke` | **R2** |
 | `GET` | `/api/v2/memory` | Android / HUD / API | Personal | Read-only Memory Inspection | `memory:read` | **R0** |
 | `POST` | `/api/v2/memory` | Android / HUD / API | Personal | Typed Memory Write + Provenance | `memory:write` | **R1** |
 | `GET` | `/api/v2/memory/conflicts` | Android / HUD / API | Personal | Read-only Uncertain/Conflict Queue | `memory:read` | **R0** |

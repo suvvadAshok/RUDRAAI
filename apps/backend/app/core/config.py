@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     CLOUD_LLM_API_KEY: str | None = None
     RUDRA_AVAILABLE_RAM_GB: float = 8.0
 
+    # Phase 8 Scoped MCP & Integrations (default-off MCP; per-integration kill switches)
+    MCP_SERVER_ENABLED: bool = False
+    MCP_MAX_RISK_TIER: str = "R1"
+    MCP_RATE_LIMIT_PER_MINUTE: int = 30
+    INTEGRATION_GMAIL_ENABLED: bool = True
+    INTEGRATION_ORGANIZER_ENABLED: bool = True
+
     AUTOMATE_SECRET: str | None = None
     AUTOMATE_TO_EMAIL: str | None = "suvvada03@gmail.com"
 

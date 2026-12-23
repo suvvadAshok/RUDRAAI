@@ -334,6 +334,19 @@ class SafetyPolicyEngine:
                     requires_approval=True,
                 )
 
+        # 4c. Phase 8 per-integration kill switches (no bypass across v1, v2, or MCP)
+        from app.integrations.registry import integration_registry
+
+        integ_ok, _, integ_reason = integration_registry.check_tool_allowed(tool_name)
+        if not integ_ok:
+            return PolicyDecision(
+                allowed=False,
+                risk_tier=spec.risk_tier,
+                scope=spec.permission_scope,
+                reason=integ_reason,
+                requires_approval=True,
+            )
+
         # 5. Remaining R3 tools default-deny without explicit approval
         if spec.risk_tier == RiskTier.R3 and not approved:
             return PolicyDecision(
