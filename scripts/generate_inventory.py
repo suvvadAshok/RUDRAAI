@@ -136,6 +136,10 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v2/specialists/india-paper/orders"): {"caller": "Android / HUD / API", "data": "Personal/Simulated", "side_effects": "Records Risk-Checked Paper-Only NSE/BSE Order", "scope": "specialists:paper_trade", "risk": "R1"},
     ("POST", "/api/v2/specialists/content-studio/drafts"): {"caller": "Android / HUD / API", "data": "Personal/Creative", "side_effects": "Generates Consent & Copyright-Checked Reel Draft", "scope": "specialists:content", "risk": "R1"},
     ("GET", "/api/v2/specialists/content-studio/drafts"): {"caller": "Android / HUD / API", "data": "Personal/Creative", "side_effects": "Read-only Content Studio Drafts List", "scope": "specialists:read", "risk": "R0"},
+    # Phase 11 Production Hardening (Ops Diagnostics & Sanitized Crash Reporting)
+    ("GET", "/api/v2/ops/diagnostics"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Zero-Secret Production Diagnostics Bundle", "scope": "ops:read", "risk": "R0"},
+    ("POST", "/api/v2/ops/crashes"): {"caller": "Backend / Windows Agent / Android / HUD", "data": "System", "side_effects": "Records Secret-Redacted Crash Report", "scope": "ops:write", "risk": "R1"},
+    ("GET", "/api/v2/ops/crashes"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Sanitized Crash Reports", "scope": "ops:read", "risk": "R0"},
 }
 
 # Explicit tool classification: tool_name -> metadata

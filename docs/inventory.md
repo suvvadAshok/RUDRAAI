@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 103 total (`R0`: 51, `R1`: 26, `R2`: 24, `R3`: 2)
+- **HTTP Endpoints:** 106 total (`R0`: 53, `R1`: 27, `R2`: 24, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -99,6 +99,9 @@
 | `GET` | `/api/v2/models/traces` | Android / HUD / API | System | Read-only Sanitized Model Routing Traces | `models:read` | **R0** |
 | `POST` | `/api/v2/observation/session` | Android / HUD / API | Personal/Screen | Starts Consented Screen Session | `screen:observe` | **R2** |
 | `POST` | `/api/v2/observation/session/{session_id}/stop` | Android / HUD / API | System | Stops Screen Observation | `screen:observe` | **R0** |
+| `GET` | `/api/v2/ops/crashes` | Android / HUD / Ops | System | Read-only Sanitized Crash Reports | `ops:read` | **R0** |
+| `POST` | `/api/v2/ops/crashes` | Backend / Windows Agent / Android / HUD | System | Records Secret-Redacted Crash Report | `ops:write` | **R1** |
+| `GET` | `/api/v2/ops/diagnostics` | Android / HUD / Ops | System | Read-only Zero-Secret Production Diagnostics Bundle | `ops:read` | **R0** |
 | `POST` | `/api/v2/proactive/evaluate` | Android / HUD / Scheduler | Personal | Generates Grounded Proposal-Only Suggestions | `proactive:evaluate` | **R0** |
 | `GET` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Read-only Proactive Preferences & Quiet Hours | `proactive:read` | **R0** |
 | `PUT` | `/api/v2/proactive/preferences` | Android / HUD / API | Personal | Updates Opt-In & Quiet Hours Preferences (Audited) | `proactive:write` | **R1** |
