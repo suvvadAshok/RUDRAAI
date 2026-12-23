@@ -74,7 +74,14 @@ async def require_auth(
         return request.state.caller_id
 
     bearer = _extract_bearer(authorization)
-    presented_token = bearer or (x_rudra_token.strip() if x_rudra_token else None) or (x_bridge_secret.strip() if x_bridge_secret else None)
+    # Prioritize explicit X-Rudra-Token / X-Bridge-Secret before Authorization: Bearer so
+    # Private Hugging Face Spaces (which require Authorization: Bearer <hf_token> at the proxy)
+    # can simultaneously authenticate to RUDRA via X-Rudra-Token without colliding.
+    presented_token = (
+        (x_rudra_token.strip() if x_rudra_token else None)
+        or (x_bridge_secret.strip() if x_bridge_secret else None)
+        or bearer
+    )
 
     if not presented_token:
         raise HTTPException(
