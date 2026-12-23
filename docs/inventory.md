@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 80 total (`R0`: 39, `R1`: 21, `R2`: 18, `R3`: 2)
+- **HTTP Endpoints:** 85 total (`R0`: 42, `R1`: 21, `R2`: 20, `R3`: 2)
 - **Registered Tools:** 55 total (`R0`: 22, `R1`: 18, `R2`: 10, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -97,6 +97,11 @@
 | `POST` | `/api/v2/tasks/{task_id}/approve` | Android / HUD / API | System | Approves/Denies Bound Action | `tasks:approve` | **R2** |
 | `POST` | `/api/v2/tasks/{task_id}/cancel` | Android / HUD / API | System | Cancels Active & Queued Steps | `tasks:cancel` | **R1** |
 | `GET` | `/api/v2/tools` | Android / HUD / API | System | Read-only Tool Metadata | `tools:read` | **R0** |
+| `POST` | `/api/v2/voice/interrupt` | Android / HUD / API | System | Barge-In Cancels Active/Queued TTS | `voice:control` | **R0** |
+| `POST` | `/api/v2/voice/multimodal/propose` | Android / HUD / API | Personal/Screen | Consented Screen Understanding -> Dry-Run/Guide Proposal | `screen:observe` | **R2** |
+| `POST` | `/api/v2/voice/normalize` | Android / HUD / API | Personal | Normalizes Telugu-English & Builds Spoken Confirmation | `voice:read` | **R0** |
+| `POST` | `/api/v2/voice/session` | Android / HUD / API | Personal/Audio | Configures Consented Push-to-Talk / Text Fallback | `voice:session` | **R2** |
+| `GET` | `/api/v2/voice/status` | Android / HUD / API | System | Read-only Voice Session & Latency Status | `voice:read` | **R0** |
 
 ## 2. Registered Agent Tools Matrix
 

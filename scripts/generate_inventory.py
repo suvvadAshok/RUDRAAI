@@ -108,6 +108,12 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v2/memory/search"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Read-only Hybrid Retrieval", "scope": "memory:read", "risk": "R0"},
     ("PATCH", "/api/v2/memory/{memory_id}"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Corrects/Verifies Memory Record", "scope": "memory:write", "risk": "R1"},
     ("DELETE", "/api/v2/memory/{memory_id}"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Permanent Memory Deletion", "scope": "memory:delete", "risk": "R2"},
+    # Phase 6 Voice & Multimodal (Ticket 19)
+    ("GET", "/api/v2/voice/status"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Voice Session & Latency Status", "scope": "voice:read", "risk": "R0"},
+    ("POST", "/api/v2/voice/session"): {"caller": "Android / HUD / API", "data": "Personal/Audio", "side_effects": "Configures Consented Push-to-Talk / Text Fallback", "scope": "voice:session", "risk": "R2"},
+    ("POST", "/api/v2/voice/interrupt"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Barge-In Cancels Active/Queued TTS", "scope": "voice:control", "risk": "R0"},
+    ("POST", "/api/v2/voice/normalize"): {"caller": "Android / HUD / API", "data": "Personal", "side_effects": "Normalizes Telugu-English & Builds Spoken Confirmation", "scope": "voice:read", "risk": "R0"},
+    ("POST", "/api/v2/voice/multimodal/propose"): {"caller": "Android / HUD / API", "data": "Personal/Screen", "side_effects": "Consented Screen Understanding -> Dry-Run/Guide Proposal", "scope": "screen:observe", "risk": "R2"},
 }
 
 # Explicit tool classification: tool_name -> metadata

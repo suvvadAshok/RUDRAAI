@@ -322,3 +322,71 @@ class MemoryV2ExportResponse(BaseModel):
     items: list[MemoryV2RecordView]
 
 
+# --- Phase 6 Voice & Multimodal (Ticket 19) ---
+
+VoiceMode = Literal["push_to_talk", "wake_word", "text_only"]
+
+
+class VoiceSessionRequest(BaseModel):
+    mode: VoiceMode = "push_to_talk"
+    mic_active: bool = False
+    consent_granted: bool = False
+
+
+class VoiceSessionStatusResponse(BaseModel):
+    mode: str
+    mic_active: bool
+    indicator_visible: bool
+    consent_granted: bool
+    tts_speaking: bool
+    text_only_fallback_available: bool
+    interruption_count: int
+    last_interrupt_latency_ms: float | None = None
+    stt_median_ms: float | None = None
+    tts_median_ms: float | None = None
+
+
+class VoiceInterruptRequest(BaseModel):
+    reason: str = "User barge-in"
+
+
+class VoiceInterruptResponse(BaseModel):
+    interrupted: bool
+    cleared_queue_items: int
+    interruption_latency_ms: float
+    interruption_count: int
+    reason: str
+
+
+class VoiceNormalizeRequest(BaseModel):
+    transcript: str = Field(..., min_length=1, max_length=1000)
+    confirm_tool: str | None = None
+    confirm_target: str | None = None
+    confirm_effect: str | None = None
+    confirm_risk_tier: str = "R2"
+
+
+class VoiceNormalizeResponse(BaseModel):
+    raw_transcript: str
+    normalized_text: str
+    detected_intent: str
+    barge_in_detected: bool
+    matched_rules: list[str]
+    spoken_confirmation: str | None = None
+
+
+class MultimodalProposeRequest(BaseModel):
+    observation_session_id: str
+    user_prompt: str = Field(..., min_length=1, max_length=1000)
+    mode: Literal["dry_run", "guide"] = "guide"
+    target_device_id: str | None = None
+    override_window_title: str | None = None
+
+
+class MultimodalProposeResponse(BaseModel):
+    observation: dict[str, Any]
+    normalized_prompt: dict[str, Any]
+    task: TaskDetailResponse
+
+
+
