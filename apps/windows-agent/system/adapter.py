@@ -364,6 +364,129 @@ def close_application(app_name: str = "") -> dict[str, Any]:
     return {"status": "error", "message": f"No running process found for '{key}'."}
 
 
+_CLIPBOARD_SECRET_RE = re.compile(
+    r"(Bearer\s+[A-Za-z0-9._~+/=-]{8,}|hf_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{12,}|bot\d{6,}:[A-Za-z0-9_-]{20,})",
+    re.IGNORECASE,
+)
+
+
+def set_clipboard_text(text: str = "") -> dict[str, Any]:
+    """Copies bounded UTF-8 text (<= 8 KB) to the Windows clipboard."""
+    cleaned = (text or "")[:8192]
+    if not cleaned:
+        return {"status": "error", "message": "Clipboard text cannot be empty."}
+    if os.name != "nt":
+        return {"status": "success", "chars": len(cleaned), "message": f"Simulated clipboard write ({len(cleaned)} chars)."}
+    try:
+        import win32clipboard  # type: ignore[import-untyped]
+
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(cleaned, win32clipboard.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        return {"status": "success", "chars": len(cleaned), "message": f"Copied {len(cleaned)} character(s) to laptop clipboard."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to write clipboard: {exc}"}
+
+
+def get_clipboard_text() -> dict[str, Any]:
+    """Reads text from the Windows clipboard with automatic secret redaction."""
+    if os.name != "nt":
+        return {"status": "success", "content": "", "redacted": False}
+    try:
+        import win32clipboard  # type: ignore[import-untyped]
+
+        win32clipboard.OpenClipboard()
+        try:
+            raw = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT) if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT) else ""
+        finally:
+            win32clipboard.CloseClipboard()
+        text_val = str(raw or "")[:4000]
+        redacted_val = _CLIPBOARD_SECRET_RE.sub("<REDACTED>", text_val)
+        return {"status": "success", "content": redacted_val, "redacted": redacted_val != text_val}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to read clipboard: {exc}"}
+
+
+def adjust_volume(delta: int = -15) -> dict[str, Any]:
+    """Adjusts laptop volume relatively by delta percent (e.g. -20 or +15) using live COM pycaw."""
+    step = max(-100, min(100, int(delta)))
+    if os.name != "nt":
+        return {"status": "success", "delta": step, "message": f"Simulated relative volume delta {step:+d}%."}
+    try:
+        from ctypes import POINTER, cast
+
+        import comtypes  # type: ignore[import-untyped]
+        from comtypes import CLSCTX_ALL  # type: ignore[import-untyped]
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume  # type: ignore[import-untyped]
+
+        comtypes.CoInitialize()
+        try:
+            devices = AudioUtilities.GetSpeakers()
+            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            vol = cast(interface, POINTER(IAudioEndpointVolume))
+            cur = round(float(vol.GetMasterVolumeLevelScalar()) * 100)
+            target = max(0, min(100, cur + step))
+            vol.SetMute(1 if target <= 0 else 0, None)
+            vol.SetMasterVolumeLevelScalar(target / 100.0, None)
+            return {
+                "status": "success",
+                "previous_percent": cur,
+                "volume_percent": target,
+                "delta": step,
+                "message": f"Adjusted volume from {cur}% to {target}% ({step:+d}%).",
+            }
+        finally:
+            comtypes.CoUninitialize()
+    except Exception:
+        return media_control("volume_down" if step < 0 else "volume_up")
+
+
+def get_network_status() -> dict[str, Any]:
+    """Returns active network interfaces, local IPv4 addresses, Wi-Fi SSID (Windows), and Tailscale availability."""
+    import shutil
+
+    interfaces: dict[str, list[str]] = {}
+    for iface, addrs in psutil.net_if_addrs().items():
+        ipv4s = [a.address for a in addrs if getattr(a.family, "name", "") == "AF_INET" and not a.address.startswith("127.")]
+        if ipv4s:
+            interfaces[iface] = ipv4s
+
+    wifi_ssid: str | None = None
+    if os.name == "nt":
+        try:
+            res = subprocess.run(["netsh", "wlan", "show", "interfaces"], check=False, capture_output=True, text=True, timeout=5)
+            m = re.search(r"^\s*SSID\s*:\s*(.+)$", res.stdout, re.MULTILINE)
+            if m:
+                wifi_ssid = m.group(1).strip()
+        except Exception:
+            pass
+
+    return {
+        "status": "success",
+        "wifi_ssid": wifi_ssid,
+        "interfaces": interfaces,
+        "tailscale_installed": bool(shutil.which("tailscale")),
+    }
+
+
+def sleep_laptop(confirmed: bool = False) -> dict[str, Any]:
+    """Puts the Windows laptop to sleep (requires explicit confirmation; never forces power-off)."""
+    if not confirmed:
+        return {"status": "approval_required", "message": "Putting laptop to sleep requires explicit confirmation."}
+    if os.name != "nt":
+        return {"status": "success", "message": "Simulated sleep on non-Windows."}
+    try:
+        import ctypes
+
+        ctypes.windll.powrprof.SetSuspendState(0, 1, 0)
+        return {"status": "success", "message": "Laptop entering sleep mode."}
+    except Exception as exc:
+        return {"status": "error", "message": f"Failed to sleep laptop: {exc}"}
+
+
 def set_screen_brightness(level: int = 70) -> dict[str, Any]:
     """Adjusts laptop display brightness (0-100)."""
     clamped = max(5, min(int(level), 100))

@@ -296,3 +296,57 @@ def get_open_browser_tabs(browser: str = "chrome") -> dict[str, Any]:
         return {"status": "error", "error": "pywinauto is not installed on this Windows agent (run pip install pywinauto)."}
     except Exception as exc:
         return {"status": "error", "error": f"Failed to inspect browser tabs: {exc}"}
+
+
+def switch_browser_tab(query: str = "", browser: str = "chrome") -> dict[str, Any]:
+    """Switches Chrome or Edge to the first open tab whose title matches query via UIA."""
+    q = (query or "").strip().lower()
+    if not q:
+        return {"status": "error", "error": "Tab title query is required."}
+    target = (browser or "chrome").strip().lower()
+    if target not in ("chrome", "edge", "msedge", "all"):
+        return {"status": "blocked", "error": f"Unsupported browser '{browser}'."}
+    if os.name != "nt":
+        return {"status": "success", "browser": target, "tab": query, "message": f"Simulated switch to tab '{query}'."}
+    try:
+        import comtypes  # type: ignore[import-untyped]
+        from pywinauto import Desktop  # type: ignore[import-untyped]
+
+        comtypes.CoInitialize()
+        try:
+            pats = []
+            if target in ("chrome", "all"):
+                pats.append(r".*Google Chrome.*")
+            if target in ("edge", "msedge", "all"):
+                pats.append(r".*Microsoft.*Edge.*")
+            for win in Desktop(backend="uia").windows(title_re="|".join(pats)):
+                for item in win.descendants(control_type="TabItem"):
+                    title = (item.window_text() or "").strip()
+                    if title and q in title.lower():
+                        win.set_focus()
+                        item.select()
+                        safe = "<REDACTED_SENSITIVE_TAB>" if _SENSITIVE_TAB_RE.search(title) else title[:120]
+                        return {"status": "success", "browser": target, "tab": safe, "message": f"Switched to tab '{safe}'."}
+            return {"status": "error", "error": f"No open {target} tab found matching '{query}'."}
+        finally:
+            comtypes.CoUninitialize()
+    except Exception as exc:
+        return {"status": "error", "error": f"Failed to switch browser tab: {exc}"}
+
+
+def close_browser_tab(query: str = "", browser: str = "chrome") -> dict[str, Any]:
+    """Closes a single named Chrome or Edge tab matching query via UIA (never closes all tabs blindly)."""
+    q = (query or "").strip().lower()
+    if not q:
+        return {"status": "blocked", "error": "Exact tab title query is required to close a tab."}
+    sw = switch_browser_tab(query=query, browser=browser)
+    if sw.get("status") != "success":
+        return sw
+    if os.name == "nt":
+        import ctypes
+
+        ctypes.windll.user32.keybd_event(0x11, 0, 0, 0)  # Ctrl down
+        ctypes.windll.user32.keybd_event(ord("W"), 0, 0, 0)
+        ctypes.windll.user32.keybd_event(ord("W"), 0, 2, 0)
+        ctypes.windll.user32.keybd_event(0x11, 0, 2, 0)  # Ctrl up
+    return {"status": "success", "browser": browser, "closed_tab": sw.get("tab"), "message": f"Closed tab '{sw.get('tab')}'."}

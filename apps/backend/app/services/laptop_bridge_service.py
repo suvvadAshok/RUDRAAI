@@ -17,13 +17,21 @@ from app.core.timezone import now_ist
 
 LAPTOP_REMOTE_TOOLS = frozenset({
     "get_system_status",
+    "get_network_status",
     "open_application",
     "close_application",
     "list_running_applications",
+    "list_open_windows",
+    "switch_to_window",
+    "manage_window",
     "set_system_volume",
+    "adjust_volume",
     "media_control",
     "set_screen_brightness",
+    "set_clipboard_text",
+    "get_clipboard_text",
     "lock_laptop",
+    "sleep_laptop",
     "press_hotkey",
     "capture_screen",
     "open_folder",
@@ -35,6 +43,8 @@ LAPTOP_REMOTE_TOOLS = frozenset({
     "open_url",
     "search_web",
     "get_open_browser_tabs",
+    "switch_browser_tab",
+    "close_browser_tab",
     "run_command",
 })
 
