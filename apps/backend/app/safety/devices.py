@@ -2,18 +2,22 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime
 import hashlib
 import hmac
 import os
 import secrets
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 from app.core.config import settings
 from app.db.models.device import Device
 from app.db.session import SessionLocal
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _derive_seal_key() -> bytes:
@@ -35,7 +39,7 @@ def _seal_secret(raw_secret: str) -> str:
     stream = hashlib.sha256(key + nonce).digest()
     while len(stream) < len(plain):
         stream += hashlib.sha256(stream + nonce).digest()
-    cipher = bytes(a ^ b for a, b in zip(plain, stream[: len(plain)]))
+    cipher = bytes(a ^ b for a, b in zip(plain, stream[: len(plain)], strict=True))
     tag = hmac.new(key, nonce + cipher, hashlib.sha256).digest()[:16]
     return base64.urlsafe_b64encode(nonce + tag + cipher).decode("ascii")
 
@@ -51,7 +55,7 @@ def _unseal_secret(sealed: str) -> str | None:
         stream = hashlib.sha256(key + nonce).digest()
         while len(stream) < len(cipher):
             stream += hashlib.sha256(stream + nonce).digest()
-        plain = bytes(a ^ b for a, b in zip(cipher, stream[: len(cipher)]))
+        plain = bytes(a ^ b for a, b in zip(cipher, stream[: len(cipher)], strict=True))
         return plain.decode("utf-8")
     except Exception:
         return None
@@ -72,7 +76,7 @@ def compute_request_signature(
 ) -> str:
     """Computes canonical HMAC-SHA256 signature for device-authenticated requests."""
     body_hash = hashlib.sha256(body or b"").hexdigest()
-    canonical = f"{timestamp}.{nonce}.{method.upper()}.{path}.{body_hash}".encode("utf-8")
+    canonical = f"{timestamp}.{nonce}.{method.upper()}.{path}.{body_hash}".encode()
     return hmac.new(device_secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
 
 
@@ -111,7 +115,7 @@ class DeviceRegistryService:
                 secret_hash=secret_hash,
                 signing_key_sealed=sealed,
                 status="active",
-                last_seen=datetime.utcnow(),
+                last_seen=_utcnow(),
             )
             db.add(device)
             db.commit()
@@ -134,7 +138,7 @@ class DeviceRegistryService:
             if not device:
                 return False
             device.status = "revoked"
-            device.revoked_at = datetime.utcnow()
+            device.revoked_at = _utcnow()
             db.commit()
             return True
 
@@ -150,7 +154,7 @@ class DeviceRegistryService:
             computed = _hash_secret(provided_secret.strip(), device.secret_salt)
             if not hmac.compare_digest(computed, device.secret_hash):
                 return False, "Invalid device secret."
-            device.last_seen = datetime.utcnow()
+            device.last_seen = _utcnow()
             db.commit()
             return True, "ok"
 
@@ -202,7 +206,7 @@ class DeviceRegistryService:
             if not self._prune_and_record_nonce(device_id, nonce, ttl * 2):
                 return False, "Replayed request nonce detected."
 
-            device.last_seen = datetime.utcnow()
+            device.last_seen = _utcnow()
             db.commit()
             return True, "ok"
 

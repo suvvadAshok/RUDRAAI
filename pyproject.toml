@@ -16,3 +16,26 @@ exclude = [
     ".agents",
     "data",
 ]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "DTZ", "RUF", "PLW"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "browser", "communication", "desktop", "filesystem", "runtime", "system"]
+
+[tool.pyright]
+pythonVersion = "3.10"
+extraPaths = [
+    "apps/backend",
+    "apps/windows-agent",
+    "packages",
+    "scripts",
+]
+exclude = [
+    "**/__pycache__",
+    "**/.venv",
+    "apps/backend/vendor",
+    ".agents",
+    "data",
+]

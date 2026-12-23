@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 MAX_READ_BYTES = 512 * 1024
@@ -91,7 +91,7 @@ def read_file_content(file_path: str = "", max_lines: int = 150) -> dict[str, An
     if path.stat().st_size > MAX_READ_BYTES:
         return {"status": "error", "message": "File exceeds 512 KB read limit."}
     cap = max(1, min(int(max_lines), 500))
-    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+    with open(path, encoding="utf-8", errors="ignore") as f:
         lines = []
         for _ in range(cap):
             line = f.readline()

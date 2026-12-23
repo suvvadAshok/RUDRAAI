@@ -213,3 +213,28 @@ class ObservationSessionResponse(BaseModel):
     indicator_visible: bool
     created_at: str
     stopped_at: str | None = None
+
+
+# --- Phase 4 Controlled Computer-Use ---
+
+class ApprovedProjectView(BaseModel):
+    name: str
+    path: str
+    default_health_url: str
+    description: str
+
+
+class ComputerUseStatusResponse(BaseModel):
+    enabled: bool
+    drive_mode_enabled: bool
+    allowed_modes: list[str]
+    approved_projects: list[ApprovedProjectView]
+
+
+class ProjectHealthWorkflowRequest(BaseModel):
+    project_name: str = "rudra"
+    health_url: str = ""
+    mode: TaskMode = "guide"
+    target_device_id: str | None = None
+    launch_editor: bool = False
+

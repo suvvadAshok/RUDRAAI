@@ -12,8 +12,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -96,6 +96,10 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v2/remote-session"): {"caller": "Android Companion", "data": "System", "side_effects": "Returns Manual Remote Handoff", "scope": "remote:handoff", "risk": "R1"},
     ("POST", "/api/v2/observation/session"): {"caller": "Android / HUD / API", "data": "Personal/Screen", "side_effects": "Starts Consented Screen Session", "scope": "screen:observe", "risk": "R2"},
     ("POST", "/api/v2/observation/session/{session_id}/stop"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Stops Screen Observation", "scope": "screen:observe", "risk": "R0"},
+    # Phase 4 Controlled Computer-Use (Ticket 16)
+    ("GET", "/api/v2/computer-use/status"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Feature Flag Status", "scope": "computer_use:read", "risk": "R0"},
+    ("GET", "/api/v2/computer-use/projects"): {"caller": "Android / HUD / API", "data": "System", "side_effects": "Read-only Approved Projects", "scope": "computer_use:read", "risk": "R0"},
+    ("POST", "/api/v2/computer-use/workflows/project-health"): {"caller": "Android / HUD / API", "data": "System/Project", "side_effects": "Runs Approved Project Health Workflow", "scope": "computer_use:project", "risk": "R1"},
 }
 
 # Explicit tool classification: tool_name -> metadata
@@ -163,6 +167,11 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "build_test_and_deploy_code": {"data": "Workspace/Code", "side_effects": "Writes Files, Installs Packages, Executes Code", "scope": "devpilot:execute", "risk": "R3"},
     "write_or_edit_code_file": {"data": "Workspace/Code", "side_effects": "Modifies Workspace Files", "scope": "devpilot:write", "risk": "R2"},
     "deploy_workspace_to_cloud": {"data": "Workspace/Git", "side_effects": "Git Commit & Push to Remote/HF", "scope": "devpilot:deploy", "risk": "R3"},
+    # Phase 4 Controlled Computer-Use (feature-flagged, disabled by default)
+    "observe_desktop_state": {"data": "Personal/Screen", "side_effects": "On-Demand Redacted Desktop Observation", "scope": "computer_use:observe", "risk": "R0"},
+    "open_approved_project": {"data": "Workspace/Project", "side_effects": "Verifies/Opens Approved Project Directory", "scope": "computer_use:project", "risk": "R1"},
+    "verify_project_health": {"data": "System/Project", "side_effects": "Localhost-Only HTTP Health Probe", "scope": "computer_use:health", "risk": "R0"},
+    "computer_use_click_target": {"data": "System/Desktop", "side_effects": "Clicks Verified Accessible/Validated Target", "scope": "computer_use:input", "risk": "R2"},
 }
 
 

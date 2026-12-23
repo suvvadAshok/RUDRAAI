@@ -1,75 +1,81 @@
 """Persistent SQLAlchemy models for Phase 1 task lifecycle, bound approvals, audit log, and observation sessions."""
 from __future__ import annotations
 
-from datetime import datetime
 import uuid
-from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class TaskRecord(Base):
     __tablename__ = "tasks"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_id = Column(String, nullable=False, default="owner", index=True)
-    goal = Column(Text, nullable=False)
-    status = Column(String, nullable=False, default="created", index=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(String, nullable=False, default="owner", index=True)
+    goal: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="created", index=True)
     # guide | dry_run | drive | background
-    mode = Column(String, nullable=False, default="guide")
-    target_device_id = Column(String, nullable=True, index=True)
-    correlation_id = Column(String, nullable=True, index=True)
-    deadline_at = Column(DateTime, nullable=True)
-    result_summary = Column(Text, nullable=True)
-    error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    completed_at = Column(DateTime, nullable=True)
+    mode: Mapped[str] = mapped_column(String, nullable=False, default="guide")
+    target_device_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    correlation_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    result_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class TaskStepRecord(Base):
     __tablename__ = "task_steps"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id = Column(String, nullable=False, index=True)
-    sequence = Column(Integer, nullable=False)
-    action_type = Column(String, nullable=False)
-    tool_name = Column(String, nullable=False)
-    arguments_json = Column(Text, nullable=False, default="{}")
-    risk_tier = Column(String, nullable=False, default="R1")
-    permission_scope = Column(String, nullable=False, default="unknown")
-    timeout_seconds = Column(Integer, nullable=False, default=20)
-    preconditions_json = Column(Text, nullable=False, default="[]")
-    expected_result = Column(Text, nullable=False, default="")
-    idempotent = Column(Boolean, nullable=False, default=True)
-    max_retries = Column(Integer, nullable=False, default=1)
-    attempts = Column(Integer, nullable=False, default=0)
-    status = Column(String, nullable=False, default="pending", index=True)
-    evidence_json = Column(Text, nullable=True)
-    error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    task_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    action_type: Mapped[str] = mapped_column(String, nullable=False)
+    tool_name: Mapped[str] = mapped_column(String, nullable=False)
+    arguments_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    risk_tier: Mapped[str] = mapped_column(String, nullable=False, default="R1")
+    permission_scope: Mapped[str] = mapped_column(String, nullable=False, default="unknown")
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    preconditions_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    expected_result: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    idempotent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    max_retries: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="pending", index=True)
+    evidence_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
 class ApprovalRecord(Base):
     __tablename__ = "approvals"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id = Column(String, nullable=False, index=True)
-    step_id = Column(String, nullable=False, index=True)
-    tool_name = Column(String, nullable=False)
-    summary = Column(Text, nullable=False)
-    target_summary = Column(Text, nullable=False)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    task_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    step_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    tool_name: Mapped[str] = mapped_column(String, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    target_summary: Mapped[str] = mapped_column(Text, nullable=False)
     # SHA-256 over canonical (tool_name, arguments) so approval binds strictly to exact action
-    target_hash = Column(String, nullable=False, index=True)
-    effect_summary = Column(Text, nullable=False)
-    risk_tier = Column(String, nullable=False)
+    target_hash: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    effect_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    risk_tier: Mapped[str] = mapped_column(String, nullable=False)
     # pending | approved | denied | expired
-    decision = Column(String, nullable=False, default="pending", index=True)
-    decided_by = Column(String, nullable=True)
-    expires_at = Column(DateTime, nullable=False)
-    decided_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    decision: Mapped[str] = mapped_column(String, nullable=False, default="pending", index=True)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
 class ActionEventRecord(Base):
@@ -77,28 +83,28 @@ class ActionEventRecord(Base):
 
     __tablename__ = "action_events"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    task_id = Column(String, nullable=True, index=True)
-    step_id = Column(String, nullable=True, index=True)
-    tool_name = Column(String, nullable=False)
-    risk_tier = Column(String, nullable=False)
-    scope = Column(String, nullable=False)
-    decision = Column(String, nullable=False, index=True)
-    caller_id = Column(String, nullable=False, default="system")
-    correlation_id = Column(String, nullable=True, index=True)
-    duration_ms = Column(Integer, nullable=True)
-    sanitized_summary = Column(Text, nullable=False, default="")
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    task_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    step_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    tool_name: Mapped[str] = mapped_column(String, nullable=False)
+    risk_tier: Mapped[str] = mapped_column(String, nullable=False)
+    scope: Mapped[str] = mapped_column(String, nullable=False)
+    decision: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    caller_id: Mapped[str] = mapped_column(String, nullable=False, default="system")
+    correlation_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sanitized_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, index=True)
 
 
 class ObservationSessionRecord(Base):
     __tablename__ = "observation_sessions"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    device_id = Column(String, nullable=True, index=True)
-    mode = Column(String, nullable=False, default="on_demand")  # on_demand | consented_stream
-    status = Column(String, nullable=False, default="active", index=True)  # active | paused | stopped
-    consent_granted = Column(Boolean, nullable=False, default=True)
-    indicator_visible = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    stopped_at = Column(DateTime, nullable=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    device_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    mode: Mapped[str] = mapped_column(String, nullable=False, default="on_demand")  # on_demand | consented_stream
+    status: Mapped[str] = mapped_column(String, nullable=False, default="active", index=True)  # active | paused | stopped
+    consent_granted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    indicator_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

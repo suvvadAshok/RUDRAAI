@@ -1,8 +1,11 @@
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
-from typing import Any, Sequence
+from typing import Any
 
 from fastapi import Depends, FastAPI
 
+import app.db.models
+import app.tools  # noqa: F401 - register tools into tool_registry
 from app.api.v1.agent import router as agent_router
 from app.api.v1.briefing import router as briefing_router
 from app.api.v1.chat import router as chat_router
@@ -21,15 +24,12 @@ from app.api.v2.ws_router import ws_router as v2_ws_router
 from app.core.config import settings
 from app.db.base import Base
 from app.db.database import engine
-import app.db.models  # noqa: F401 - register ORM models before create_all
-import app.tools  # noqa: F401 - register tools into tool_registry
 from app.exceptions.handlers import register_exception_handlers
 from app.observability.middleware import observability_middleware
 from app.safety.auth import require_auth
 from app.services.health_monitor_service import health_monitor_service
 from app.services.organizer_service import organizer_service
 from app.services.telegram_service import telegram_service
-
 
 DEFAULT_APP_DESCRIPTION = """
     RudraAI Backend API - Jarvis & Companion Desktop Intelligence

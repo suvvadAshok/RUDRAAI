@@ -1,8 +1,8 @@
 """Persistent TaskOrchestrator state machine (Phase 1 / Ticket 11)."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.db.models.task import TaskRecord, TaskStepRecord
@@ -15,6 +15,10 @@ from app.planning.planner import task_planner
 from app.safety.approvals import approval_service
 from app.safety.audit import audit_service
 from app.schemas.v2 import ExplicitStepSpec
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class TaskNotFoundError(LookupError):
@@ -48,7 +52,7 @@ class TaskOrchestrator:
         caller_id: str = "api",
     ) -> dict[str, Any]:
         cid = get_correlation_id()
-        now = datetime.utcnow()
+        now = _utcnow()
         deadline_at = now + timedelta(seconds=deadline_seconds) if deadline_seconds else None
 
         if emergency_stop.is_active:
@@ -104,7 +108,7 @@ class TaskOrchestrator:
                 if t:
                     t.status = "failed"
                     t.error_message = f"Planning failed: {exc}"
-                    t.completed_at = datetime.utcnow()
+                    t.completed_at = _utcnow()
                     db.commit()
             audit_service.record_event(
                 task_id=task_id,
@@ -164,7 +168,7 @@ class TaskOrchestrator:
                 if t:
                     t.status = "completed"
                     t.result_summary = f"Dry-run plan validated ({len(steps)} step(s), 0 tools executed)."
-                    t.completed_at = datetime.utcnow()
+                    t.completed_at = _utcnow()
                 db.commit()
             return self.get_task_detail(task_id)
 
@@ -184,10 +188,10 @@ class TaskOrchestrator:
                 if task.status in ("completed", "failed", "cancelled"):
                     return self.get_task_detail(task_id)
 
-                if task.deadline_at and datetime.utcnow() > task.deadline_at:
+                if task.deadline_at and _utcnow() > task.deadline_at:
                     task.status = "failed"
                     task.error_message = "Task exceeded its configured deadline."
-                    task.completed_at = datetime.utcnow()
+                    task.completed_at = _utcnow()
                     db.commit()
                     return self.get_task_detail(task_id)
 
@@ -204,7 +208,7 @@ class TaskOrchestrator:
                 if next_step is None:
                     task.status = "completed"
                     task.result_summary = "All planned steps executed and verified."
-                    task.completed_at = datetime.utcnow()
+                    task.completed_at = _utcnow()
                     db.commit()
                     return self.get_task_detail(task_id)
 
@@ -345,7 +349,7 @@ class TaskOrchestrator:
                 if t:
                     t.status = "failed"
                     t.error_message = evaluation.reason
-                    t.completed_at = datetime.utcnow()
+                    t.completed_at = _utcnow()
                 db.commit()
             return self.get_task_detail(task_id)
 
@@ -383,7 +387,7 @@ class TaskOrchestrator:
                 if task:
                     task.status = "cancelled"
                     task.error_message = f"Approval {approval_id[:8]} denied by {caller_id}."
-                    task.completed_at = datetime.utcnow()
+                    task.completed_at = _utcnow()
                 db.commit()
             return self.get_task_detail(task_id)
 
@@ -396,7 +400,7 @@ class TaskOrchestrator:
                 raise TaskNotFoundError(f"Task '{task_id}' not found.")
             task.status = "cancelled"
             task.error_message = redact_secrets(reason)
-            task.completed_at = datetime.utcnow()
+            task.completed_at = _utcnow()
             steps = db.query(TaskStepRecord).filter(TaskStepRecord.task_id == task_id).all()
             for s in steps:
                 if s.status in ("pending", "awaiting_approval", "running", "verifying"):

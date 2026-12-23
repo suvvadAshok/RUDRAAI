@@ -20,11 +20,15 @@ jobs:
         with:
           python-version: "3.10"
 
-      - name: Install backend dependencies and pytest
+      - name: Install backend dependencies, pytest, and ruff
         run: |
           python -m pip install --upgrade pip
           pip install -r apps/backend/requirements.txt
-          pip install pytest
+          pip install pytest ruff
+
+      - name: Run Ruff lint check
+        run: |
+          ruff check apps/backend/app/api/v2 apps/backend/app/computer_use apps/backend/app/safety apps/backend/app/planning apps/backend/app/decision apps/backend/app/execution apps/backend/app/orchestration apps/backend/app/gateway apps/backend/app/observability apps/backend/app/db/models/device.py apps/backend/app/db/models/task.py apps/backend/app/tools/computer_use_tools.py apps/backend/app/tools/shell_tools.py apps/backend/app/tools/file_tools.py apps/backend/app/factory.py apps/windows-agent scripts/generate_inventory.py scripts/check_env.py tests
 
       - name: Run environment doctor (offline mode)
         run: python scripts/check_env.py --skip-ollama
