@@ -32,6 +32,8 @@ from app.schemas.v2 import (
     MemoryV2SearchRequest,
     MemoryV2SearchResponse,
     MemoryV2UpdateRequest,
+    MultimodalProposeRequest,
+    MultimodalProposeResponse,
     ObservationSessionRequest,
     ObservationSessionResponse,
     ProjectHealthWorkflowRequest,
@@ -43,8 +45,20 @@ from app.schemas.v2 import (
     TaskDetailResponse,
     ToolCatalogResponse,
     ToolMetadataView,
+    VoiceInterruptRequest,
+    VoiceInterruptResponse,
+    VoiceNormalizeRequest,
+    VoiceNormalizeResponse,
+    VoiceSessionRequest,
+    VoiceSessionStatusResponse,
 )
 from app.tools.registry import tool_registry
+from app.voice.multimodal import multimodal_screen_pipeline
+from app.voice.session import voice_session_manager
+from app.voice.telugu_english import (
+    format_sensitive_voice_confirmation,
+    normalize_telugu_english,
+)
 
 router = APIRouter(tags=["RUDRA v2 Control Plane"])
 
@@ -440,5 +454,63 @@ def delete_memory_v2(memory_id: str, request: Request):
     if not ok:
         raise HTTPException(status_code=404, detail="Memory record not found.")
     return {"deleted": True, "memory_id": memory_id}
+
+
+# ---------------------------------------------------------------------------
+# Phase 6 — Voice & Multimodal (Push-to-Talk, Barge-In, Telugu-English, Screen)
+# ---------------------------------------------------------------------------
+
+@router.get("/voice/status", response_model=VoiceSessionStatusResponse)
+def get_voice_v2_status():
+    return voice_session_manager.get_status()
+
+
+@router.post("/voice/session", response_model=VoiceSessionStatusResponse)
+def configure_voice_v2_session(payload: VoiceSessionRequest, request: Request):
+    ok, status_dict, reason = voice_session_manager.configure_session(
+        mode=payload.mode,
+        mic_active=payload.mic_active,
+        consent_granted=payload.consent_granted,
+        caller_id=_caller(request),
+    )
+    if not ok:
+        raise HTTPException(status_code=403, detail=reason)
+    return status_dict
+
+
+@router.post("/voice/interrupt", response_model=VoiceInterruptResponse)
+def interrupt_voice_v2(request: Request, payload: VoiceInterruptRequest | None = None):
+    reason = payload.reason if payload else "User barge-in"
+    return voice_session_manager.interrupt(reason=reason, caller_id=_caller(request))
+
+
+@router.post("/voice/normalize", response_model=VoiceNormalizeResponse)
+def normalize_voice_v2(payload: VoiceNormalizeRequest):
+    norm = normalize_telugu_english(payload.transcript)
+    spoken_conf: str | None = None
+    if payload.confirm_tool:
+        spoken_conf = format_sensitive_voice_confirmation(
+            tool_name=payload.confirm_tool,
+            target_summary=payload.confirm_target or "",
+            effect_summary=payload.confirm_effect or "",
+            risk_tier=payload.confirm_risk_tier,
+        )
+    return {**norm, "spoken_confirmation": spoken_conf}
+
+
+@router.post("/voice/multimodal/propose", response_model=MultimodalProposeResponse)
+def propose_multimodal_screen_action(payload: MultimodalProposeRequest, request: Request):
+    ok, data, reason = multimodal_screen_pipeline.propose_from_screen(
+        observation_session_id=payload.observation_session_id,
+        user_prompt=payload.user_prompt,
+        mode=payload.mode,
+        target_device_id=payload.target_device_id,
+        override_window_title=payload.override_window_title,
+        caller_id=_caller(request),
+    )
+    if not ok:
+        raise HTTPException(status_code=403, detail=reason)
+    return data
+
 
 
