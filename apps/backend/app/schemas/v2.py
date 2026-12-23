@@ -701,6 +701,45 @@ class ContentDraftListResponse(BaseModel):
     drafts: list[ContentDraftView]
 
 
+# --- Phase 11 Production Hardening (Diagnostics & Sanitized Crash Reporting) ---
+
+CrashSeverity = Literal["warning", "error", "critical"]
+
+
+class CrashReportCreateRequest(BaseModel):
+    component: str = Field(..., min_length=1, max_length=60)
+    error_type: str = Field(..., min_length=1, max_length=120)
+    message: str = Field(..., min_length=1, max_length=4000)
+    traceback_text: str = Field(default="", max_length=10000)
+    severity: CrashSeverity = "error"
+
+
+class CrashReportView(BaseModel):
+    id: str
+    component: str
+    error_type: str
+    sanitized_message: str
+    sanitized_traceback: str
+    correlation_id: str | None = None
+    severity: str
+    resolved: bool
+    created_at: str
+
+
+class CrashReportListResponse(BaseModel):
+    count: int
+    crashes: list[CrashReportView]
+
+
+class DiagnosticsBundleResponse(BaseModel):
+    generated_at: str
+    app: dict[str, Any]
+    hardware: dict[str, Any]
+    security_posture: dict[str, Any]
+    health: dict[str, Any]
+
+
+
 
 
 

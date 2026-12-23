@@ -28,7 +28,7 @@ jobs:
 
       - name: Run Ruff lint check
         run: |
-          ruff check apps/backend/app/api/v2 apps/backend/app/computer_use apps/backend/app/memory apps/backend/app/voice apps/backend/app/models apps/backend/app/integrations apps/backend/app/proactive apps/backend/app/specialists apps/backend/app/safety apps/backend/app/planning apps/backend/app/decision apps/backend/app/execution apps/backend/app/orchestration apps/backend/app/gateway apps/backend/app/observability apps/backend/app/db/models/device.py apps/backend/app/db/models/task.py apps/backend/app/db/models/memory_v2.py apps/backend/app/db/models/model_trace.py apps/backend/app/db/models/proactive.py apps/backend/app/db/models/specialists.py apps/backend/app/tools/computer_use_tools.py apps/backend/app/tools/shell_tools.py apps/backend/app/tools/file_tools.py apps/backend/app/factory.py apps/windows-agent scripts/generate_inventory.py scripts/check_env.py scripts/eval_memory.py scripts/measure_voice_baseline.py scripts/benchmark_models.py tests
+          ruff check apps/backend/app/api/v2 apps/backend/app/computer_use apps/backend/app/memory apps/backend/app/voice apps/backend/app/models apps/backend/app/integrations apps/backend/app/proactive apps/backend/app/specialists apps/backend/app/safety apps/backend/app/planning apps/backend/app/decision apps/backend/app/execution apps/backend/app/orchestration apps/backend/app/gateway apps/backend/app/observability apps/backend/app/db/models/device.py apps/backend/app/db/models/diagnostics.py apps/backend/app/db/models/task.py apps/backend/app/db/models/memory_v2.py apps/backend/app/db/models/model_trace.py apps/backend/app/db/models/proactive.py apps/backend/app/db/models/specialists.py apps/backend/app/tools/computer_use_tools.py apps/backend/app/tools/shell_tools.py apps/backend/app/tools/file_tools.py apps/backend/app/factory.py apps/windows-agent scripts/generate_inventory.py scripts/check_env.py scripts/eval_memory.py scripts/measure_voice_baseline.py scripts/benchmark_models.py scripts/benchmark_hardware.py tests
 
       - name: Run environment doctor (offline mode)
         run: python scripts/check_env.py --skip-ollama
@@ -44,6 +44,9 @@ jobs:
 
       - name: Run Model platform benchmark
         run: python scripts/benchmark_models.py
+
+      - name: Run Hardware & workload benchmark
+        run: python scripts/benchmark_hardware.py
 
       - name: Run pytest suite
         env:

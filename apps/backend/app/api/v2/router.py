@@ -18,6 +18,7 @@ from app.models.adapters import InferenceRequest
 from app.models.registry import is_cloud_llm_enabled, model_registry
 from app.models.router import ModelRoutingError, model_router
 from app.models.traces import model_trace_service
+from app.observability.diagnostics import diagnostics_service
 from app.orchestration.task_orchestrator import TaskNotFoundError, task_orchestrator
 from app.proactive.engine import proactive_engine
 from app.safety.approvals import ApprovalError
@@ -30,9 +31,13 @@ from app.schemas.v2 import (
     ContentDraftCreateRequest,
     ContentDraftListResponse,
     ContentDraftView,
+    CrashReportCreateRequest,
+    CrashReportListResponse,
+    CrashReportView,
     DeviceListResponse,
     DevicePairRequest,
     DevicePairResponse,
+    DiagnosticsBundleResponse,
     EmergencyStopResponse,
     ExplicitStepSpec,
     IntegrationListResponse,
@@ -808,6 +813,35 @@ def list_content_studio_drafts(limit: int = 25):
     return ContentDraftListResponse(
         count=len(rows),
         drafts=[ContentDraftView(**item) for item in rows],
+    )
+
+
+# --- Phase 11: Production Hardening (Ops Diagnostics & Sanitized Crash Reporting) ---
+
+
+@router.get("/ops/diagnostics", response_model=DiagnosticsBundleResponse)
+def get_ops_diagnostics():
+    return DiagnosticsBundleResponse(**diagnostics_service.build_diagnostics_bundle())
+
+
+@router.post("/ops/crashes", response_model=CrashReportView)
+def report_sanitized_crash(payload: CrashReportCreateRequest):
+    rec = diagnostics_service.record_crash(
+        component=payload.component,
+        error_type=payload.error_type,
+        message=payload.message,
+        traceback_text=payload.traceback_text,
+        severity=payload.severity,
+    )
+    return CrashReportView(**rec)
+
+
+@router.get("/ops/crashes", response_model=CrashReportListResponse)
+def list_sanitized_crashes(limit: int = 25, unresolved_only: bool = False):
+    rows = diagnostics_service.list_crashes(limit=limit, unresolved_only=unresolved_only)
+    return CrashReportListResponse(
+        count=len(rows),
+        crashes=[CrashReportView(**row) for row in rows],
     )
 
 
