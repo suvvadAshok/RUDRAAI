@@ -44,6 +44,7 @@ def main() -> int:
     device_id = _get("RUDRA_DEVICE_ID")
     device_secret = _get("RUDRA_DEVICE_SECRET")
     hf_space_token = _get("HF_SPACE_TOKEN") or _get("HF_TOKEN")
+    rudra_api_token = _get("RUDRA_API_TOKEN")
     if not (device_id and device_secret):
         print("ERROR: Set RUDRA_DEVICE_ID and RUDRA_DEVICE_SECRET in .env (issue via POST /api/v2/devices/pair).")
         return 1
@@ -53,6 +54,8 @@ def main() -> int:
         device_id=device_id,
         device_secret=device_secret,
         hf_space_token=hf_space_token,
+        rudra_api_token=rudra_api_token,
+        env_file_path=REPO_ROOT / ".env",
     )
     try:
         asyncio.run(runtime.run_forever())
