@@ -59,12 +59,14 @@ class OllamaService:
         # 2. Prefer non-vision models for reasoning & tools (exclude 'vl', 'vision', 'llava')
         text_models = [name for name in model_names if not any(tag in name.lower() for tag in ["vl", "vision", "llava", "moondream"])]
         if text_models:
-            state.active_model = text_models[0]
-            logger.info(f"Selected text reasoning model '{state.active_model}'.")
-            return state.active_model
+            selected = str(text_models[0])
+            state.active_model = selected
+            logger.info(f"Selected text reasoning model '{selected}'.")
+            return selected
 
-        state.active_model = model_names[0]
-        return state.active_model
+        fallback = str(model_names[0])
+        state.active_model = fallback
+        return fallback
 
     def get_vision_model(self) -> str:
         """Returns the vision model for image/screen analysis."""
