@@ -113,6 +113,9 @@ class OllamaInferenceAdapter(BaseInferenceAdapter):
 
         t0 = time.perf_counter()
         client = ollama.Client(host=settings.OLLAMA_HOST, timeout=self.timeout_seconds)
+        extra_kwargs: dict[str, Any] = {}
+        if "qwen3" in (model_id or "").lower() and os.environ.get("OLLAMA_THINK_MODE", "").strip().lower() != "true":
+            extra_kwargs["think"] = False
         resp = client.chat(
             model=model_id,
             messages=request.messages,
@@ -122,6 +125,7 @@ class OllamaInferenceAdapter(BaseInferenceAdapter):
                 "temperature": request.temperature,
             },
             keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+            **extra_kwargs,
         )
         content = str(resp["message"]["content"]).strip()
         ms = round((time.perf_counter() - t0) * 1000, 3)

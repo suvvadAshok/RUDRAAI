@@ -90,6 +90,15 @@ class OllamaService:
         except Exception as e:
             logger.debug(f"Model unload skipped for '{model_name}': {e}")
 
+    @staticmethod
+    def extra_chat_kwargs(model_name: str) -> dict:
+        """Disables slow hidden thinking tokens on Qwen3 models by default for fast interactive replies."""
+        import os
+
+        if "qwen3" in (model_name or "").lower() and os.environ.get("OLLAMA_THINK_MODE", "").strip().lower() != "true":
+            return {"think": False}
+        return {}
+
     def chat(self, messages: list[dict[str, str]], num_predict: int = 512) -> dict:
         model = self.get_active_model()
 
@@ -102,6 +111,7 @@ class OllamaService:
                     "num_predict": num_predict,
                 },
                 keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                **self.extra_chat_kwargs(model),
             )
 
             return {

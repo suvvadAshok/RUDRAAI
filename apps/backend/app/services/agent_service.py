@@ -847,6 +847,7 @@ class AgentService:
                         "messages": messages,
                         "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
                         "keep_alive": settings.OLLAMA_TEXT_KEEP_ALIVE,
+                        **self.ollama.extra_chat_kwargs(active_model),
                     }
                     if tools_schema:
                         chat_kwargs["tools"] = tools_schema
@@ -868,6 +869,7 @@ class AgentService:
                             messages=messages,
                             options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
                             keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                            **self.ollama.extra_chat_kwargs(active_model),
                         )
                     except Exception as e2:
                         logger.warning(f"Ollama retry failed: {e2}")
@@ -894,6 +896,7 @@ class AgentService:
                                 messages=messages,
                                 options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 400},
                                 keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                                **self.ollama.extra_chat_kwargs(active_model),
                             )
                             content = plain_resp.get("message", {}).get("content", "") or ""
                         except Exception:
