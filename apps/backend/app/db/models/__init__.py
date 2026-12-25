@@ -1,3 +1,9 @@
+from app.db.models.capability import (
+    CapabilityApprovalRecord,
+    CapabilityRecord,
+    CredentialReferenceRecord,
+    WorkflowRunRecord,
+)
 from app.db.models.conversation import Conversation
 from app.db.models.message import Message
 from app.db.models.memory import Memory
@@ -39,4 +45,8 @@ __all__ = [
     "ApprovalRecord",
     "ActionEventRecord",
     "ObservationSessionRecord",
+    "CapabilityRecord",
+    "CredentialReferenceRecord",
+    "CapabilityApprovalRecord",
+    "WorkflowRunRecord",
 ]
