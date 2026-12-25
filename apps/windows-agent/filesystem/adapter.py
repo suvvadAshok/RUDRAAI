@@ -23,12 +23,22 @@ def get_approved_roots() -> list[Path]:
         return [Path(p.strip()).expanduser().resolve() for p in re.split(r"[;,]", raw) if p.strip()]
     repo_root = Path(__file__).resolve().parent.parent.parent.parent
     home = Path.home()
-    return [
+    candidates = [
         repo_root.resolve(),
         (home / "Desktop").resolve(),
         (home / "Documents").resolve(),
         (home / "Downloads").resolve(),
+        (home / "Pictures").resolve(),
+        (home / "Music").resolve(),
+        (home / "Videos").resolve(),
     ]
+    onedrive = home / "OneDrive"
+    if onedrive.exists():
+        for sub in ("Desktop", "Documents", "Pictures"):
+            od_sub = (onedrive / sub).resolve()
+            if od_sub.exists():
+                candidates.append(od_sub)
+    return list(dict.fromkeys(candidates))
 
 
 def is_sensitive_path(path: Path) -> bool:
@@ -96,16 +106,31 @@ def _format_size_human(size_bytes: int) -> str:
     return f"{size_bytes} B"
 
 
+def _resolve_user_folder(name: str) -> str:
+    home = Path.home()
+    key = (name or "").strip().lower()
+    folder_titles = {
+        "desktop": "Desktop",
+        "downloads": "Downloads",
+        "documents": "Documents",
+        "pictures": "Pictures",
+        "music": "Music",
+        "videos": "Videos",
+    }
+    title = folder_titles.get(key)
+    if not title:
+        return (name or "").strip()
+    od_path = home / "OneDrive" / title
+    if title in ("Desktop", "Documents", "Pictures") and od_path.exists():
+        return str(od_path)
+    return str(home / title)
+
+
 def find_large_files(min_size_mb: float = 25.0, limit: int = 15, root_dir: str = "") -> dict[str, Any]:
     """Finds and ranks the largest non-sensitive files across approved roots (Desktop, Documents, Downloads, workspace)."""
-    aliases = {
-        "desktop": str(Path.home() / "Desktop"),
-        "downloads": str(Path.home() / "Downloads"),
-        "documents": str(Path.home() / "Documents"),
-    }
     raw_root = (root_dir or "").strip()
     if raw_root:
-        ok, resolved, reason = validate_path(aliases.get(raw_root.lower(), raw_root))
+        ok, resolved, reason = validate_path(_resolve_user_folder(raw_root))
         if not ok or resolved is None:
             return {"status": "blocked", "error": reason, "count": 0, "files": []}
         roots = [resolved]
@@ -278,16 +303,7 @@ def open_folder(folder_name: str = "Desktop") -> dict[str, Any]:
     """Opens an approved folder in Windows File Explorer."""
     import subprocess
 
-    home = Path.home()
-    aliases = {
-        "desktop": str(home / "Desktop"),
-        "downloads": str(home / "Downloads"),
-        "documents": str(home / "Documents"),
-        "pictures": str(home / "Pictures"),
-        "music": str(home / "Music"),
-        "videos": str(home / "Videos"),
-    }
-    raw_target = aliases.get((folder_name or "Desktop").strip().lower(), (folder_name or "Desktop").strip())
+    raw_target = _resolve_user_folder(folder_name or "Desktop")
     ok, path, reason = validate_path(raw_target)
     if not ok or path is None:
         return {"status": "blocked", "message": reason}

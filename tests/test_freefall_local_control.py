@@ -310,5 +310,7 @@ def test_visual_hud_ui_endpoint_serves_html_without_secrets():
     assert "RUDRA" in resp.text
     assert "voiceOrb" in resp.text
     assert "Largest Files" in resp.text
+    assert "Launch Application" in resp.text
+    assert "Open Folder" in resp.text
     assert "hf_" not in resp.text
 

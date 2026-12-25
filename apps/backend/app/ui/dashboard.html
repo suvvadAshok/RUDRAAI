@@ -248,6 +248,52 @@
       transform: translateY(-1px);
     }
     .chip.warn { border-color: rgba(251, 191, 36, 0.35); color: var(--amber); }
+    .chip.accent { border-color: rgba(56, 189, 248, 0.45); color: var(--cyan-bright); background: rgba(56, 189, 248, 0.12); }
+
+    /* Collapsible Quick Launcher Drawer (Apps & Folders) */
+    .launcher-drawer {
+      display: none;
+      padding: 14px 24px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 13, 28, 0.72);
+      backdrop-filter: blur(12px);
+      gap: 14px;
+      grid-template-columns: 1fr 1fr;
+    }
+    .launcher-drawer.open { display: grid; }
+    .launcher-group {
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+    .launcher-group-title {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em;
+      color: var(--cyan-bright); font-weight: 700; margin-bottom: 10px;
+    }
+    .launcher-grid {
+      display: flex; flex-wrap: wrap; gap: 7px;
+    }
+    .launch-btn {
+      font-size: 12px; font-weight: 600; padding: 6px 11px;
+      border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.22);
+      background: rgba(30, 41, 59, 0.7); color: var(--text); cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .launch-btn:hover {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--cyan);
+      transform: translateY(-1px);
+    }
+    .custom-launch-row {
+      display: flex; gap: 6px; margin-top: 10px;
+    }
+    .custom-launch-row input {
+      flex: 1; min-width: 0; background: rgba(7, 13, 28, 0.85);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 6px 10px; color: #fff; font-size: 12px; outline: none;
+    }
+    .custom-launch-row input:focus { border-color: var(--cyan); }
 
     .chat-feed {
       flex: 1;
@@ -451,6 +497,7 @@
     </div>
 
     <div class="quick-bar">
+      <button class="chip accent" id="toggleLauncherBtn">🚀 Apps & Folders ▾</button>
       <button class="chip" data-cmd="list down the largest files in my laptop">📂 Largest Files</button>
       <button class="chip" data-cmd="list open windows">🪟 Open Windows</button>
       <button class="chip" data-cmd="how many chrome tabs are open">🌐 Chrome Tabs</button>
@@ -460,6 +507,41 @@
       <button class="chip" data-cmd="increase volume by 15">🔊 Vol +15%</button>
       <button class="chip" data-cmd="snap left window">◧ Snap Left</button>
       <button class="chip warn" data-cmd="lock my laptop">🔒 Lock Laptop</button>
+    </div>
+
+    <div class="launcher-drawer open" id="launcherDrawer">
+      <div class="launcher-group">
+        <div class="launcher-group-title">🚀 Launch Application</div>
+        <div class="launcher-grid">
+          <button class="launch-btn" data-cmd="open chrome">🌐 Chrome</button>
+          <button class="launch-btn" data-cmd="open vscode">💻 VS Code</button>
+          <button class="launch-btn" data-cmd="open notepad">📝 Notepad</button>
+          <button class="launch-btn" data-cmd="open calculator">🧮 Calculator</button>
+          <button class="launch-btn" data-cmd="open explorer">📁 Explorer</button>
+          <button class="launch-btn" data-cmd="open terminal">⌨️ Terminal</button>
+          <button class="launch-btn" data-cmd="open settings">⚙️ Settings</button>
+          <button class="launch-btn" data-cmd="open spotify">🎵 Spotify</button>
+        </div>
+        <div class="custom-launch-row">
+          <input type="text" id="customAppInput" placeholder="Any app (e.g., edge, paint, word, vlc)..." />
+          <button class="mini-btn" style="flex:0;padding:6px 12px;" id="customAppBtn">Launch</button>
+        </div>
+      </div>
+      <div class="launcher-group">
+        <div class="launcher-group-title">📁 Open Folder</div>
+        <div class="launcher-grid">
+          <button class="launch-btn" data-cmd="open downloads folder">📥 Downloads</button>
+          <button class="launch-btn" data-cmd="open desktop folder">🖥️ Desktop</button>
+          <button class="launch-btn" data-cmd="open documents folder">📄 Documents</button>
+          <button class="launch-btn" data-cmd="open pictures folder">🖼️ Pictures</button>
+          <button class="launch-btn" data-cmd="open music folder">🎵 Music</button>
+          <button class="launch-btn" data-cmd="open videos folder">🎬 Videos</button>
+        </div>
+        <div class="custom-launch-row">
+          <input type="text" id="customFolderInput" placeholder="Approved folder path or name..." />
+          <button class="mini-btn" style="flex:0;padding:6px 12px;" id="customFolderBtn">Open</button>
+        </div>
+      </div>
     </div>
 
     <div class="chat-feed" id="chatFeed">
@@ -765,7 +847,26 @@
     $("pCompanion").addEventListener("click", () => { persona = "companion"; $("pCompanion").classList.add("active"); $("pJarvis").classList.remove("active"); });
     $("ttsOff").addEventListener("click", () => { speakEnabled = false; $("ttsOff").classList.add("active"); $("ttsOn").classList.remove("active"); });
     $("ttsOn").addEventListener("click", () => { speakEnabled = true; $("ttsOn").classList.add("active"); $("ttsOff").classList.remove("active"); });
-    document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => executeCommand(c.dataset.cmd)));
+    document.querySelectorAll(".chip[data-cmd], .launch-btn[data-cmd]").forEach((c) => c.addEventListener("click", () => executeCommand(c.dataset.cmd)));
+    $("toggleLauncherBtn").addEventListener("click", () => {
+      const dr = $("launcherDrawer");
+      const open = dr.classList.toggle("open");
+      $("toggleLauncherBtn").textContent = open ? "🚀 Apps & Folders ▾" : "🚀 Apps & Folders ▸";
+    });
+    $("customAppBtn").addEventListener("click", () => {
+      const app = $("customAppInput").value.trim();
+      if (app) { $("customAppInput").value = ""; executeCommand("open " + app); }
+    });
+    $("customAppInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("customAppBtn").click(); }
+    });
+    $("customFolderBtn").addEventListener("click", () => {
+      const folder = $("customFolderInput").value.trim();
+      if (folder) { $("customFolderInput").value = ""; executeCommand("open " + folder + " folder"); }
+    });
+    $("customFolderInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("customFolderBtn").click(); }
+    });
     $("confirmCancel").addEventListener("click", () => { pendingSensitiveCmd = null; $("confirmModal").classList.remove("open"); });
     $("confirmApprove").addEventListener("click", () => {
       const cmd = pendingSensitiveCmd;

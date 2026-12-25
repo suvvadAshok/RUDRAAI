@@ -65,21 +65,36 @@ def _format_size_human(size_bytes: int) -> str:
     return f"{size_bytes} B"
 
 
+def _resolve_user_folder(name: str) -> str:
+    home = Path.home()
+    key = (name or "").strip().lower()
+    folder_titles = {
+        "desktop": "Desktop",
+        "downloads": "Downloads",
+        "documents": "Documents",
+        "pictures": "Pictures",
+        "music": "Music",
+        "videos": "Videos",
+    }
+    title = folder_titles.get(key)
+    if not title:
+        return (name or "").strip()
+    od_path = home / "OneDrive" / title
+    if title in ("Desktop", "Documents", "Pictures") and od_path.exists():
+        return str(od_path)
+    return str(home / title)
+
+
 @tool_registry.register(
     name="find_large_files",
     description="Finds and ranks the largest non-sensitive files within approved directories (Desktop, Documents, Downloads, and workspace).",
 )
 def find_large_files(min_size_mb: float = 25.0, limit: int = 15, root_dir: str = "") -> dict:
-    folder_aliases = {
-        "desktop": str(Path.home() / "Desktop"),
-        "downloads": str(Path.home() / "Downloads"),
-        "documents": str(Path.home() / "Documents"),
-    }
     raw_root = (root_dir or "").strip()
     if not raw_root:
         scan_roots = get_approved_roots()
     else:
-        mapped = folder_aliases.get(raw_root.lower(), raw_root)
+        mapped = _resolve_user_folder(raw_root)
         ok, resolved, reason = validate_filesystem_path(mapped)
         if not ok or resolved is None:
             return {"status": "blocked", "error": reason, "count": 0, "files": []}
@@ -172,19 +187,10 @@ def read_file_content(file_path: str, max_lines: int = 150) -> dict:
 
 @tool_registry.register(
     name="open_folder",
-    description="Opens an approved folder in Windows File Explorer (e.g. 'Downloads', 'Documents', 'Desktop', or approved path).",
+    description="Opens an approved folder in Windows File Explorer (e.g. 'Downloads', 'Documents', 'Desktop', 'Pictures', 'Music', 'Videos', or approved path).",
 )
 def open_folder(folder_name: str = "Desktop") -> dict:
-    folder_mapping = {
-        "desktop": str(Path.home() / "Desktop"),
-        "downloads": str(Path.home() / "Downloads"),
-        "documents": str(Path.home() / "Documents"),
-        "pictures": str(Path.home() / "Pictures"),
-        "music": str(Path.home() / "Music"),
-        "videos": str(Path.home() / "Videos"),
-    }
-
-    target = folder_mapping.get(folder_name.lower().strip(), folder_name.strip())
+    target = _resolve_user_folder(folder_name)
     ok, path, reason = validate_filesystem_path(target)
     if not ok or path is None:
         return {"status": "blocked", "message": reason}
@@ -193,8 +199,9 @@ def open_folder(folder_name: str = "Desktop") -> dict:
         return {"status": "error", "message": f"Folder not found: {target}"}
 
     try:
-        subprocess.Popen(["explorer.exe", str(path)])
-        return {"status": "success", "message": f"Opened folder '{path}' in Explorer."}
+        if os.name == "nt":
+            subprocess.Popen(["explorer.exe", str(path)])
+        return {"status": "success", "path": str(path), "message": f"Opened folder '{path}' in Explorer."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to open folder: {e!s}"}
 

@@ -152,12 +152,22 @@ def get_approved_roots() -> list[Path]:
         roots = [Path(p).expanduser().resolve() for p in parts]
         return roots
     home = Path.home()
-    return [
+    candidates = [
         ROOT_DIR.resolve(),
         (home / "Desktop").resolve(),
         (home / "Documents").resolve(),
         (home / "Downloads").resolve(),
+        (home / "Pictures").resolve(),
+        (home / "Music").resolve(),
+        (home / "Videos").resolve(),
     ]
+    onedrive = home / "OneDrive"
+    if onedrive.exists():
+        for sub in ("Desktop", "Documents", "Pictures"):
+            od_sub = (onedrive / sub).resolve()
+            if od_sub.exists():
+                candidates.append(od_sub)
+    return list(dict.fromkeys(candidates))
 
 
 def is_sensitive_path(path: Path) -> bool:
