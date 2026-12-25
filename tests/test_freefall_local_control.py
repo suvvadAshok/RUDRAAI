@@ -29,6 +29,7 @@ NEW_LOCAL_CONTROL_TOOLS = (
     "sleep_laptop",
     "switch_browser_tab",
     "close_browser_tab",
+    "find_large_files",
 )
 
 
@@ -258,3 +259,106 @@ def test_local_voice_controller_cli_normalization_barge_in_and_r2_confirmation(m
     monkeypatch.setattr("builtins.input", lambda _prompt="": "no")
     cancel_out = client.send_command("put laptop to sleep", auto_confirm=False)
     assert cancel_out["status"] == "cancelled"
+
+
+def test_find_large_files_ranks_approved_files_and_skips_secrets(monkeypatch):
+    import shutil
+    import uuid
+
+    from app.tools.file_tools import find_large_files
+
+    sandbox = ROOT_DIR / "data" / f"test_large_files_{uuid.uuid4().hex[:8]}"
+    sandbox.mkdir(parents=True, exist_ok=True)
+    try:
+        (sandbox / "small.txt").write_bytes(b"a" * 512)
+        (sandbox / "bigger.bin").write_bytes(b"b" * 4096)
+        (sandbox / "largest.bin").write_bytes(b"c" * 12288)
+        (sandbox / ".env").write_bytes(b"SECRET=" + b"x" * 20000)
+
+        res = find_large_files(min_size_mb=0.0, limit=5, root_dir=str(sandbox))
+        assert res["status"] == "success"
+        names = [f["name"] for f in res["files"]]
+        assert names[0] == "largest.bin"
+        assert names[1] == "bigger.bin"
+        assert ".env" not in names
+
+        # Fast deterministic route handles exact spoken query ("Can you list down the larger files in my laptop?")
+        monkeypatch.setattr(
+            tool_registry,
+            "execute_tool",
+            lambda tool_name, arguments=None: {"success": True, "result": res} if tool_name == "find_large_files" else {"success": False},
+        )
+        svc = AgentService()
+        routed = svc._try_fast_intent_route("Can you list down the larger files in my laptop?", "jarvis")
+        assert routed is not None
+        assert routed[1][0]["tool"] == "find_large_files"
+        assert "largest.bin" in routed[0]
+    finally:
+        shutil.rmtree(sandbox, ignore_errors=True)
+
+
+def test_visual_hud_ui_endpoint_serves_html_without_secrets():
+    from fastapi.testclient import TestClient
+
+    from app.factory import create_app
+
+    app = create_app(enable_lifespan=False, enforce_auth=True)
+    client = TestClient(app)
+    resp = client.get("/ui")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers.get("content-type", "")
+    assert "RUDRA" in resp.text
+    assert "voiceOrb" in resp.text
+    assert "Largest Files" in resp.text
+    assert "Launch Application" in resp.text
+    assert "Open Folder" in resp.text
+    assert "New Chat" in resp.text
+    assert "hf_" not in resp.text
+
+
+def test_free_space_query_routes_to_system_status_not_stock_analyst(monkeypatch):
+    called: list[tuple[str, dict]] = []
+
+    def fake_exec(tool_name: str, arguments: dict | None = None):
+        args = arguments or {}
+        called.append((tool_name, args))
+        if tool_name == "get_system_status":
+            return {
+                "success": True,
+                "result": {
+                    "os": "Windows 11",
+                    "cpu_usage_percent": 18.0,
+                    "ram_percent": 72.0,
+                    "ram_used_gb": 5.6,
+                    "ram_total_gb": 7.84,
+                    "disk_free_gb": 175.8,
+                    "disk_total_gb": 475.5,
+                    "battery": {"percent": 82, "power_plugged": True},
+                },
+            }
+        if tool_name == "analyze_stock":
+            return {"success": True, "result": {"display_text": f"Stock {args.get('ticker')}"}}
+        return {"success": False}
+
+    monkeypatch.setattr(tool_registry, "execute_tool", fake_exec)
+    svc = AgentService()
+
+    r_space = svc._try_fast_intent_route("Now check how much free space there?", "jarvis")
+    assert r_space is not None
+    assert r_space[1][0]["tool"] == "get_system_status"
+    assert "175.8" in r_space[0]
+
+    r_stock = svc._try_fast_intent_route("Analyze stock NVDA", "jarvis")
+    assert r_stock is not None
+    assert r_stock[1][0]["tool"] == "analyze_stock"
+    assert r_stock[1][0]["arguments"]["ticker"] == "NVDA"
+
+    # Appreciation / acknowledgements respond naturally without echoing prior system stats
+    for phrase in ("Super", "Thanks!", "Awesome"):
+        r_ack = svc._try_fast_intent_route(phrase, "jarvis")
+        assert r_ack is not None
+        assert r_ack[1] == []
+        assert "next" in r_ack[0].lower() or "help" in r_ack[0].lower()
+
+
+

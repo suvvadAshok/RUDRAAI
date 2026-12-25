@@ -4,8 +4,8 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 110 total (`R0`: 54, `R1`: 28, `R2`: 26, `R3`: 2)
-- **Registered Tools:** 73 total (`R0`: 27, `R1`: 23, `R2`: 18, `R3`: 5)
+- **HTTP Endpoints:** 111 total (`R0`: 55, `R1`: 28, `R2`: 26, `R3`: 2)
+- **Registered Tools:** 74 total (`R0`: 28, `R1`: 23, `R2`: 18, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -127,6 +127,7 @@
 | `POST` | `/api/v2/voice/normalize` | Android / HUD / API | Personal | Normalizes Telugu-English & Builds Spoken Confirmation | `voice:read` | **R0** |
 | `POST` | `/api/v2/voice/session` | Android / HUD / API | Personal/Audio | Configures Consented Push-to-Talk / Text Fallback | `voice:session` | **R2** |
 | `GET` | `/api/v2/voice/status` | Android / HUD / API | System | Read-only Voice Session & Latency Status | `voice:read` | **R0** |
+| `GET` | `/ui` | Public / Local HUD | Public | Serves Local Visual Control Center HTML | `ui:read` | **R0** |
 
 ## 2. Registered Agent Tools Matrix
 
@@ -154,6 +155,7 @@
 | `download_file` | Personal/Files | Bounded Base64 File Download with SHA-256 | `files:read` | **R2** |
 | `execute_stock_trade` | Personal/Financial | Trade Execution (Must Gate/Disable) | `trader:execute` | **R3** |
 | `fill_web_form` | External | Approval-Gated Non-Sensitive Demo Form Submission | `browser:form` | **R2** |
+| `find_large_files` | Personal/Files | Read-only Largest-Files Scan within Approved Roots | `files:read` | **R0** |
 | `get_clipboard_text` | Personal/Clipboard | Reads Redacted Text from Clipboard | `clipboard:read` | **R2** |
 | `get_daily_briefing` | Personal | Aggregates Weather/Email/News/System | `briefing:read` | **R0** |
 | `get_health_status` | Personal | Read-only | `wellness:read` | **R0** |

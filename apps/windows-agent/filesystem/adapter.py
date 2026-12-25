@@ -23,12 +23,22 @@ def get_approved_roots() -> list[Path]:
         return [Path(p.strip()).expanduser().resolve() for p in re.split(r"[;,]", raw) if p.strip()]
     repo_root = Path(__file__).resolve().parent.parent.parent.parent
     home = Path.home()
-    return [
+    candidates = [
         repo_root.resolve(),
         (home / "Desktop").resolve(),
         (home / "Documents").resolve(),
         (home / "Downloads").resolve(),
+        (home / "Pictures").resolve(),
+        (home / "Music").resolve(),
+        (home / "Videos").resolve(),
     ]
+    onedrive = home / "OneDrive"
+    if onedrive.exists():
+        for sub in ("Desktop", "Documents", "Pictures"):
+            od_sub = (onedrive / sub).resolve()
+            if od_sub.exists():
+                candidates.append(od_sub)
+    return list(dict.fromkeys(candidates))
 
 
 def is_sensitive_path(path: Path) -> bool:
@@ -84,6 +94,95 @@ def search_files(query: str = "", root_dir: str = "") -> dict[str, Any]:
             if len(matches) >= 25:
                 break
     return {"status": "success", "query": query, "count": len(matches), "results": matches}
+
+
+def _format_size_human(size_bytes: int) -> str:
+    if size_bytes >= 1024 ** 3:
+        return f"{size_bytes / (1024 ** 3):.2f} GB"
+    if size_bytes >= 1024 ** 2:
+        return f"{size_bytes / (1024 ** 2):.1f} MB"
+    if size_bytes >= 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes} B"
+
+
+def _resolve_user_folder(name: str) -> str:
+    home = Path.home()
+    key = (name or "").strip().lower()
+    folder_titles = {
+        "desktop": "Desktop",
+        "downloads": "Downloads",
+        "documents": "Documents",
+        "pictures": "Pictures",
+        "music": "Music",
+        "videos": "Videos",
+    }
+    title = folder_titles.get(key)
+    if not title:
+        return (name or "").strip()
+    od_path = home / "OneDrive" / title
+    if title in ("Desktop", "Documents", "Pictures") and od_path.exists():
+        return str(od_path)
+    return str(home / title)
+
+
+def find_large_files(min_size_mb: float = 25.0, limit: int = 15, root_dir: str = "") -> dict[str, Any]:
+    """Finds and ranks the largest non-sensitive files across approved roots (Desktop, Documents, Downloads, workspace)."""
+    raw_root = (root_dir or "").strip()
+    if raw_root:
+        ok, resolved, reason = validate_path(_resolve_user_folder(raw_root))
+        if not ok or resolved is None:
+            return {"status": "blocked", "error": reason, "count": 0, "files": []}
+        roots = [resolved]
+    else:
+        roots = get_approved_roots()
+
+    cap = max(1, min(int(limit), 50))
+    min_bytes = max(0, int(float(min_size_mb) * 1024 * 1024))
+    skip_dirs = {".git", "node_modules", ".venv", "__pycache__", "appdata", ".mypy_cache", ".ruff_cache"}
+    seen: set[str] = set()
+    candidates: list[tuple[int, str, str]] = []
+    scanned: list[str] = []
+
+    for root in roots:
+        if not root.exists():
+            continue
+        scanned.append(str(root))
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d.lower() not in skip_dirs]
+            for fn in filenames:
+                p = Path(dirpath) / fn
+                if is_sensitive_path(p):
+                    continue
+                try:
+                    key = str(p.resolve())
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    candidates.append((p.stat().st_size, fn, key))
+                except OSError:
+                    continue
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    filtered = [c for c in candidates if c[0] >= min_bytes]
+    chosen = (filtered if filtered else candidates)[:cap]
+    return {
+        "status": "success",
+        "min_size_mb": float(min_size_mb),
+        "matched_threshold": bool(filtered),
+        "scanned_roots": scanned,
+        "count": len(chosen),
+        "files": [
+            {
+                "name": name,
+                "path": fpath,
+                "size_bytes": sz,
+                "size_mb": round(sz / (1024 ** 2), 2),
+                "size_human": _format_size_human(sz),
+            }
+            for sz, name, fpath in chosen
+        ],
+    }
 
 
 def read_file_content(file_path: str = "", max_lines: int = 150) -> dict[str, Any]:
@@ -204,16 +303,7 @@ def open_folder(folder_name: str = "Desktop") -> dict[str, Any]:
     """Opens an approved folder in Windows File Explorer."""
     import subprocess
 
-    home = Path.home()
-    aliases = {
-        "desktop": str(home / "Desktop"),
-        "downloads": str(home / "Downloads"),
-        "documents": str(home / "Documents"),
-        "pictures": str(home / "Pictures"),
-        "music": str(home / "Music"),
-        "videos": str(home / "Videos"),
-    }
-    raw_target = aliases.get((folder_name or "Desktop").strip().lower(), (folder_name or "Desktop").strip())
+    raw_target = _resolve_user_folder(folder_name or "Desktop")
     ok, path, reason = validate_path(raw_target)
     if not ok or path is None:
         return {"status": "blocked", "message": reason}

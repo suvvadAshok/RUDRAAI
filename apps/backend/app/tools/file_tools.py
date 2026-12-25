@@ -55,6 +55,102 @@ def search_files(query: str, root_dir: str = "") -> dict:
     }
 
 
+def _format_size_human(size_bytes: int) -> str:
+    if size_bytes >= 1024 ** 3:
+        return f"{size_bytes / (1024 ** 3):.2f} GB"
+    if size_bytes >= 1024 ** 2:
+        return f"{size_bytes / (1024 ** 2):.1f} MB"
+    if size_bytes >= 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes} B"
+
+
+def _resolve_user_folder(name: str) -> str:
+    home = Path.home()
+    key = (name or "").strip().lower()
+    folder_titles = {
+        "desktop": "Desktop",
+        "downloads": "Downloads",
+        "documents": "Documents",
+        "pictures": "Pictures",
+        "music": "Music",
+        "videos": "Videos",
+    }
+    title = folder_titles.get(key)
+    if not title:
+        return (name or "").strip()
+    od_path = home / "OneDrive" / title
+    if title in ("Desktop", "Documents", "Pictures") and od_path.exists():
+        return str(od_path)
+    return str(home / title)
+
+
+@tool_registry.register(
+    name="find_large_files",
+    description="Finds and ranks the largest non-sensitive files within approved directories (Desktop, Documents, Downloads, and workspace).",
+)
+def find_large_files(min_size_mb: float = 25.0, limit: int = 15, root_dir: str = "") -> dict:
+    raw_root = (root_dir or "").strip()
+    if not raw_root:
+        scan_roots = get_approved_roots()
+    else:
+        mapped = _resolve_user_folder(raw_root)
+        ok, resolved, reason = validate_filesystem_path(mapped)
+        if not ok or resolved is None:
+            return {"status": "blocked", "error": reason, "count": 0, "files": []}
+        scan_roots = [resolved]
+
+    cap = max(1, min(int(limit), 50))
+    min_bytes = max(0, int(float(min_size_mb) * 1024 * 1024))
+    skip_dirs = {".git", "node_modules", ".venv", "__pycache__", "appdata", ".mypy_cache", ".ruff_cache"}
+    seen_paths: set[str] = set()
+    all_candidates: list[tuple[int, str, str]] = []
+    scanned: list[str] = []
+
+    for root in scan_roots:
+        if not root.exists():
+            continue
+        scanned.append(str(root))
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d.lower() not in skip_dirs]
+            for fn in filenames:
+                p = Path(dirpath) / fn
+                if is_sensitive_path(p):
+                    continue
+                try:
+                    key = str(p.resolve())
+                    if key in seen_paths:
+                        continue
+                    seen_paths.add(key)
+                    sz = p.stat().st_size
+                    all_candidates.append((sz, fn, key))
+                except OSError:
+                    continue
+
+    all_candidates.sort(key=lambda item: item[0], reverse=True)
+    filtered = [c for c in all_candidates if c[0] >= min_bytes]
+    chosen = (filtered if filtered else all_candidates)[:cap]
+
+    files = [
+        {
+            "name": name,
+            "path": fpath,
+            "size_bytes": sz,
+            "size_mb": round(sz / (1024 ** 2), 2),
+            "size_human": _format_size_human(sz),
+        }
+        for sz, name, fpath in chosen
+    ]
+    return {
+        "status": "success",
+        "min_size_mb": float(min_size_mb),
+        "matched_threshold": bool(filtered),
+        "scanned_roots": scanned,
+        "count": len(files),
+        "files": files,
+    }
+
+
 @tool_registry.register(
     name="read_file_content",
     description="Reads text content of a non-sensitive file within approved filesystem roots.",
@@ -91,19 +187,10 @@ def read_file_content(file_path: str, max_lines: int = 150) -> dict:
 
 @tool_registry.register(
     name="open_folder",
-    description="Opens an approved folder in Windows File Explorer (e.g. 'Downloads', 'Documents', 'Desktop', or approved path).",
+    description="Opens an approved folder in Windows File Explorer (e.g. 'Downloads', 'Documents', 'Desktop', 'Pictures', 'Music', 'Videos', or approved path).",
 )
 def open_folder(folder_name: str = "Desktop") -> dict:
-    folder_mapping = {
-        "desktop": str(Path.home() / "Desktop"),
-        "downloads": str(Path.home() / "Downloads"),
-        "documents": str(Path.home() / "Documents"),
-        "pictures": str(Path.home() / "Pictures"),
-        "music": str(Path.home() / "Music"),
-        "videos": str(Path.home() / "Videos"),
-    }
-
-    target = folder_mapping.get(folder_name.lower().strip(), folder_name.strip())
+    target = _resolve_user_folder(folder_name)
     ok, path, reason = validate_filesystem_path(target)
     if not ok or path is None:
         return {"status": "blocked", "message": reason}
@@ -112,8 +199,9 @@ def open_folder(folder_name: str = "Desktop") -> dict:
         return {"status": "error", "message": f"Folder not found: {target}"}
 
     try:
-        subprocess.Popen(["explorer.exe", str(path)])
-        return {"status": "success", "message": f"Opened folder '{path}' in Explorer."}
+        if os.name == "nt":
+            subprocess.Popen(["explorer.exe", str(path)])
+        return {"status": "success", "path": str(path), "message": f"Opened folder '{path}' in Explorer."}
     except Exception as e:
         return {"status": "error", "message": f"Failed to open folder: {e!s}"}
 

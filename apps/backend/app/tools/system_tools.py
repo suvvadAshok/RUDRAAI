@@ -3,7 +3,9 @@ import platform
 import re
 import shutil
 import subprocess
+
 import psutil
+
 from app.observability.redaction import redact_secrets
 from app.tools.registry import tool_registry
 
@@ -16,7 +18,7 @@ def get_system_status() -> dict:
     cpu_percent = psutil.cpu_percent(interval=0.5)
     memory = psutil.virtual_memory()
     disk = psutil.disk_usage("/")
-    
+
     battery_info = {}
     battery = psutil.sensors_battery()
     if battery:
@@ -108,6 +110,7 @@ def open_application(app_name: str) -> dict:
             except OSError:
                 res = subprocess.run(
                     ["cmd", "/c", "start", "", target],
+                    check=False,
                     capture_output=True,
                     text=True,
                     timeout=8,
@@ -119,7 +122,7 @@ def open_application(app_name: str) -> dict:
             subprocess.Popen(target, shell=True)
         return {"status": "success", "message": f"Successfully launched '{app_name}' on your laptop."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to launch '{app_name}': {str(e)}"}
+        return {"status": "error", "message": f"Failed to launch '{app_name}': {e!s}"}
 
 
 @tool_registry.register(
@@ -229,6 +232,7 @@ Add-Type -TypeDefinition $code
 """
         res = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
+            check=False,
             capture_output=True,
             text=True,
             timeout=10,
@@ -238,7 +242,7 @@ Add-Type -TypeDefinition $code
             return {"status": "error", "message": f"Failed to set volume: {err}"}
         return {"status": "success", "message": f"Laptop volume set to {level}%."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to set volume: {str(e)}"}
+        return {"status": "error", "message": f"Failed to set volume: {e!s}"}
 
 
 @tool_registry.register(
@@ -277,7 +281,7 @@ def media_control(action: str) -> dict:
             return {"status": "success", "message": f"Triggered laptop media action '{act}'."}
         return {"status": "error", "message": "Media key simulation is only supported on Windows."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to perform media action: {str(e)}"}
+        return {"status": "error", "message": f"Failed to perform media action: {e!s}"}
 
 
 @tool_registry.register(
@@ -288,13 +292,13 @@ def set_screen_brightness(level: int) -> dict:
     level = max(0, min(100, int(level)))
     try:
         ps_cmd = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {level})"
-        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=8)
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False, capture_output=True, text=True, timeout=8)
         if res.returncode != 0:
             err = (res.stderr or res.stdout or "").strip()
             return {"status": "error", "message": f"Failed to set brightness: {err}"}
         return {"status": "success", "message": f"Laptop screen brightness set to {level}%."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to set brightness: {str(e)}"}
+        return {"status": "error", "message": f"Failed to set brightness: {e!s}"}
 
 
 @tool_registry.register(
@@ -309,7 +313,7 @@ def lock_laptop() -> dict:
             return {"status": "success", "message": "Locked your laptop screen."}
         return {"status": "error", "message": "Lock workstation is only supported on Windows."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to lock laptop: {str(e)}"}
+        return {"status": "error", "message": f"Failed to lock laptop: {e!s}"}
 
 
 @tool_registry.register(
@@ -340,7 +344,7 @@ def press_hotkey(keys: str) -> dict:
             return {"status": "success", "message": f"Pressed shortcut '{keys}' on your laptop."}
         return {"status": "error", "message": "Keyboard shortcuts are only supported on Windows."}
     except Exception as e:
-        return {"status": "error", "message": f"Failed to press shortcut '{keys}': {str(e)}"}
+        return {"status": "error", "message": f"Failed to press shortcut '{keys}': {e!s}"}
 
 
 _SENSITIVE_WINDOW_RE = re.compile(

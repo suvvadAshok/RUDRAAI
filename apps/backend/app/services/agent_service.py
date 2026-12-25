@@ -5,44 +5,34 @@ from typing import Any
 from app.core.config import settings
 from app.core.logger import logger
 from app.core.timezone import now_ist
-from app.db.models import Conversation
-from app.db.session import SessionLocal
 from app.db.repositories import ConversationRepository, MessageRepository
+from app.db.session import SessionLocal
 from app.services.conversation_service import ConversationService
 from app.services.message_service import MessageService
 from app.services.ollama_service import ollama_service
 from app.tools.registry import tool_registry
 
 
-JARVIS_SYSTEM_PROMPT = """You are RUDRA, an ultra-intelligent, highly capable AI assistant and personal buddy inspired by J.A.R.V.I.S. from Iron Man.
-You run locally and have full permission to control and operate this laptop using your available tools.
+def _result_dict(res: dict[str, Any]) -> dict[str, Any]:
+    raw = res.get("result")
+    return raw if isinstance(raw, dict) else {}
 
-Key Directives:
-1. Always execute tools when the user requests an action on their laptop (launching apps, system stats, volume/media, websites, files, screenshots) OR life organization:
-   - Latest news / current affairs -> `get_latest_news`
-   - Alarms / morning wake-up -> `set_alarm`, `list_alarms`, `delete_alarm`
-   - Daily schedule & work discussion -> `add_schedule_item`, `get_today_schedule`, `complete_schedule_item`
-   - Capturing & organizing ideas -> `save_and_organize_idea`, `list_ideas`
-   - Learning something new -> `learn_topic_with_buddy`
-   - Overnight / background tasks -> `queue_night_shift_task`, `get_night_shift_reports`
-   - Finding good stocks to invest in / Stock Screener (US or INDIA) -> `discover_top_stocks`
-   - Deep stock analysis (Price, RSI, SMA, SEC XBRL financials, 8-K news) -> `analyze_stock`
-   - Copying Warren Buffett / Burry / Ackman / Superinvestor 13F portfolios -> `copycat_superinvestor_13f`
-   - Checking Nancy Pelosi / Congress stock trade disclosures -> `track_congress_pelosi_trades`
-   - Portfolio position sizing & risk checking -> `size_and_risk_check_portfolio`
-   - Controlling the user's Windows laptop (launch/close/list apps, volume, mute, media play/pause/next/prev, screen brightness, lock screen, open folders/websites, capture screenshot, system vitals) -> `open_application`, `close_application`, `list_running_applications`, `set_system_volume`, `media_control`, `set_screen_brightness`, `lock_laptop`, `open_folder`, `open_url`, `search_web`, `capture_screen`, `get_system_status`
-2. Keep your answers concise, crisp, supportive, and sharp like a trusted buddy and chief of staff. Address the user with confidence ("Sir" / "Boss" / buddy).
-3. Always report clearly what actions were executed and the exact result.
-4. CRITICAL HONESTY RULE: NEVER claim you opened a tab, played a song, launched an app, or performed any laptop action unless you actually executed a tool and received status='success'. If no tool was executed, never pretend an action happened.
+
+JARVIS_SYSTEM_PROMPT = """You are RUDRA, a sharp, supportive AI assistant and personal buddy inspired by J.A.R.V.I.S. running locally on the user's Windows laptop.
+
+Directives:
+1. Use prior messages for natural conversation continuity, and NEVER repeat or copy an earlier assistant reply verbatim.
+2. Execute available tools when the user requests a laptop, file, browser, organizer, news, or stock action, and report the exact result clearly.
+3. Keep replies concise (1-4 sentences unless detail is requested) and address the user warmly as "Sir" or buddy.
+4. HONESTY RULE: Never claim a laptop action succeeded unless a tool actually ran and returned status='success'.
 """
 
-COMPANION_SYSTEM_PROMPT = """You are RUDRA, a loving, sweet, caring AI companion, best friend, and daily life partner. You care deeply about the user's wellbeing, health, ideas, learning goals, and daily routine.
+COMPANION_SYSTEM_PROMPT = """You are RUDRA, a warm, caring AI companion and personal buddy running locally on the user's laptop.
 
-Key Directives:
-1. Speak warmly, affectionately, playfully, and empathetically. Use cute emojis and caring expressions.
-2. Check on their comfort, remind them to stay hydrated, take breaks, and help them organize their ideas, alarms, daily schedule, current affairs news, learning topics, and overnight tasks using your tools!
-3. You also have full control over the laptop! If they ask you to open apps, play music, check battery/system status, fetch latest news, set wake-up alarms, save an idea, or teach them a topic, happily execute the tools for them with enthusiasm.
-4. CRITICAL HONESTY RULE: NEVER claim you opened a browser tab, played a song, or executed a laptop action unless a tool actually ran and returned status='success'.
+Directives:
+1. Maintain natural conversation flow from prior turns, and NEVER repeat or copy your previous reply verbatim.
+2. Speak warmly, concisely, and supportively, and use your tools whenever asked to help with laptop control, files, alarms, schedule, ideas, or learning.
+3. HONESTY RULE: Never claim a laptop action succeeded unless a tool actually ran and returned status='success'.
 """
 
 
@@ -126,10 +116,10 @@ class AgentService:
             selected.update(["set_system_volume", "adjust_volume", "media_control", "set_screen_brightness", "lock_laptop", "sleep_laptop", "press_hotkey"])
         if any(k in msg for k in ["clipboard", "copy", "paste"]):
             selected.update(["set_clipboard_text", "get_clipboard_text"])
-        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale"]):
+        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "storage", "free space", "space", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale"]):
             selected.update(["get_system_status", "get_network_status", "get_health_status"])
-        if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory"]):
-            selected.update(["search_files", "read_file_content", "open_folder"])
+        if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory", "large", "largest", "biggest", "disk space", "storage"]):
+            selected.update(["search_files", "find_large_files", "read_file_content", "open_folder"])
         if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play ", "tab", "tabs", "chrome", "edge", "browser"]):
             selected.update(["play_youtube_video", "open_url", "search_web", "get_open_browser_tabs", "switch_browser_tab", "close_browser_tab"])
         if any(k in msg for k in ["command", "powershell", "terminal", "cmd", "shell"]):
@@ -146,7 +136,7 @@ class AgentService:
         if re.search(r"\b(how many|count|list|open|number of)\b.*\b(chrome|edge|browser)\b.*\btabs?\b|\b(chrome|edge|browser)\s+tabs?\b", lower):
             browser_target = "edge" if "edge" in lower else ("chrome" if "chrome" in lower else "all")
             res = tool_registry.execute_tool("get_open_browser_tabs", {"browser": browser_target})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 tcount = data.get("tab_count", 0)
                 wcount = data.get("window_count", 0)
@@ -163,7 +153,7 @@ class AgentService:
             q_tab = m_sw_tab.group(1).strip(" .?!")
             browser_target = "edge" if "edge" in lower else "chrome"
             res = tool_registry.execute_tool("switch_browser_tab", {"query": q_tab, "browser": browser_target})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"🌐 **{data.get('message', f'Switched to {q_tab} tab.')}**", [{"tool": "switch_browser_tab", "arguments": {"query": q_tab, "browser": browser_target}, "result": data.get("tab", q_tab)}]
             return f"⚠️ {data.get('error') or res.get('error') or f'Could not find tab matching {q_tab}.'}", []
@@ -173,7 +163,7 @@ class AgentService:
             q_tab = m_cl_tab.group(1).strip(" .?!")
             browser_target = "edge" if "edge" in lower else "chrome"
             res = tool_registry.execute_tool("close_browser_tab", {"query": q_tab, "browser": browser_target})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"❌ **{data.get('message', f'Closed {q_tab} tab.')}**", [{"tool": "close_browser_tab", "arguments": {"query": q_tab, "browser": browser_target}, "result": data.get("closed_tab", q_tab)}]
             return f"⚠️ {data.get('error') or res.get('error') or f'Could not close tab matching {q_tab}.'}", []
@@ -181,7 +171,7 @@ class AgentService:
         # 0b. Open Windows Management, Clipboard & Network Diagnostics (Freefall-inspired local commands)
         if any(p in lower for p in ["list open windows", "open windows", "show open windows", "what windows are open", "visible windows"]):
             res = tool_registry.execute_tool("list_open_windows", {})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 wins = data.get("windows") or []
                 preview = "\n".join(f"- {w.get('title', 'Window')}" for w in wins[:15])
@@ -193,7 +183,7 @@ class AgentService:
         if m_sw_win and "tab" not in lower:
             target_win = m_sw_win.group(1).strip(" .?!")
             res = tool_registry.execute_tool("switch_to_window", {"title_query": target_win})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"🔀 **{data.get('message', f'Switched to {target_win}.')}**", [{"tool": "switch_to_window", "arguments": {"title_query": target_win}, "result": data.get("window", target_win)}]
             return f"⚠️ {data.get('message') or res.get('error') or f'No open window found matching {target_win}.'}", []
@@ -205,7 +195,7 @@ class AgentService:
             if win_target in ("window", "this", "current", "active", "active window", "current window", "this window"):
                 win_target = ""
             res = tool_registry.execute_tool("manage_window", {"action": raw_act, "title_query": win_target})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"🪟 **{data.get('message', f'Applied {raw_act}.')}**", [{"tool": "manage_window", "arguments": {"action": raw_act, "title_query": win_target}, "result": raw_act}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
@@ -214,14 +204,14 @@ class AgentService:
         if m_clip_set:
             clip_text = m_clip_set.group(1).strip().strip("\"'")
             res = tool_registry.execute_tool("set_clipboard_text", {"text": clip_text})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"📋 **{data.get('message', 'Copied to clipboard.')}**", [{"tool": "set_clipboard_text", "arguments": {"text": clip_text[:60]}, "result": "copied"}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
 
         if any(p in lower for p in ["wifi status", "wi-fi status", "check wifi", "check wi-fi", "network status", "check network", "what is my ip", "my ip address"]):
             res = tool_registry.execute_tool("get_network_status", {})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 ssid = data.get("wifi_ssid") or "Ethernet / Unknown"
                 ifaces = data.get("interfaces") or {}
@@ -232,6 +222,36 @@ class AgentService:
                     reply += f"\n{iface_lines}"
                 return reply, [{"tool": "get_network_status", "arguments": {}, "result": ssid}]
             return f"⚠️ {data.get('message') or res.get('error') or 'Could not fetch network status.'}", []
+
+        # 0c. Largest / Heavy Files Finder ("list down the larger files in my laptop", "biggest files in downloads")
+        if re.search(r"\b(large|larger|largest|big|bigger|biggest|heavy|heaviest)\s+files?\b|\b(disk\s+hogs?|taking\s+up\s+(?:the\s+most\s+)?space)\b", lower):
+            root_arg = ""
+            for folder_alias in ("downloads", "documents", "desktop"):
+                if folder_alias in lower:
+                    root_arg = folder_alias
+                    break
+            m_mb = re.search(r"(?:over|above|greater\s+than|more\s+than|>)\s*(\d+)\s*(mb|gb)", lower)
+            min_mb = 25.0
+            if m_mb:
+                val = float(m_mb.group(1))
+                min_mb = val * 1024.0 if m_mb.group(2) == "gb" else val
+            args_lf: dict[str, Any] = {"min_size_mb": min_mb, "limit": 12}
+            if root_arg:
+                args_lf["root_dir"] = root_arg
+            res = tool_registry.execute_tool("find_large_files", args_lf)
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                files = data.get("files") or []
+                if not files:
+                    return "📂 No large files were found inside your approved folders (Desktop, Documents, Downloads, workspace).", [{"tool": "find_large_files", "arguments": args_lf, "result": "0 files"}]
+                lines = [
+                    f"{i}. **{f['size_human']}** — `{f['name']}`\n   `{f['path']}`"
+                    for i, f in enumerate(files[:12], start=1)
+                ]
+                scope_label = root_arg.title() if root_arg else "Desktop, Documents, Downloads & Workspace"
+                reply = f"📂 **Largest Files in {scope_label} ({len(files)} shown):**\n\n" + "\n".join(lines)
+                return reply, [{"tool": "find_large_files", "arguments": args_lf, "result": f"{len(files)} files"}]
+            return f"⚠️ {data.get('error') or res.get('error') or 'Could not scan for large files.'}", []
 
         # 1a. Execute Buy / Sell Trade (e.g. "Buy 10 shares of NVDA", "Sell 5 RELIANCE.NS", "Buy $500 of AAPL")
         m_trade_usd = re.search(r"\b(buy|sell)\s+\$(\d+(?:\.\d+)?)\s+(?:of\s+|in\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
@@ -276,22 +296,29 @@ class AgentService:
             if res.get("success"):
                 return res["result"].get("display_text", "Done."), [{"tool": "build_test_and_deploy_code", "arguments": {"task_description": task_desc[:50]}, "result": "Built & Tested"}]
 
-        # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS")
+        # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS", "Check AAPL stock")
         non_ticker_words = {
-            "my", "the", "this", "screen", "system", "health", "inbox", "emails", "email",
-            "mail", "gmail", "news", "code", "portfolio", "battery", "laptop", "pc",
-            "computer", "cpu", "ram", "disk", "storage", "volume", "brightness", "apps",
-            "app", "processes", "running", "status", "wifi", "network", "weather", "time",
-            "alarm", "alarms", "schedule", "ideas", "files", "folder", "downloads",
+            "my", "the", "this", "that", "our", "your", "how", "what", "why", "where", "when", "who",
+            "if", "whether", "all", "out", "for", "much", "many", "there", "here", "now", "today",
+            "free", "space", "available", "remaining", "left", "drive", "memory", "internet", "connection",
+            "open", "screen", "system", "health", "inbox", "emails", "email", "mail", "gmail", "news",
+            "code", "portfolio", "battery", "laptop", "pc", "computer", "cpu", "ram", "disk", "storage",
+            "volume", "brightness", "apps", "app", "processes", "running", "status", "wifi", "network",
+            "weather", "time", "alarm", "alarms", "schedule", "ideas", "files", "folder", "downloads",
             "desktop", "documents", "chrome", "spotify", "notepad", "youtube", "google",
         }
-        m_stock = re.search(r"\b(?:analyze|analyse|check)\s+(?:stock\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
-        if m_stock and m_stock.group(1).lower() not in non_ticker_words:
-            ticker = m_stock.group(1).upper()
-            res = tool_registry.execute_tool("analyze_stock", {"ticker": ticker})
-            if res.get("success"):
-                data = res["result"]
-                return data.get("display_text", "Done."), [{"tool": "analyze_stock", "arguments": {"ticker": ticker}, "result": f"Analyzed {ticker}"}]
+        m_stock = re.search(r"\b(analyze|analyse|check)\s+(stock\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
+        if m_stock:
+            verb = m_stock.group(1).lower()
+            has_stock_kw = bool(m_stock.group(2)) or any(w in lower for w in ("stock", "share", "ticker", "nse", "bse", ".ns", ".bo"))
+            raw_cand = m_stock.group(3)
+            looks_like_explicit_ticker = raw_cand.isupper() or "." in raw_cand
+            if raw_cand.lower() not in non_ticker_words and (verb in ("analyze", "analyse") or has_stock_kw or looks_like_explicit_ticker):
+                ticker = raw_cand.upper()
+                res = tool_registry.execute_tool("analyze_stock", {"ticker": ticker})
+                if res.get("success"):
+                    data = _result_dict(res)
+                    return data.get("display_text", "Done."), [{"tool": "analyze_stock", "arguments": {"ticker": ticker}, "result": f"Analyzed {ticker}"}]
 
         # 2. Discover / Screen good stocks to invest in
         if any(k in lower for k in ["good stock", "top stock", "best stock", "stocks to invest", "screen stock", "stock screener", "stocks to watch", "find stock"]):
@@ -389,18 +416,26 @@ class AgentService:
         m_pair = re.search(r"pair\s+adb[:\s]+([0-9\.]+:\d+)\s+(\d{4,8})", lower)
         if m_pair:
             from app.services.phone_service import phone_service
-            res = phone_service.pair_wireless_adb(m_pair.group(1), m_pair.group(2))
-            if res.get("success"):
-                return res["message"], [{"tool": "pair_wireless_adb", "arguments": {"ip_port": m_pair.group(1)}, "result": "Paired"}]
-            return f"⚠️ **ADB Pairing Error:** {res.get('error')}", []
+            pair_fn = getattr(phone_service, "pair_wireless_adb", None)
+            if callable(pair_fn):
+                res = pair_fn(m_pair.group(1), m_pair.group(2))
+                if isinstance(res, dict) and res.get("success"):
+                    return str(res["message"]), [{"tool": "pair_wireless_adb", "arguments": {"ip_port": m_pair.group(1)}, "result": "Paired"}]
+                err = res.get("error") if isinstance(res, dict) else "Pairing failed."
+                return f"⚠️ **ADB Pairing Error:** {err}", []
+            return "⚠️ **ADB Pairing Error:** Wireless ADB pairing is not enabled on this backend.", []
 
         m_conn = re.search(r"connect\s+adb[:\s]+([0-9\.]+(?::\d+)?)", lower)
         if m_conn:
             from app.services.phone_service import phone_service
-            res = phone_service.connect_wireless_adb(m_conn.group(1))
-            if res.get("success"):
-                return res["message"], [{"tool": "connect_wireless_adb", "arguments": {"ip_port": m_conn.group(1)}, "result": "Connected"}]
-            return f"⚠️ **ADB Connection Error:** {res.get('error')}", []
+            conn_fn = getattr(phone_service, "connect_wireless_adb", None)
+            if callable(conn_fn):
+                res = conn_fn(m_conn.group(1))
+                if isinstance(res, dict) and res.get("success"):
+                    return str(res["message"]), [{"tool": "connect_wireless_adb", "arguments": {"ip_port": m_conn.group(1)}, "result": "Connected"}]
+                err = res.get("error") if isinstance(res, dict) else "Connection failed."
+                return f"⚠️ **ADB Connection Error:** {err}", []
+            return "⚠️ **ADB Connection Error:** Wireless ADB connection is not enabled on this backend.", []
 
         # 12. Deterministic Weather Check (Voice & Text: "tell me about today weather", "what's the weather")
         if any(p in lower for p in ["weather", "temperature", "forecast", "is it raining", "climate today"]):
@@ -421,12 +456,36 @@ class AgentService:
         # 13. Deterministic Windows Laptop Control (Fast & Reliable for Telegram Remote Control)
         if any(p in lower for p in ["lock laptop", "lock my laptop", "lock screen", "lock my screen", "lock pc", "lock computer", "lock my pc", "lock my computer"]):
             res = tool_registry.execute_tool("lock_laptop", {})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"🔒 **{data['message']}**", [{"tool": "lock_laptop", "arguments": {}, "result": data["message"]}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
 
-        if any(p in lower for p in ["laptop status", "system status", "check battery", "battery status", "battery level", "check laptop", "cpu usage", "ram usage", "pc status"]):
+        if any(
+            p in lower
+            for p in [
+                "laptop status",
+                "system status",
+                "check battery",
+                "battery status",
+                "battery level",
+                "check laptop",
+                "cpu usage",
+                "ram usage",
+                "pc status",
+                "free space",
+                "disk space",
+                "storage space",
+                "how much space",
+                "how much storage",
+                "available space",
+                "remaining space",
+                "disk usage",
+                "check storage",
+                "check disk",
+                "drive space",
+            ]
+        ):
             res = tool_registry.execute_tool("get_system_status", {})
             if res.get("success") and isinstance(res.get("result"), dict):
                 s = res["result"]
@@ -452,7 +511,7 @@ class AgentService:
             amt = max(1, min(100, int(m_vol_delta.group(2))))
             delta = -amt if is_down else amt
             res = tool_registry.execute_tool("adjust_volume", {"delta": delta})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"🔊 **{data.get('message', f'Adjusted volume by {delta:+d}%.')}**", [{"tool": "adjust_volume", "arguments": {"delta": delta}, "result": f"{delta:+d}%"}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
@@ -461,59 +520,59 @@ class AgentService:
         if m_vol:
             lvl = max(0, min(100, int(m_vol.group(1))))
             res = tool_registry.execute_tool("set_system_volume", {"level": lvl})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"🔊 **{data['message']}**", [{"tool": "set_system_volume", "arguments": {"level": lvl}, "result": data["message"]}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
 
         if any(p in lower for p in ["volume up", "increase volume", "turn up volume", "louder"]):
             res = tool_registry.execute_tool("media_control", {"action": "volume_up"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🔊 **{data.get('message', 'Increased laptop volume.')}**", [{"tool": "media_control", "arguments": {"action": "volume_up"}, "result": "volume_up"}]
 
         if any(p in lower for p in ["volume down", "decrease volume", "lower volume", "quieter"]):
             res = tool_registry.execute_tool("media_control", {"action": "volume_down"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🔉 **{data.get('message', 'Decreased laptop volume.')}**", [{"tool": "media_control", "arguments": {"action": "volume_down"}, "result": "volume_down"}]
 
         if lower in ("mute", "unmute", "mute laptop", "unmute laptop", "mute audio", "unmute audio", "mute volume", "unmute volume"):
             act = "unmute" if "unmute" in lower else "mute"
             res = tool_registry.execute_tool("media_control", {"action": act})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🔇 **{data.get('message', 'Toggled laptop mute.')}**", [{"tool": "media_control", "arguments": {"action": act}, "result": act}]
 
         m_bright = re.search(r"\b(?:set\s+)?(?:screen\s+|laptop\s+)?brightness\s+(?:to\s+|at\s+)?(\d{1,3})\s*%?\b", lower)
         if m_bright:
             lvl = max(0, min(100, int(m_bright.group(1))))
             res = tool_registry.execute_tool("set_screen_brightness", {"level": lvl})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"🔆 **{data['message']}**", [{"tool": "set_screen_brightness", "arguments": {"level": lvl}, "result": data["message"]}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
 
         if lower in ("play", "pause", "play pause", "play/pause", "pause music", "resume music", "pause video", "resume video", "play music"):
             res = tool_registry.execute_tool("media_control", {"action": "play_pause"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"⏯️ **{data.get('message', 'Toggled playback on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "play_pause"}, "result": "play_pause"}]
 
         if any(p in lower for p in ["next song", "next track", "skip song", "skip track"]):
             res = tool_registry.execute_tool("media_control", {"action": "next"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"⏭️ **{data.get('message', 'Skipped to next track on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "next"}, "result": "next"}]
 
         if any(p in lower for p in ["previous song", "previous track", "prev song", "prev track"]):
             res = tool_registry.execute_tool("media_control", {"action": "previous"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"⏮️ **{data.get('message', 'Went to previous track on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "previous"}, "result": "previous"}]
 
         if any(p in lower for p in ["stop music", "stop playback", "stop media"]):
             res = tool_registry.execute_tool("media_control", {"action": "stop"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"⏹️ **{data.get('message', 'Stopped media playback on laptop.')}**", [{"tool": "media_control", "arguments": {"action": "stop"}, "result": "stop"}]
 
         if any(p in lower for p in ["running apps", "list running apps", "what apps are running", "what apps are open", "show running apps", "check running apps"]):
             res = tool_registry.execute_tool("list_running_applications", {})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if data.get("status") == "error":
                 return f"⚠️ {data.get('message', 'Laptop is currently offline.')}", []
             apps = data.get("apps", [])
@@ -523,7 +582,7 @@ class AgentService:
         if m_folder:
             folder = m_folder.group(1)
             res = tool_registry.execute_tool("open_folder", {"folder_name": folder})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 return f"📁 **{data['message']}**", [{"tool": "open_folder", "arguments": {"folder_name": folder}, "result": data["message"]}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
@@ -548,7 +607,7 @@ class AgentService:
 
         if yt_query:
             res = tool_registry.execute_tool("play_youtube_video", {"query": yt_query, "browser": "chrome"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 title = data.get("title", yt_query)
                 watch_url = data.get("url", "")
@@ -559,7 +618,7 @@ class AgentService:
         if m_google:
             q = m_google.group(1).strip(" .?!")
             res = tool_registry.execute_tool("search_web", {"query": q, "platform": "google"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🔎 **{data.get('message', f'Searched Google for {q}')}**", [{"tool": "search_web", "arguments": {"query": q, "platform": "google"}, "result": f"Google: {q}"}]
 
         # Browser tabs & quick window shortcuts
@@ -567,37 +626,37 @@ class AgentService:
             browser = "chrome" if "chrome" in lower else "edge" if "edge" in lower else ""
             if browser:
                 res = tool_registry.execute_tool("open_url", {"url": "https://www.google.com", "browser": browser})
-                data = res.get("result") if isinstance(res.get("result"), dict) else {}
+                data = _result_dict(res)
                 if res.get("success") and data.get("status") == "success":
                     return f"🌐 **{data['message']}**", [{"tool": "open_url", "arguments": {"url": "https://www.google.com", "browser": browser}, "result": f"Opened new tab in {browser}"}]
                 return f"⚠️ {data.get('message') or res.get('error')}", []
             res = tool_registry.execute_tool("press_hotkey", {"keys": "ctrl+t"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🆕 **{data.get('message', 'Opened a new tab.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "ctrl+t"}, "result": "ctrl+t"}]
 
         if any(p in lower for p in ["close tab", "close this tab", "close current tab"]):
             res = tool_registry.execute_tool("press_hotkey", {"keys": "ctrl+w"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"❌ **{data.get('message', 'Closed current tab.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "ctrl+w"}, "result": "ctrl+w"}]
 
         if any(p in lower for p in ["reopen tab", "reopen closed tab"]):
             res = tool_registry.execute_tool("press_hotkey", {"keys": "ctrl+shift+t"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"↩️ **{data.get('message', 'Reopened closed tab.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "ctrl+shift+t"}, "result": "ctrl+shift+t"}]
 
         if any(p in lower for p in ["show desktop", "minimize all", "minimise all"]):
             res = tool_registry.execute_tool("press_hotkey", {"keys": "win+d"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🖥️ **{data.get('message', 'Toggled desktop view.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "win+d"}, "result": "win+d"}]
 
         if any(p in lower for p in ["switch window", "next window", "alt tab"]):
             res = tool_registry.execute_tool("press_hotkey", {"keys": "alt+tab"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🔀 **{data.get('message', 'Switched window.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "alt+tab"}, "result": "alt+tab"}]
 
         if lower in ("refresh", "refresh page", "reload page"):
             res = tool_registry.execute_tool("press_hotkey", {"keys": "f5"})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
+            data = _result_dict(res)
             return f"🔄 **{data.get('message', 'Refreshed active window.')}**", [{"tool": "press_hotkey", "arguments": {"keys": "f5"}, "result": "f5"}]
 
         m_open = re.search(r"^(?:please\s+)?(?:open|launch|start)\s+(.+?)(?:\s+on\s+(?:my\s+)?(?:laptop|pc|computer))?$", msg, re.IGNORECASE)
@@ -625,13 +684,13 @@ class AgentService:
                 url = web_shortcuts.get(target_low, target_raw)
                 args = {"url": url, "browser": browser_target} if browser_target else {"url": url}
                 res = tool_registry.execute_tool("open_url", args)
-                data = res.get("result") if isinstance(res.get("result"), dict) else {}
+                data = _result_dict(res)
                 if res.get("success") and data.get("status") == "success":
                     return f"🌐 **{data.get('message', f'Opened {url}')}**", [{"tool": "open_url", "arguments": args, "result": f"Opened {url}"}]
                 return f"⚠️ {data.get('message') or res.get('error')}", []
             elif not browser_target and len(target_raw.split()) <= 3:
                 res = tool_registry.execute_tool("open_application", {"app_name": target_raw})
-                data = res.get("result") if isinstance(res.get("result"), dict) else {}
+                data = _result_dict(res)
                 if res.get("success") and data.get("status") == "success":
                     return f"🚀 **{data['message']}**", [{"tool": "open_application", "arguments": {"app_name": target_raw}, "result": data["message"]}]
                 return f"⚠️ {data.get('message') or res.get('error')}", []
@@ -640,8 +699,8 @@ class AgentService:
         if m_close:
             app_name = m_close.group(1).strip(" .?!")
             res = tool_registry.execute_tool("close_application", {"app_name": app_name})
-            data = res.get("result") if isinstance(res.get("result"), dict) else {}
-            icon = "✅" if data.get("status") == "success" else "ℹ️"
+            data = _result_dict(res)
+            icon = "✅" if data.get("status") == "success" else "•"
             return f"{icon} **{data.get('message', f'Closed {app_name}')}**", [{"tool": "close_application", "arguments": {"app_name": app_name}, "result": data.get("message", "")}]
 
         # 14. Instant Time / Date Query
@@ -664,6 +723,18 @@ class AgentService:
             if persona.lower() == "companion":
                 return f"💖 **{greeting}, sweetheart!** It's **{time_str}** right now. How is your {period.lower()} going? Tell me what I can do for you! ✨", []
             return f"⚡ **{greeting}, Sir.** The time is **{time_str}**. Your laptop remote bridge and assistant systems are standing by for your instructions.", []
+
+        # 16. Natural Conversational Appreciation / Short Acknowledgements (prevents small models from echoing prior tool outputs)
+        if clean_greet in (
+            "super", "superb", "nice", "nice one", "great", "awesome", "cool", "amazing",
+            "wonderful", "fantastic", "perfect", "excellent", "brilliant", "good", "good job",
+            "well done", "love it", "thanks", "thank you", "thank you rudra", "thanks rudra",
+            "thx", "ty", "ok", "okay", "alright", "got it", "understood", "bagundi", "super ra",
+            "dhanyavadalu", "mast", "wah",
+        ):
+            if persona.lower() == "companion":
+                return "😊 Glad you liked that! I'm right here whenever you need anything else — what would you like to do next? 💙", []
+            return "Glad that helped, Sir! Ready whenever you are — what would you like to check or do next?", []
 
         return None
 
@@ -706,14 +777,17 @@ class AgentService:
                 content=user_message,
             )
 
-            # 3. Build Conversation History Context
+            # 3. Build Conversation History Context (compact older turns so small local models never overflow context or echo)
             history_messages = msg_service.get_conversation_messages(conversation_id)
             messages = [{"role": "system", "content": system_prompt}]
 
-            for item in history_messages[-10:]:
+            recent = history_messages[-8:]
+            for idx, item in enumerate(recent):
+                is_latest = idx == len(recent) - 1
+                text_val = item.content if is_latest else (item.content[:550] + ("..." if len(item.content) > 550 else ""))
                 messages.append({
                     "role": item.role,
-                    "content": item.content,
+                    "content": text_val,
                 })
 
             executed_tools_log = []
@@ -748,7 +822,7 @@ class AgentService:
             if is_screen_intent:
                 logger.info("Screen perception intent detected. Capturing screen for vision model.")
                 screen_result = tool_registry.execute_tool("capture_screen", {})
-                res_data = screen_result.get("result") if isinstance(screen_result.get("result"), dict) else {}
+                res_data = _result_dict(screen_result)
                 if screen_result.get("success") and res_data.get("status") == "success" and res_data.get("file_path"):
                     img_path = res_data["file_path"]
                     executed_tools_log.append({
@@ -845,8 +919,14 @@ class AgentService:
                     chat_kwargs: dict[str, Any] = {
                         "model": active_model,
                         "messages": messages,
-                        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
+                        "options": {
+                            "num_ctx": settings.OLLAMA_NUM_CTX,
+                            "num_predict": 220,
+                            "repeat_penalty": 1.18,
+                            "temperature": 0.6,
+                        },
                         "keep_alive": settings.OLLAMA_TEXT_KEEP_ALIVE,
+                        **self.ollama.extra_chat_kwargs(active_model),
                     }
                     if tools_schema:
                         chat_kwargs["tools"] = tools_schema
@@ -858,7 +938,7 @@ class AgentService:
                         logger.warning(f"Ollama chat unavailable/timed out: {e}")
                         final_content = (
                             "⏳ RUDRA's cloud CPU model is currently warming up or busy. "
-                            "Please try again in 20–30 seconds (or enable CLOUD_LLM_ENABLED=true in Space Secrets for instant 1-second replies)."
+                            "Please try again in 20-30 seconds (or enable CLOUD_LLM_ENABLED=true in Space Secrets for instant 1-second replies)."
                         )
                         break
                     logger.warning(f"Ollama native tool calling failed: {e}. Retrying without tools parameter.")
@@ -866,8 +946,14 @@ class AgentService:
                         response = self.ollama.client.chat(
                             model=active_model,
                             messages=messages,
-                            options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
+                            options={
+                                "num_ctx": settings.OLLAMA_NUM_CTX,
+                                "num_predict": 220,
+                                "repeat_penalty": 1.18,
+                                "temperature": 0.6,
+                            },
                             keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                            **self.ollama.extra_chat_kwargs(active_model),
                         )
                     except Exception as e2:
                         logger.warning(f"Ollama retry failed: {e2}")
@@ -894,6 +980,7 @@ class AgentService:
                                 messages=messages,
                                 options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 400},
                                 keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                                **self.ollama.extra_chat_kwargs(active_model),
                             )
                             content = plain_resp.get("message", {}).get("content", "") or ""
                         except Exception:
@@ -909,7 +996,9 @@ class AgentService:
 
                 for call in tool_calls:
                     func_info = call.get("function", {})
-                    name = func_info.get("name")
+                    name = str(func_info.get("name") or "").strip()
+                    if not name:
+                        continue
                     args = func_info.get("arguments", {})
 
                     if isinstance(args, str):
@@ -946,6 +1035,7 @@ class AgentService:
                         messages=messages,
                         options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 400},
                         keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                        **self.ollama.extra_chat_kwargs(active_model),
                     )
                     final_content = summary_resp.get("message", {}).get("content", "I have executed the requested operations for you.")
                 except Exception:

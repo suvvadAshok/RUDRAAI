@@ -26,6 +26,7 @@ if str(BACKEND_DIR) not in sys.path:
 # Explicit endpoint classification: (METHOD, PATH) -> metadata
 ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/"): {"caller": "Public / Local", "data": "Public", "side_effects": "Read-only", "scope": "health:read", "risk": "R0"},
+    ("GET", "/ui"): {"caller": "Public / Local HUD", "data": "Public", "side_effects": "Serves Local Visual Control Center HTML", "scope": "ui:read", "risk": "R0"},
     ("GET", "/api/v1/health"): {"caller": "Public / Monitor", "data": "System", "side_effects": "Read-only", "scope": "health:read", "risk": "R0"},
     ("GET", "/api/v1/health/"): {"caller": "Public / Monitor", "data": "System", "side_effects": "Read-only", "scope": "health:read", "risk": "R0"},
     ("GET", "/api/v1/models/"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only", "scope": "models:read", "risk": "R0"},
@@ -169,6 +170,7 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "press_hotkey": {"data": "System", "side_effects": "Injects Keyboard Input", "scope": "desktop:input", "risk": "R2"},
     # Filesystem
     "search_files": {"data": "Personal/Files", "side_effects": "Filesystem Walk (Must Scope Roots)", "scope": "files:read", "risk": "R0"},
+    "find_large_files": {"data": "Personal/Files", "side_effects": "Read-only Largest-Files Scan within Approved Roots", "scope": "files:read", "risk": "R0"},
     "list_directory": {"data": "Personal/Files", "side_effects": "Read-only Approved Directory Listing", "scope": "files:read", "risk": "R0"},
     "read_file_content": {"data": "Personal/Files", "side_effects": "Reads File Content (Must Scope Roots)", "scope": "files:read", "risk": "R2"},
     "download_file": {"data": "Personal/Files", "side_effects": "Bounded Base64 File Download with SHA-256", "scope": "files:read", "risk": "R2"},

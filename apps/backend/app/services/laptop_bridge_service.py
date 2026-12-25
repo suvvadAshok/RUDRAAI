@@ -1,19 +1,16 @@
 import base64
-from datetime import datetime
-import hashlib
 import hmac
 import os
-from pathlib import Path
 import platform
 import threading
 import time
-from typing import Any
 import uuid
+from pathlib import Path
+from typing import Any
 
 from app.core.config import settings
 from app.core.logger import logger
 from app.core.timezone import now_ist
-
 
 LAPTOP_REMOTE_TOOLS = frozenset({
     "get_system_status",
@@ -37,6 +34,7 @@ LAPTOP_REMOTE_TOOLS = frozenset({
     "open_folder",
     "list_directory",
     "search_files",
+    "find_large_files",
     "read_file_content",
     "download_file",
     "upload_file",
