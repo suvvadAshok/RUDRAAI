@@ -653,6 +653,42 @@
 
       <div class="hub-card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3>🔌 Connected Platforms (OAuth 2.0 + PKCE &amp; Encrypted Vault)</h3>
+          <button class="mini-btn" style="flex:0;padding:5px 12px;" id="refreshOauthBtn">↻ Refresh</button>
+        </div>
+        <div id="oauthProvidersList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;">
+          <div style="font-size:12px;color:var(--muted);">Click Refresh to view GitHub, Gmail, Calendar, LinkedIn, and Instagram connector status.</div>
+        </div>
+      </div>
+
+      <div class="hub-grid">
+        <div class="hub-card">
+          <h3>📅 Weekly Social Calendar (7-Day LinkedIn / Instagram Plan)</h3>
+          <div style="font-size:12px;color:var(--muted);">Suggests 7 structured daily topics, drafts &amp; humanizes each post, and queues every post for your approval.</div>
+          <div class="custom-launch-row">
+            <input type="text" id="weeklyThemeInput" placeholder="Weekly theme (e.g., Building local AI agents with Python)..." />
+            <select id="weeklyChannelSelect" style="background:rgba(7,13,28,0.9);border:1px solid var(--border);border-radius:9px;color:#fff;padding:6px 8px;font-size:12px;">
+              <option value="linkedin">LinkedIn</option>
+              <option value="instagram">Instagram</option>
+            </select>
+            <button class="send-btn" style="padding:7px 14px;font-size:12px;" id="planWeeklyBtn">Plan 7 Days</button>
+          </div>
+          <div id="weeklyResultBox" style="display:none;" class="draft-box"></div>
+        </div>
+
+        <div class="hub-card">
+          <h3>💼 Personal Job Scout (Verified Profile &amp; Permitted Feeds)</h3>
+          <div style="font-size:12px;color:var(--muted);">Matches real jobs against your verified skills with transparent scoring &amp; scam checks (never fabricates resume facts).</div>
+          <div class="custom-launch-row">
+            <input type="text" id="jobQueryInput" placeholder="Role/skill query (e.g., Python Backend, AI Engineer)..." />
+            <button class="send-btn" style="padding:7px 14px;font-size:12px;" id="searchJobsBtn">Scout Jobs</button>
+          </div>
+          <div id="jobsResultBox" style="display:none;" class="draft-box"></div>
+        </div>
+      </div>
+
+      <div class="hub-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
           <h3>🧩 Registered Capability Catalog (Skills, MCP Tools, Vidora &amp; Local Adapters)</h3>
           <button class="mini-btn" style="flex:0;padding:5px 12px;" id="refreshCapsBtn">↻ Refresh</button>
         </div>
@@ -1013,8 +1049,89 @@
       $("chatForm").style.display = isHub ? "none" : "flex";
       $("viewHubBtn").classList.toggle("accent", isHub);
       $("viewConsoleBtn").classList.toggle("accent", !isHub);
-      if (isHub) loadCapabilityCatalog();
+      if (isHub) { loadCapabilityCatalog(); loadOAuthProviders(); }
     }
+
+    async function loadOAuthProviders() {
+      const box = $("oauthProvidersList");
+      try {
+        const res = await fetch("/api/v2/oauth/providers", { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        box.innerHTML = "";
+        (data.providers || []).forEach((p) => {
+          const card = document.createElement("div");
+          card.className = "cap-row";
+          card.style.flexDirection = "column";
+          card.style.alignItems = "stretch";
+          const conn = p.connected;
+          card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>${escapeHtml(p.display_name)}</strong>
+              <span class="badge ${conn ? 'ok' : 'warn'}">${conn ? 'CONNECTED' : 'READY'}</span>
+            </div>
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">Scopes: ${escapeHtml((p.default_scopes || []).join(', '))}</div>
+            <div style="display:flex;gap:6px;margin-top:8px;">
+              <button class="mini-btn" data-oauth-start="${escapeHtml(p.provider)}">OAuth Connect</button>
+              <button class="mini-btn" data-vault-tok="${escapeHtml(p.provider)}">Link Token</button>
+            </div>
+          `;
+          card.querySelector("[data-oauth-start]").addEventListener("click", async () => {
+            const r = await fetch(`/api/v2/oauth/${encodeURIComponent(p.provider)}/start`, {
+              method: "POST", headers: authHeaders(), body: JSON.stringify({ account_id: "default" }),
+            });
+            const d = await r.json();
+            if (r.ok && d.oauth_configured) { window.open(d.authorize_url, "_blank"); }
+            else { alert(`OAuth ready for ${p.display_name}.\nSet client env vars in .env or use 'Link Token' to store an encrypted token in Vault.\nCallback URI: ${d.redirect_uri || ''}`); }
+          });
+          card.querySelector("[data-vault-tok]").addEventListener("click", async () => {
+            const tok = prompt(`Paste scoped access token / PAT for ${p.display_name} (stored encrypted in local Vault — never logged):`);
+            if (!tok || !tok.trim()) return;
+            await fetch("/api/v2/vault/store", {
+              method: "POST",
+              headers: authHeaders(),
+              body: JSON.stringify({ provider: p.provider, account_id: "default", secret_payload: { access_token: tok.trim() }, scopes: p.default_scopes }),
+            });
+            loadOAuthProviders();
+          });
+          box.appendChild(card);
+        });
+      } catch {}
+    }
+
+    $("refreshOauthBtn").addEventListener("click", loadOAuthProviders);
+    $("planWeeklyBtn").addEventListener("click", async () => {
+      const theme = $("weeklyThemeInput").value.trim();
+      if (!theme) return;
+      const channel = $("weeklyChannelSelect").value;
+      const box = $("weeklyResultBox");
+      box.style.display = "block";
+      box.textContent = "Generating 7-day topic plan & humanized drafts...";
+      const res = await fetch("/api/v2/workflows/weekly", {
+        method: "POST", headers: authHeaders(), body: JSON.stringify({ theme, channel, days: 7 }),
+      });
+      const data = await res.json();
+      if (!res.ok) { box.textContent = "Error: " + (data.detail || res.status); return; }
+      box.textContent = (data.entries || []).map((e) => `Day ${e.day}: ${e.angle}\n  Workflow: ${e.workflow_id} (${e.status})\n  Preview: ${e.draft_preview.replace(/\n/g, ' ').slice(0, 110)}...`).join("\n\n");
+    });
+
+    $("searchJobsBtn").addEventListener("click", async () => {
+      const q = $("jobQueryInput").value.trim() || "python";
+      const box = $("jobsResultBox");
+      box.style.display = "block";
+      box.textContent = "Scanning permitted public job feeds & scoring against verified profile...";
+      const res = await fetch("/api/v2/capabilities/invoke", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ capability_id: "jobs.search_permitted_feeds", arguments: { query: q, limit: 6 }, granted_scopes: ["jobs:read"] }),
+      });
+      const data = await res.json();
+      if (!data.success) { box.textContent = "Notice: " + (data.error || data.status); return; }
+      const matches = (data.output && data.output.matches) || [];
+      box.textContent = matches.length
+        ? matches.map((m, i) => `${i + 1}. [${m.match_score}/100] ${m.title} @ ${m.company} (${m.location})\n   Matched: ${(m.explanation.matched_skills || []).join(', ') || 'general'} | Source: ${m.source_url}`).join("\n\n")
+        : "No jobs returned for that query.";
+    });
 
     async function loadCapabilityCatalog() {
       const box = $("capCatalogList");

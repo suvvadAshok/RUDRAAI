@@ -37,6 +37,12 @@ def _m0003_capability_platform_tables(bind: Engine) -> None:
     Base.metadata.create_all(bind=bind)
 
 
+def _m0004_phase7_career_and_jobs_tables(bind: Engine) -> None:
+    import app.db.models  # noqa: F401
+
+    Base.metadata.create_all(bind=bind)
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0001_initial_schema", "Create core RUDRA v1 and v2 SQLite tables", _m0001_initial_schema),
     (
@@ -48,6 +54,11 @@ MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
         "0003_capability_platform_tables",
         "Add capabilities, credential_references, capability_approvals, and workflow_runs tables",
         _m0003_capability_platform_tables,
+    ),
+    (
+        "0004_phase7_career_and_jobs_tables",
+        "Add career_profiles and job_applications tables for Phase 7 Job Search Agent",
+        _m0004_phase7_career_and_jobs_tables,
     ),
 ]
 

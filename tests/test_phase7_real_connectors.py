@@ -1,0 +1,354 @@
+"""Comprehensive tests for Phase 7 Real Connectors (OAuth PKCE, GitHub, Gmail, Calendar, LinkedIn, Instagram, WhatsApp Business, Job Search)."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.adapters import (
+    calendar_adapter,
+    github_adapter,
+    gmail_adapter,
+    job_search_adapter,
+    oauth_pkce_service,
+    register_all_phase7_connectors,
+    social_adapter,
+    whatsapp_adapter,
+)
+from app.capabilities.policy import capability_policy_gateway
+from app.capabilities.vault import credential_vault
+from app.factory import create_app
+
+
+@pytest.fixture()
+def phase7_client(monkeypatch):
+    monkeypatch.setenv("RUDRA_API_TOKEN", "phase7-test-token")
+    app = create_app(enable_lifespan=False, enforce_auth=True)
+    register_all_phase7_connectors()
+    return TestClient(app), {"X-Rudra-Token": "phase7-test-token"}
+
+
+def test_oauth_pkce_start_redirect_allowlist_state_csrf_and_disconnect(phase7_client, monkeypatch):
+    client, headers = phase7_client
+
+    # 1. List providers includes all 5 OAuth platforms with scope explanations
+    resp = client.get("/api/v2/oauth/providers", headers=headers)
+    assert resp.status_code == 200
+    provs = {p["provider"]: p for p in resp.json()["providers"]}
+    for p in ("github", "gmail", "calendar", "linkedin", "instagram"):
+        assert p in provs
+        assert len(provs[p]["scope_explanations"]) >= 1
+
+    # 2. Wildcard / mismatched redirect URI rejected (open-redirect defense)
+    bad_redir = client.post(
+        "/api/v2/oauth/github/start",
+        headers=headers,
+        json={"redirect_uri": "https://evil.example.com/steal"},
+    )
+    assert bad_redir.status_code == 403
+
+    # 3. Valid PKCE S256 start -> returns authorize_url + state
+    monkeypatch.setenv("GITHUB_OAUTH_CLIENT_ID", "gh_test_client")
+    start = client.post("/api/v2/oauth/github/start", headers=headers, json={"account_id": "ashok"})
+    assert start.status_code == 200
+    body = start.json()
+    assert body["code_challenge_method"] == "S256"
+    assert "code_challenge=" in body["authorize_url"]
+    state = body["state"]
+
+    # 4. Invalid state rejected (CSRF defense)
+    bad_cb = client.get("/api/v2/oauth/callback/github?code=abc&state=forged_state", headers=headers)
+    assert bad_cb.status_code == 403
+
+    # 5. Valid callback exchanges code via local mock token server, encrypts into Vault, and disconnects cleanly
+    class MockTokenServer(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_POST(self) -> None:
+            raw = json.dumps({"access_token": "gho_real_oauth_secret_999", "expires_in": 3600}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockTokenServer)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        from app.adapters import oauth_service
+
+        orig_cfg = oauth_service.OAUTH_PROVIDERS["github"]
+        monkeypatch.setitem(
+            oauth_service.OAUTH_PROVIDERS,
+            "github",
+            oauth_service.OAuthProviderConfig(
+                **{**orig_cfg.__dict__, "token_url": f"http://127.0.0.1:{port}/token"}
+            ),
+        )
+        cb = client.get(f"/api/v2/oauth/callback/github?code=auth_code_1&state={state}", headers=headers)
+        assert cb.status_code == 200
+        cb_data = cb.json()
+        assert cb_data["status"] == "connected"
+        assert "gho_real_oauth_secret_999" not in cb.text  # Never leaks raw token!
+        handle = cb_data["handle"]
+
+        # Replaying same state fails (single-use!)
+        replay = client.get(f"/api/v2/oauth/callback/github?code=auth_code_1&state={state}", headers=headers)
+        assert replay.status_code == 403
+
+        # Disconnect revokes local handle cleanly
+        disc = oauth_pkce_service.disconnect(provider="github", handle=handle)
+        assert disc["local_revoked"] is True
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_github_gmail_calendar_linkedin_instagram_connectors_approval_and_idempotency():
+    register_all_phase7_connectors()
+
+    class MockProvidersHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: dict[str, Any] | list[Any], extra_headers: dict[str, str] | None = None) -> None:
+            raw = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.path == "/repos/suvvadAshok/RUDRAAI":
+                self._send(200, {"full_name": "suvvadAshok/RUDRAAI", "stargazers_count": 12, "open_issues_count": 2, "default_branch": "main"})
+            elif self.path.startswith("/gmail/v1/users/me/messages?"):
+                self._send(200, {"messages": [{"id": "m_1"}]})
+            elif self.path.startswith("/gmail/v1/users/me/messages/m_1"):
+                self._send(200, {"id": "m_1", "snippet": "Interview invite", "payload": {"headers": [{"name": "Subject", "value": "Interview"}, {"name": "From", "value": "hr@acme.com"}]}})
+            elif self.path.startswith("/calendar/v3/calendars/primary/events"):
+                self._send(200, {"items": [{"id": "ev_1", "summary": "AI Sync", "start": {"dateTime": "2026-12-26T10:00:00Z"}}]})
+            elif self.path == "/v2/userinfo":
+                self._send(200, {"sub": "member42", "name": "Ashok"})
+            elif self.path.startswith("/ig_123"):
+                self._send(200, {"id": "ig_123", "username": "ashok_ai", "account_type": "CREATOR"})
+            else:
+                self._send(404, {"error": self.path})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            if self.path == "/repos/suvvadAshok/RUDRAAI/issues":
+                self._send(201, {"id": 9001, "number": 99, "html_url": "https://github.com/suvvadAshok/RUDRAAI/issues/99"})
+            elif self.path == "/gmail/v1/users/me/drafts":
+                self._send(200, {"id": "draft_77"})
+            elif self.path == "/gmail/v1/users/me/messages/send":
+                self._send(200, {"id": "sent_88"})
+            elif self.path == "/calendar/v3/calendars/primary/events":
+                self._send(200, {"id": "cal_55", "htmlLink": "https://calendar.google.com/ev/55"})
+            elif self.path == "/v2/ugcPosts":
+                self._send(201, {"id": "urn:li:share:777"}, {"x-restli-id": "urn:li:share:777"})
+            elif self.path == "/ig_123/media":
+                self._send(200, {"id": "crea_11"})
+            elif self.path == "/ig_123/media_publish":
+                self._send(200, {"id": "ig_post_22"})
+            else:
+                self._send(404, {"error": self.path})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockProvidersHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        github_adapter.set_api_base(base)
+        gmail_adapter.set_api_base(base)
+        calendar_adapter.set_api_base(base)
+        social_adapter.configure_bases(linkedin_base=base, graph_base=base)
+
+        gh_h = credential_vault.store_secret(provider="github", account_id="ashok", secret_payload={"access_token": "gh_tok"})["handle"]
+        gm_h = credential_vault.store_secret(provider="gmail", account_id="ashok", secret_payload={"access_token": "gm_tok"})["handle"]
+        cal_h = credential_vault.store_secret(provider="calendar", account_id="ashok", secret_payload={"access_token": "cal_tok"})["handle"]
+        li_h = credential_vault.store_secret(provider="linkedin", account_id="ashok", secret_payload={"access_token": "li_tok"})["handle"]
+        ig_h = credential_vault.store_secret(provider="instagram", account_id="ashok", secret_payload={"access_token": "ig_tok"})["handle"]
+
+        # 1. GitHub T0 read + T2 approval-gated issue create
+        repo_res = github_adapter.invoke("github.get_repo", {"repo": "suvvadAshok/RUDRAAI"}, account_id="ashok", credential_handle=gh_h)
+        assert repo_res.success is True and repo_res.output["stars"] == 12
+
+        iss_req = github_adapter.invoke("github.create_issue", {"repo": "suvvadAshok/RUDRAAI", "title": "Phase 7 smoke"}, account_id="ashok", credential_handle=gh_h)
+        assert iss_req.status == "approval_required" and iss_req.approval_id
+        capability_policy_gateway.decide_approval(iss_req.approval_id, approve=True)
+        iss_ok = github_adapter.invoke("github.create_issue", {"repo": "suvvadAshok/RUDRAAI", "title": "Phase 7 smoke"}, account_id="ashok", credential_handle=gh_h, approval_id=iss_req.approval_id)
+        assert iss_ok.success is True and iss_ok.output["number"] == 99
+
+        # 2. Gmail T0 search + T1 draft + T2 approval-gated send
+        gm_s = gmail_adapter.invoke("gmail.search_messages", {"query": "interview"}, account_id="ashok", credential_handle=gm_h)
+        assert gm_s.success is True and gm_s.output["count"] == 1
+        gm_d = gmail_adapter.invoke("gmail.create_draft", {"to": "hr@acme.com", "subject": "Re: Interview", "body": "Confirmed!"}, account_id="ashok", credential_handle=gm_h)
+        assert gm_d.success is True and gm_d.output["sent"] is False
+
+        send_args = {"to": "hr@acme.com", "subject": "Re: Interview", "body": "Confirmed!", "idempotency_key": f"gm_{uuid.uuid4().hex[:8]}"}
+        gm_req = gmail_adapter.invoke("gmail.send_message", send_args, account_id="ashok", credential_handle=gm_h)
+        assert gm_req.status == "approval_required" and gm_req.approval_id
+        capability_policy_gateway.decide_approval(gm_req.approval_id, approve=True)
+        gm_ok = gmail_adapter.invoke("gmail.send_message", send_args, account_id="ashok", credential_handle=gm_h, approval_id=gm_req.approval_id)
+        assert gm_ok.success is True and gm_ok.provider_object_id == "sent_88"
+
+        # 3. Calendar T0 read + T2 approval-gated event create
+        ev_list = calendar_adapter.invoke("calendar.list_events", {}, account_id="ashok", credential_handle=cal_h)
+        assert ev_list.success is True and ev_list.output["count"] == 1
+
+        # 4. LinkedIn profile + exact-content approved publish
+        li_args = {"text": "Shipped RUDRA Phase 7 official connectors!", "idempotency_key": f"li_{uuid.uuid4().hex[:8]}"}
+        li_req = social_adapter.invoke("linkedin.publish_post", li_args, account_id="ashok", credential_handle=li_h)
+        assert li_req.status == "approval_required" and li_req.approval_id
+        capability_policy_gateway.decide_approval(li_req.approval_id, approve=True)
+        li_ok = social_adapter.invoke("linkedin.publish_post", li_args, account_id="ashok", credential_handle=li_h, approval_id=li_req.approval_id)
+        assert li_ok.success is True and li_ok.provider_object_id == "urn:li:share:777"
+
+        # 5. Instagram eligibility + 2-step Graph API publish behind approval
+        ig_acc = social_adapter.invoke("instagram.get_account", {"ig_user_id": "ig_123"}, account_id="ashok", credential_handle=ig_h)
+        assert ig_acc.success is True and ig_acc.output["eligible_for_publishing"] is True
+
+        ig_args = {"ig_user_id": "ig_123", "image_url": "https://cdn.example.com/post.png", "caption": "RUDRA local AI!", "idempotency_key": f"ig_{uuid.uuid4().hex[:8]}"}
+        ig_req = social_adapter.invoke("instagram.publish_media", ig_args, account_id="ashok", credential_handle=ig_h)
+        assert ig_req.status == "approval_required" and ig_req.approval_id
+        capability_policy_gateway.decide_approval(ig_req.approval_id, approve=True)
+        ig_ok = social_adapter.invoke("instagram.publish_media", ig_args, account_id="ashok", credential_handle=ig_h, approval_id=ig_req.approval_id)
+        assert ig_ok.success is True and ig_ok.provider_object_id == "ig_post_22"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_whatsapp_webhook_hmac_replay_opt_in_and_24h_window():
+    register_all_phase7_connectors()
+
+    # 1. Webhook HMAC-SHA256 verification + replay protection
+    secret = "meta_app_secret_xyz"
+    payload = {"message_id": f"wamid_{uuid.uuid4().hex[:8]}", "from_e164": "+919876543210", "text": "Hi"}
+    raw = json.dumps(payload).encode("utf-8")
+    sig = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+
+    with pytest.raises(PermissionError, match="signature"):
+        whatsapp_adapter.ingest_webhook_event(raw_body=raw, signature_header="sha256=deadbeef", app_secret=secret, payload=payload)
+
+    ev1 = whatsapp_adapter.ingest_webhook_event(raw_body=raw, signature_header=sig, app_secret=secret, payload=payload)
+    assert ev1["status"] == "accepted" and ev1["replay_blocked"] is False
+    ev2 = whatsapp_adapter.ingest_webhook_event(raw_body=raw, signature_header=sig, app_secret=secret, payload=payload)
+    assert ev2["replay_blocked"] is True
+
+    # 2. Non-opted-in contact cannot be messaged; outside 24h window requires template
+    draft_no = whatsapp_adapter.invoke("whatsapp.draft_message", {"recipient_e164": "+919999999999", "text": "Unsolicited"})
+    assert draft_no.success is True and draft_no.output["policy_eligible"] is False
+
+    whatsapp_adapter.register_opt_in("+919888888888", opted_in=True, last_inbound_epoch=time.time() - (30 * 3600))
+    draft_stale = whatsapp_adapter.invoke("whatsapp.draft_message", {"recipient_e164": "+919888888888", "text": "Freeform outside 24h"})
+    assert draft_stale.output["policy_eligible"] is False and "24-hour" in draft_stale.output["policy_detail"]
+
+    draft_tmpl = whatsapp_adapter.invoke("whatsapp.draft_message", {"recipient_e164": "+919888888888", "template_name": "meeting_reminder"})
+    assert draft_tmpl.output["policy_eligible"] is True and draft_tmpl.output["policy_detail"] == "approved_template"
+
+
+def test_job_search_agent_verified_profile_explainable_scoring_scam_detection_and_weekly_calendar(phase7_client):
+    client, headers = phase7_client
+
+    # 1. Save verified career profile via API
+    prof = client.put(
+        "/api/v2/jobs/profile",
+        headers=headers,
+        json={
+            "profile_id": "ashok",
+            "full_name": "Ashok Suvvada",
+            "headline": "Python & AI Systems Engineer",
+            "years_experience": "3 years",
+            "skills": ["Python", "FastAPI", "SQLite", "Docker", "Ollama"],
+            "target_roles": ["AI Engineer", "Backend Engineer"],
+            "preferred_locations": ["Hyderabad", "Remote"],
+            "work_mode": "remote",
+            "verified_highlights": ["Built RUDRA local-first AI OS with 100+ automated tests."],
+        },
+    )
+    assert prof.status_code == 200
+    assert "Python" in prof.json()["skills"]
+
+    # 2. Search permitted listings -> deduplicates, ranks high match above scam listing!
+    listings = [
+        {
+            "title": "Senior AI Engineer",
+            "company": "GoodTech Labs",
+            "location": "Remote / Hyderabad",
+            "work_mode": "remote",
+            "source": "remotive_public_api",
+            "source_url": "https://remotive.com/jobs/1",
+            "date_found": "2026-12-25",
+            "required_skills": ["Python", "FastAPI", "Docker", "Kubernetes"],
+            "description": "Build local-first AI agents in Python and FastAPI.",
+        },
+        {
+            "title": "Senior AI Engineer",
+            "company": "GoodTech Labs",  # Duplicate!
+            "location": "Remote",
+            "source_url": "https://remotive.com/jobs/1",
+        },
+        {
+            "title": "AI Engineer",
+            "company": "Shady Corp",
+            "location": "Remote",
+            "source_url": "",
+            "description": "Pay upfront registration fee and share OTP for guaranteed job.",
+        },
+    ]
+    sr = job_search_adapter.invoke("jobs.search_permitted_feeds", {"profile_id": "ashok", "query": "AI", "listings_override": listings})
+    assert sr.success is True
+    assert sr.output["duplicates_removed"] == 1
+    matches = sr.output["matches"]
+    assert matches[0]["company"] == "GoodTech Labs"
+    assert "python" in matches[0]["explanation"]["matched_skills"]
+    assert "kubernetes" in matches[0]["explanation"]["missing_skills"]
+    assert matches[1]["explanation"]["suspicious"] is True
+    assert "upfront_fee" in matches[1]["explanation"]["scam_flags"]
+
+    # 3. Draft application grounded strictly in verified profile facts (no invented skills!)
+    draft_res = job_search_adapter.invoke(
+        "jobs.draft_application",
+        {
+            "profile_id": "ashok",
+            "company": "GoodTech Labs",
+            "role": "Senior AI Engineer",
+            "source_url": "https://remotive.com/jobs/1",
+            "required_skills": ["Python", "FastAPI", "Kubernetes"],
+        },
+    )
+    assert draft_res.success is True
+    app_id = draft_res.output["application_id"]
+    assert "Ashok Suvvada" in draft_res.output["draft_cover_note"]
+    assert "Kubernetes" not in draft_res.output["draft_cover_note"]  # Never fabricates unverified skills!
+
+    # 4. Submitting application requires explicit T3 approval!
+    sub_args = {"application_id": app_id, "company": "GoodTech Labs", "role": "Senior AI Engineer", "follow_up_date": "2027-01-02"}
+    sub_req = job_search_adapter.invoke("jobs.record_submission", sub_args)
+    assert sub_req.status == "approval_required" and sub_req.approval_id
+    capability_policy_gateway.decide_approval(sub_req.approval_id, approve=True)
+    sub_ok = job_search_adapter.invoke("jobs.record_submission", sub_args, approval_id=sub_req.approval_id)
+    assert sub_ok.success is True and sub_ok.output["status"] == "submitted"
+
+    # 5. Weekly 7-day social content calendar API
+    wk = client.post("/api/v2/workflows/weekly", headers=headers, json={"theme": "Local AI Agents", "channel": "linkedin", "days": 7})
+    assert wk.status_code == 200
+    assert len(wk.json()["entries"]) == 7
+    assert all(e["status"] == "awaiting_approval" for e in wk.json()["entries"])

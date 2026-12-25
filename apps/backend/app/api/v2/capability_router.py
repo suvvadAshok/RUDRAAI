@@ -6,7 +6,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.adapters.vidora_adapter import register_vidora_capabilities
+from app.adapters import (
+    job_search_adapter,
+    oauth_pkce_service,
+    register_all_phase7_connectors,
+    whatsapp_adapter,
+)
 from app.capabilities.catalog import capability_catalog
 from app.capabilities.discovery import discover_capabilities
 from app.capabilities.policy import capability_policy_gateway
@@ -90,7 +95,7 @@ class ContentWorkflowPublishRequest(BaseModel):
 @capability_router.get("/capabilities")
 def list_capabilities(kind: str | None = None, query: str = "", enabled_only: bool = False) -> dict[str, Any]:
     capability_catalog.ensure_builtin_mocks()
-    register_vidora_capabilities()
+    register_all_phase7_connectors()
     kind_enum = CapabilityKind(kind) if kind else None
     if query.strip():
         items = [s.model_dump(mode="json") for s in discover_capabilities(query=query, kind=kind_enum, enabled_only=enabled_only)]
@@ -128,6 +133,7 @@ def toggle_capability(capability_id: str, body: CapabilityToggleRequest, request
 @capability_router.post("/capabilities/invoke")
 def invoke_capability(body: CapabilityInvokeRequest, request: Request) -> dict[str, Any]:
     capability_catalog.ensure_builtin_mocks()
+    register_all_phase7_connectors()
     res = execution_broker.invoke(
         WorkerJobEnvelope(
             capability_id=body.capability_id,
@@ -293,5 +299,141 @@ def cancel_workflow(workflow_id: str, request: Request) -> dict[str, Any]:
         return content_workflow_engine.cancel_workflow(workflow_id, actor=_caller(request))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Phase 7 Real Connectors: OAuth PKCE, Weekly Social Calendar, Jobs & WhatsApp
+# ---------------------------------------------------------------------------
+
+
+class OAuthStartRequest(BaseModel):
+    account_id: str = "default"
+    scopes: list[str] | None = None
+    redirect_uri: str = ""
+
+
+class OAuthDisconnectRequest(BaseModel):
+    handle: str = Field(..., min_length=4, max_length=64)
+
+
+class WeeklyCalendarRequest(BaseModel):
+    theme: str = Field(..., min_length=3, max_length=200)
+    channel: str = Field(default="linkedin", pattern="^(linkedin|instagram)$")
+    days: int = Field(default=7, ge=1, le=7)
+    account_id: str = "default"
+
+
+class CareerProfileUpsertRequest(BaseModel):
+    profile_id: str = "default"
+    full_name: str = Field(..., min_length=2, max_length=120)
+    headline: str = ""
+    years_experience: str = ""
+    skills: list[str] = Field(default_factory=list)
+    target_roles: list[str] = Field(default_factory=list)
+    preferred_locations: list[str] = Field(default_factory=list)
+    work_mode: str = "remote"
+    verified_highlights: list[str] = Field(default_factory=list)
+
+
+class WhatsAppOptInRequest(BaseModel):
+    recipient_e164: str = Field(..., min_length=8, max_length=20)
+    opted_in: bool = True
+    within_24h_window: bool = True
+
+
+@capability_router.get("/oauth/providers")
+def list_oauth_providers() -> dict[str, Any]:
+    providers = oauth_pkce_service.list_providers()
+    return {"count": len(providers), "providers": providers}
+
+
+@capability_router.post("/oauth/{provider}/start")
+def start_oauth_flow(provider: str, body: OAuthStartRequest, request: Request) -> dict[str, Any]:
+    try:
+        return oauth_pkce_service.start_authorization(
+            provider=provider,
+            account_id=body.account_id,
+            scopes=body.scopes,
+            redirect_uri=body.redirect_uri,
+            caller_id=_caller(request),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@capability_router.get("/oauth/callback/{provider}")
+def oauth_callback(provider: str, request: Request, code: str = "", state: str = "") -> dict[str, Any]:
+    try:
+        return oauth_pkce_service.handle_callback(provider=provider, code=code, state=state, caller_id=_caller(request))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@capability_router.post("/oauth/{provider}/disconnect")
+def disconnect_oauth_provider(provider: str, body: OAuthDisconnectRequest, request: Request) -> dict[str, Any]:
+    return oauth_pkce_service.disconnect(provider=provider, handle=body.handle, caller_id=_caller(request))
+
+
+@capability_router.post("/workflows/weekly")
+def create_weekly_calendar(body: WeeklyCalendarRequest, request: Request) -> dict[str, Any]:
+    try:
+        return content_workflow_engine.plan_weekly_calendar(
+            theme=body.theme,
+            channel=body.channel,
+            days=body.days,
+            account_id=body.account_id,
+            actor=_caller(request),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@capability_router.put("/jobs/profile")
+def upsert_career_profile(body: CareerProfileUpsertRequest) -> dict[str, Any]:
+    return job_search_adapter.upsert_career_profile(
+        profile_id=body.profile_id,
+        full_name=body.full_name,
+        headline=body.headline,
+        years_experience=body.years_experience,
+        skills=body.skills,
+        target_roles=body.target_roles,
+        preferred_locations=body.preferred_locations,
+        work_mode=body.work_mode,
+        verified_highlights=body.verified_highlights,
+    )
+
+
+@capability_router.get("/jobs/profile")
+def get_career_profile(profile_id: str = "default") -> dict[str, Any]:
+    prof = job_search_adapter.get_career_profile(profile_id)
+    if prof is None:
+        raise HTTPException(status_code=404, detail=f"Career profile '{profile_id}' not configured yet.")
+    return prof
+
+
+@capability_router.get("/jobs/applications")
+def list_job_applications(profile_id: str = "default", limit: int = 30) -> dict[str, Any]:
+    apps = job_search_adapter.list_applications(profile_id=profile_id, limit=limit)
+    return {"count": len(apps), "applications": apps}
+
+
+@capability_router.post("/whatsapp/opt-in")
+def register_whatsapp_opt_in(body: WhatsAppOptInRequest) -> dict[str, Any]:
+    import time
+
+    try:
+        return whatsapp_adapter.register_opt_in(
+            body.recipient_e164,
+            opted_in=body.opted_in,
+            last_inbound_epoch=time.time() if body.within_24h_window else None,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

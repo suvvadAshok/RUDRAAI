@@ -164,6 +164,16 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v2/workflows/{workflow_id}"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only Durable Workflow State & Artifacts", "scope": "workflows:read", "risk": "R0"},
     ("POST", "/api/v2/workflows/{workflow_id}/publish"): {"caller": "User / HUD / Android", "data": "Personal/External", "side_effects": "Approves Exact Content Hash & Idempotently Publishes", "scope": "workflows:publish", "risk": "R2"},
     ("POST", "/api/v2/workflows/{workflow_id}/cancel"): {"caller": "User / HUD / Android", "data": "System", "side_effects": "Cancels Pending Durable Workflow", "scope": "workflows:cancel", "risk": "R1"},
+    ("POST", "/api/v2/workflows/weekly"): {"caller": "User / HUD / Android", "data": "Personal/Creative", "side_effects": "Plans 1-7 Day Weekly Social Content Calendar (Approval-Gated)", "scope": "workflows:create", "risk": "R1"},
+    # Phase 7 Official External Connectors (OAuth PKCE, Jobs, WhatsApp)
+    ("GET", "/api/v2/oauth/providers"): {"caller": "HUD / Android / Admin", "data": "System", "side_effects": "Read-only Connected OAuth Providers & Scope Explanations", "scope": "oauth:read", "risk": "R0"},
+    ("POST", "/api/v2/oauth/{provider}/start"): {"caller": "User / HUD / Admin", "data": "Credentials/OAuth", "side_effects": "Starts RFC 9700/8252 OAuth 2.0 PKCE + State Flow", "scope": "oauth:connect", "risk": "R2"},
+    ("GET", "/api/v2/oauth/callback/{provider}"): {"caller": "OAuth Redirect", "data": "Credentials/Secret", "side_effects": "Validates State/PKCE & Encrypts Provider Token into Vault", "scope": "oauth:callback", "risk": "R2"},
+    ("POST", "/api/v2/oauth/{provider}/disconnect"): {"caller": "User / HUD / Admin", "data": "Credentials/Secret", "side_effects": "Revokes Local Vault Handle & Provider Token", "scope": "oauth:disconnect", "risk": "R2"},
+    ("PUT", "/api/v2/jobs/profile"): {"caller": "User / HUD / API", "data": "Personal/Career", "side_effects": "Saves Verified Career Profile Facts (Zero Fabrication)", "scope": "jobs:profile", "risk": "R1"},
+    ("GET", "/api/v2/jobs/profile"): {"caller": "User / HUD / API", "data": "Personal/Career", "side_effects": "Read-only Verified Career Profile", "scope": "jobs:read", "risk": "R0"},
+    ("GET", "/api/v2/jobs/applications"): {"caller": "User / HUD / API", "data": "Personal/Career", "side_effects": "Read-only Job Matches, Scores & Application Tracker", "scope": "jobs:read", "risk": "R0"},
+    ("POST", "/api/v2/whatsapp/opt-in"): {"caller": "User / HUD / Admin", "data": "Personal/Comms", "side_effects": "Records Explicit WhatsApp Business Contact Opt-In", "scope": "whatsapp:admin", "risk": "R2"},
 }
 
 # Explicit tool classification: tool_name -> metadata
