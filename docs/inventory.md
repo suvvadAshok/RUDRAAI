@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 111 total (`R0`: 55, `R1`: 28, `R2`: 26, `R3`: 2)
+- **HTTP Endpoints:** 129 total (`R0`: 60, `R1`: 31, `R2`: 36, `R3`: 2)
 - **Registered Tools:** 74 total (`R0`: 28, `R1`: 23, `R2`: 18, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -74,6 +74,12 @@
 | `POST` | `/api/v1/voice/listen` | HUD / API | Personal/Audio | Microphone Capture | `voice:listen` | **R2** |
 | `POST` | `/api/v1/voice/speak` | HUD / API | Personal | Local Audio Playback | `voice:speak` | **R1** |
 | `GET` | `/api/v1/voice/status` | HUD / API | System | Read-only | `voice:read` | **R0** |
+| `GET` | `/api/v2/capabilities` | HUD / Android / Planner | System | Read-only Capability Catalog & Progressive Discovery | `capabilities:read` | **R0** |
+| `GET` | `/api/v2/capabilities/approvals` | HUD / Android / API | System | Read-only Capability Approval Queue | `capabilities:read` | **R0** |
+| `POST` | `/api/v2/capabilities/approvals/{approval_id}/decide` | User / HUD / Android | System | Approves or Rejects Exact-Content Bound Action | `capabilities:approve` | **R2** |
+| `POST` | `/api/v2/capabilities/invoke` | Orchestrator / HUD / API | Personal/System | Policy-Gated & Broker-Isolated Capability Execution | `capabilities:invoke` | **R2** |
+| `POST` | `/api/v2/capabilities/register` | Admin / HUD / API | System | Registers Typed Capability Manifest in Catalog | `capabilities:admin` | **R2** |
+| `POST` | `/api/v2/capabilities/{capability_id}/toggle` | Admin / HUD / API | System | Enables, Disables, or Revokes Capability | `capabilities:admin` | **R2** |
 | `GET` | `/api/v2/computer-use/projects` | Android / HUD / API | System | Read-only Approved Projects | `computer_use:read` | **R0** |
 | `GET` | `/api/v2/computer-use/status` | Android / HUD / API | System | Read-only Feature Flag Status | `computer_use:read` | **R0** |
 | `POST` | `/api/v2/computer-use/workflows/project-health` | Android / HUD / API | System/Project | Runs Approved Project Health Workflow | `computer_use:project` | **R1** |
@@ -86,6 +92,7 @@
 | `POST` | `/api/v2/emergency-stop/reset` | Android / HUD / API | System | Clears Emergency Stop | `safety:emergency_stop` | **R2** |
 | `GET` | `/api/v2/integrations` | Android / HUD / API | System | Read-only Integration & Kill-Switch Status | `integrations:read` | **R0** |
 | `POST` | `/api/v2/integrations/{integration_id}/toggle` | Android / HUD / API | System | Toggles Per-Integration Kill Switch (Audited) | `integrations:admin` | **R2** |
+| `POST` | `/api/v2/mcp/discover` | Admin / HUD / API | External/MCP | Connects Allowlisted MCP Server & Quarantines Discovered Tools | `mcp:discover` | **R2** |
 | `POST` | `/api/v2/mcp/rpc` | Scoped MCP Client | Personal/System | Policy-Gated JSON-RPC 2.0 MCP Server Bridge | `mcp:rpc` | **R2** |
 | `POST` | `/api/v2/mcp/servers` | Android / HUD / API | System | Registers Allowlisted External MCP Server | `mcp:admin` | **R2** |
 | `POST` | `/api/v2/mcp/servers/{server_id}/invoke` | Android / HUD / API | Personal/External | Invokes Allowlisted External MCP Tool (Audited) | `mcp:invoke` | **R2** |
@@ -112,6 +119,9 @@
 | `GET` | `/api/v2/proactive/suggestions` | Android / HUD / API | Personal | Read-only Proactive Suggestions Queue | `proactive:read` | **R0** |
 | `POST` | `/api/v2/proactive/suggestions/{suggestion_id}/respond` | Android / HUD / API | Personal | Acknowledges, Snoozes, or Dismisses Suggestion | `proactive:write` | **R1** |
 | `POST` | `/api/v2/remote-session` | Android Companion | System | Returns Manual Remote Handoff | `remote:handoff` | **R1** |
+| `POST` | `/api/v2/skills/approve` | User / HUD / API | External/Code | Promotes Checksum-Verified Skill into Managed Store | `skills:approve` | **R2** |
+| `POST` | `/api/v2/skills/quarantine` | HUD / API | External/Code | Statically Inspects & Quarantines GitHub/Local Skill (No Exec) | `skills:import` | **R1** |
+| `POST` | `/api/v2/skills/{skill_id}/rollback` | User / HUD / API | System | Rolls Back Skill to Pinned Approved Version | `skills:admin` | **R2** |
 | `GET` | `/api/v2/specialists/content-studio/drafts` | Android / HUD / API | Personal/Creative | Read-only Content Studio Drafts List | `specialists:read` | **R0** |
 | `POST` | `/api/v2/specialists/content-studio/drafts` | Android / HUD / API | Personal/Creative | Generates Consent & Copyright-Checked Reel Draft | `specialists:content` | **R1** |
 | `POST` | `/api/v2/specialists/india-paper/orders` | Android / HUD / API | Personal/Simulated | Records Risk-Checked Paper-Only NSE/BSE Order | `specialists:paper_trade` | **R1** |
@@ -122,11 +132,19 @@
 | `POST` | `/api/v2/tasks/{task_id}/approve` | Android / HUD / API | System | Approves/Denies Bound Action | `tasks:approve` | **R2** |
 | `POST` | `/api/v2/tasks/{task_id}/cancel` | Android / HUD / API | System | Cancels Active & Queued Steps | `tasks:cancel` | **R1** |
 | `GET` | `/api/v2/tools` | Android / HUD / API | System | Read-only Tool Metadata | `tools:read` | **R0** |
+| `GET` | `/api/v2/vault/references` | Admin / HUD / API | System | Read-only Credential Metadata (Zero Plaintext Secrets) | `vault:read` | **R0** |
+| `POST` | `/api/v2/vault/store` | Admin / HUD / API | Credentials/Secret | Encrypts & Stores Provider Credential in Vault | `vault:write` | **R2** |
+| `POST` | `/api/v2/vault/{handle}/revoke` | Admin / HUD / API | Credentials/Secret | Revokes & Wipes Encrypted Vault Credential | `vault:revoke` | **R2** |
 | `POST` | `/api/v2/voice/interrupt` | Android / HUD / API | System | Barge-In Cancels Active/Queued TTS | `voice:control` | **R0** |
 | `POST` | `/api/v2/voice/multimodal/propose` | Android / HUD / API | Personal/Screen | Consented Screen Understanding -> Dry-Run/Guide Proposal | `screen:observe` | **R2** |
 | `POST` | `/api/v2/voice/normalize` | Android / HUD / API | Personal | Normalizes Telugu-English & Builds Spoken Confirmation | `voice:read` | **R0** |
 | `POST` | `/api/v2/voice/session` | Android / HUD / API | Personal/Audio | Configures Consented Push-to-Talk / Text Fallback | `voice:session` | **R2** |
 | `GET` | `/api/v2/voice/status` | Android / HUD / API | System | Read-only Voice Session & Latency Status | `voice:read` | **R0** |
+| `GET` | `/api/v2/workflows` | HUD / Android / API | Personal | Read-only Durable Workflow Runs List | `workflows:read` | **R0** |
+| `POST` | `/api/v2/workflows/content` | HUD / Android / API | Personal/Creative | Runs Durable Content Pipeline & Creates Approval Request | `workflows:create` | **R1** |
+| `GET` | `/api/v2/workflows/{workflow_id}` | HUD / Android / API | Personal | Read-only Durable Workflow State & Artifacts | `workflows:read` | **R0** |
+| `POST` | `/api/v2/workflows/{workflow_id}/cancel` | User / HUD / Android | System | Cancels Pending Durable Workflow | `workflows:cancel` | **R1** |
+| `POST` | `/api/v2/workflows/{workflow_id}/publish` | User / HUD / Android | Personal/External | Approves Exact Content Hash & Idempotently Publishes | `workflows:publish` | **R2** |
 | `GET` | `/ui` | Public / Local HUD | Public | Serves Local Visual Control Center HTML | `ui:read` | **R0** |
 
 ## 2. Registered Agent Tools Matrix
