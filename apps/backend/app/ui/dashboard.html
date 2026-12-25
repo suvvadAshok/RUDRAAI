@@ -410,9 +410,76 @@
     .modal p { font-size: 13.5px; color: var(--text); line-height: 1.5; margin-bottom: 18px; }
     .modal-btns { display: flex; justify-content: flex-end; gap: 10px; }
 
+    /* Capability Hub & Workflows View */
+    .hub-panel {
+      display: none;
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px;
+      gap: 16px;
+      flex-direction: column;
+    }
+    .hub-panel.open { display: flex; }
+    .hub-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .hub-card {
+      background: var(--panel-strong);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .hub-card h3 {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--cyan-bright);
+    }
+    .cap-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 11px;
+      background: rgba(7, 13, 28, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      font-size: 12.5px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--cyan-bright);
+      margin-right: 4px;
+    }
+    .badge.ok { border-color: rgba(52, 211, 153, 0.4); color: var(--emerald); }
+    .badge.warn { border-color: rgba(251, 191, 36, 0.45); color: var(--amber); }
+    .badge.bad { border-color: rgba(251, 113, 133, 0.45); color: var(--rose); }
+    .draft-box {
+      background: rgba(5, 8, 20, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+
     @media (max-width: 860px) {
       body { grid-template-columns: 1fr; }
       aside { display: none; }
+      .hub-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -493,8 +560,10 @@
         <div style="font-weight:700;font-size:15px;">RUDRA 100% Local Control Center</div>
         <div style="font-size:12px;color:var(--muted);">Voice, Desktop Automation, Files, Browser Tabs & Local AI — Zero Cloud Latency</div>
       </div>
-      <div style="display:flex;align-items:center;gap:12px;">
-        <button class="chip accent" id="newChatBtn" title="Start a brand-new conversation">+ New Chat</button>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <button class="chip accent" id="viewConsoleBtn">💬 Console</button>
+        <button class="chip" id="viewHubBtn">🧩 Capability Hub</button>
+        <button class="chip" id="newChatBtn" title="Start a brand-new conversation">+ New Chat</button>
         <div style="font-size:12px;color:var(--cyan-bright);" id="clockEl"></div>
       </div>
     </div>
@@ -543,6 +612,52 @@
         <div class="custom-launch-row">
           <input type="text" id="customFolderInput" placeholder="Approved folder path or name..." />
           <button class="mini-btn" style="flex:0;padding:6px 12px;" id="customFolderBtn">Open</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hub-panel" id="hubPanel">
+      <div class="hub-grid">
+        <div class="hub-card">
+          <h3>📦 Import Skill from GitHub or Local Path</h3>
+          <div style="font-size:12px;color:var(--muted);">Inspects metadata, license &amp; security statically into quarantine before you approve (zero auto-run scripts).</div>
+          <div class="custom-launch-row">
+            <input type="text" id="skillSourceInput" placeholder="https://github.com/blader/humanizer or local folder path..." />
+            <button class="mini-btn" style="flex:0;padding:7px 14px;" id="quarantineSkillBtn">Inspect</button>
+          </div>
+          <div id="quarantineReviewBox" style="display:none;" class="draft-box"></div>
+          <div id="quarantineActions" style="display:none;gap:8px;">
+            <button class="send-btn" style="padding:7px 14px;font-size:12px;" id="approveSkillBtn">Approve &amp; Pin Skill</button>
+          </div>
+        </div>
+
+        <div class="hub-card">
+          <h3>✍️ End-to-End Content Workflow (Humanizer + Approval)</h3>
+          <div style="font-size:12px;color:var(--muted);">Research → Draft → Humanizer → Fact-Check → Exact-Content Approval → Idempotent Publish.</div>
+          <div class="custom-launch-row">
+            <input type="text" id="wfTopicInput" placeholder="Post topic (e.g., How AI agents safely use tools)..." />
+            <select id="wfChannelSelect" style="background:rgba(7,13,28,0.9);border:1px solid var(--border);border-radius:9px;color:#fff;padding:6px 8px;font-size:12px;">
+              <option value="linkedin">LinkedIn</option>
+              <option value="instagram">Instagram</option>
+            </select>
+            <button class="send-btn" style="padding:7px 14px;font-size:12px;" id="startWfBtn">Generate</button>
+          </div>
+          <div id="wfPreviewBox" style="display:none;" class="draft-box"></div>
+          <div id="wfActions" style="display:none;gap:8px;align-items:center;">
+            <button class="send-btn" style="padding:7px 14px;font-size:12px;" id="publishWfBtn">Approve &amp; Publish</button>
+            <button class="mini-btn danger" style="flex:0;padding:7px 12px;" id="cancelWfBtn">Cancel</button>
+            <span id="wfStatusBadge" style="font-size:11.5px;color:var(--amber);"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hub-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3>🧩 Registered Capability Catalog (Skills, MCP Tools, Vidora &amp; Local Adapters)</h3>
+          <button class="mini-btn" style="flex:0;padding:5px 12px;" id="refreshCapsBtn">↻ Refresh</button>
+        </div>
+        <div id="capCatalogList" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:12.5px;color:var(--muted);">Click Refresh or open Capability Hub after saving your token to load registered capabilities.</div>
         </div>
       </div>
     </div>
@@ -886,6 +1001,147 @@
       pendingSensitiveCmd = null;
       $("confirmModal").classList.remove("open");
       if (cmd) executeCommand(cmd, true);
+    });
+
+    let pendingQuarantineId = null;
+    let activeWorkflowId = null;
+
+    function switchHudView(view) {
+      const isHub = view === "hub";
+      $("hubPanel").classList.toggle("open", isHub);
+      $("chatFeed").style.display = isHub ? "none" : "flex";
+      $("chatForm").style.display = isHub ? "none" : "flex";
+      $("viewHubBtn").classList.toggle("accent", isHub);
+      $("viewConsoleBtn").classList.toggle("accent", !isHub);
+      if (isHub) loadCapabilityCatalog();
+    }
+
+    async function loadCapabilityCatalog() {
+      const box = $("capCatalogList");
+      box.innerHTML = '<div style="font-size:12px;color:var(--muted);">Loading catalog...</div>';
+      try {
+        const res = await fetch("/api/v2/capabilities", { headers: authHeaders() });
+        if (!res.ok) {
+          box.innerHTML = '<div style="font-size:12px;color:var(--amber);">Save your RUDRA_API_TOKEN in the sidebar to inspect capabilities.</div>';
+          return;
+        }
+        const data = await res.json();
+        const caps = data.capabilities || [];
+        if (!caps.length) {
+          box.innerHTML = '<div style="font-size:12px;color:var(--muted);">No capabilities registered yet.</div>';
+          return;
+        }
+        box.innerHTML = "";
+        caps.forEach((c) => {
+          const row = document.createElement("div");
+          row.className = "cap-row";
+          const isEn = c.status === "enabled";
+          row.innerHTML = `
+            <div>
+              <div><strong>${escapeHtml(c.name)}</strong> <code style="font-size:11px;color:var(--muted);">${escapeHtml(c.id)}@${escapeHtml(c.version)}</code></div>
+              <div style="margin-top:4px;">
+                <span class="badge">${escapeHtml(c.kind)}</span>
+                <span class="badge ${c.risk_tier === 'T0' || c.risk_tier === 'T1' ? 'ok' : 'warn'}">${escapeHtml(c.risk_tier)}</span>
+                <span class="badge ${isEn ? 'ok' : 'bad'}">${escapeHtml(c.status)}</span>
+                <span style="color:var(--muted);font-size:11.5px;">${escapeHtml((c.description || '').slice(0, 110))}</span>
+              </div>
+            </div>
+            <button class="mini-btn ${isEn ? 'danger' : ''}" style="flex:0;padding:6px 12px;" data-cap="${escapeHtml(c.id)}" data-act="${isEn ? 'disable' : 'enable'}">${isEn ? 'Disable' : 'Enable'}</button>
+          `;
+          row.querySelector("button").addEventListener("click", async (ev) => {
+            const btn = ev.currentTarget;
+            await fetch(`/api/v2/capabilities/${encodeURIComponent(btn.dataset.cap)}/toggle`, {
+              method: "POST",
+              headers: authHeaders(),
+              body: JSON.stringify({ action: btn.dataset.act }),
+            });
+            loadCapabilityCatalog();
+          });
+          box.appendChild(row);
+        });
+      } catch (err) {
+        box.innerHTML = `<div style="font-size:12px;color:var(--rose);">Error: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    $("viewConsoleBtn").addEventListener("click", () => switchHudView("console"));
+    $("viewHubBtn").addEventListener("click", () => switchHudView("hub"));
+    $("refreshCapsBtn").addEventListener("click", loadCapabilityCatalog);
+
+    $("quarantineSkillBtn").addEventListener("click", async () => {
+      const src = $("skillSourceInput").value.trim();
+      if (!src) return;
+      const box = $("quarantineReviewBox");
+      box.style.display = "block";
+      box.textContent = "Inspecting repository/bundle statically into quarantine...";
+      try {
+        const res = await fetch("/api/v2/skills/quarantine", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ source: src }),
+        });
+        const data = await res.json();
+        if (!res.ok) { box.textContent = "Inspection error: " + (data.detail || res.status); return; }
+        pendingQuarantineId = data.import_id;
+        const rep = data.report || {};
+        box.textContent = `Skill: ${data.skill_id}@${data.version}\nType: ${rep.classification} | License: ${rep.license} (ok=${rep.license_ok})\nRisk Level: ${rep.risk_level} | Findings: ${(rep.security_findings || []).length}\nSHA-256: ${(rep.checksum_sha256 || '').slice(0, 24)}...`;
+        $("quarantineActions").style.display = "flex";
+        loadCapabilityCatalog();
+      } catch (err) { box.textContent = "Error: " + err.message; }
+    });
+
+    $("approveSkillBtn").addEventListener("click", async () => {
+      if (!pendingQuarantineId) return;
+      const res = await fetch("/api/v2/skills/approve", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ import_id: pendingQuarantineId }),
+      });
+      const data = await res.json();
+      $("quarantineReviewBox").textContent = res.ok ? `Approved & pinned ${data.skill_id}@${data.version}!` : `Blocked: ${data.detail || res.status}`;
+      $("quarantineActions").style.display = "none";
+      pendingQuarantineId = null;
+      loadCapabilityCatalog();
+    });
+
+    $("startWfBtn").addEventListener("click", async () => {
+      const topic = $("wfTopicInput").value.trim();
+      if (!topic) return;
+      const channel = $("wfChannelSelect").value;
+      const box = $("wfPreviewBox");
+      box.style.display = "block";
+      box.textContent = "Running Research → Draft → Humanizer → Fact-Check...";
+      const res = await fetch("/api/v2/workflows/content", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ goal: `Create a ${channel} post about ${topic}`, channel, topic }),
+      });
+      const data = await res.json();
+      if (!res.ok) { box.textContent = "Error: " + (data.detail || res.status); return; }
+      activeWorkflowId = data.workflow_id;
+      const art = data.artifacts || {};
+      const fc = art.fact_preservation || {};
+      box.textContent = `[${channel.toUpperCase()} DRAFT — Fact Check: ${fc.passed ? 'PASS' : 'FLAGGED'}]\nHash: ${(data.content_hash || '').slice(0, 16)}...\n\n${art.final_draft || ''}`;
+      $("wfActions").style.display = "flex";
+      $("wfStatusBadge").textContent = "Status: " + data.status;
+    });
+
+    $("publishWfBtn").addEventListener("click", async () => {
+      if (!activeWorkflowId) return;
+      const res = await fetch(`/api/v2/workflows/${encodeURIComponent(activeWorkflowId)}/publish`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      $("wfStatusBadge").textContent = res.ok ? `Published! ID=${data.provider_object_id}` : `Error: ${data.detail || res.status}`;
+    });
+
+    $("cancelWfBtn").addEventListener("click", async () => {
+      if (!activeWorkflowId) return;
+      await fetch(`/api/v2/workflows/${encodeURIComponent(activeWorkflowId)}/cancel`, { method: "POST", headers: authHeaders() });
+      $("wfStatusBadge").textContent = "Cancelled";
+      activeWorkflowId = null;
     });
 
     function tickClock() {

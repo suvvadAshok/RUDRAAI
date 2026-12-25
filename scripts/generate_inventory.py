@@ -145,6 +145,25 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v2/ops/crashes"): {"caller": "Backend / Windows Agent / Android / HUD", "data": "System", "side_effects": "Records Secret-Redacted Crash Report", "scope": "ops:write", "risk": "R1"},
     ("GET", "/api/v2/ops/crashes"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Sanitized Crash Reports", "scope": "ops:read", "risk": "R0"},
     ("GET", "/api/v2/ops/migrations"): {"caller": "Android / HUD / Ops", "data": "System", "side_effects": "Read-only Applied Versioned Schema Migrations", "scope": "ops:read", "risk": "R0"},
+    # Capability Platform (Sprints 1-5: Catalog, Vault, Skills, MCP Discovery, Workflows)
+    ("GET", "/api/v2/capabilities"): {"caller": "HUD / Android / Planner", "data": "System", "side_effects": "Read-only Capability Catalog & Progressive Discovery", "scope": "capabilities:read", "risk": "R0"},
+    ("POST", "/api/v2/capabilities/register"): {"caller": "Admin / HUD / API", "data": "System", "side_effects": "Registers Typed Capability Manifest in Catalog", "scope": "capabilities:admin", "risk": "R2"},
+    ("POST", "/api/v2/capabilities/{capability_id}/toggle"): {"caller": "Admin / HUD / API", "data": "System", "side_effects": "Enables, Disables, or Revokes Capability", "scope": "capabilities:admin", "risk": "R2"},
+    ("POST", "/api/v2/capabilities/invoke"): {"caller": "Orchestrator / HUD / API", "data": "Personal/System", "side_effects": "Policy-Gated & Broker-Isolated Capability Execution", "scope": "capabilities:invoke", "risk": "R2"},
+    ("GET", "/api/v2/capabilities/approvals"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only Capability Approval Queue", "scope": "capabilities:read", "risk": "R0"},
+    ("POST", "/api/v2/capabilities/approvals/{approval_id}/decide"): {"caller": "User / HUD / Android", "data": "System", "side_effects": "Approves or Rejects Exact-Content Bound Action", "scope": "capabilities:approve", "risk": "R2"},
+    ("GET", "/api/v2/vault/references"): {"caller": "Admin / HUD / API", "data": "System", "side_effects": "Read-only Credential Metadata (Zero Plaintext Secrets)", "scope": "vault:read", "risk": "R0"},
+    ("POST", "/api/v2/vault/store"): {"caller": "Admin / HUD / API", "data": "Credentials/Secret", "side_effects": "Encrypts & Stores Provider Credential in Vault", "scope": "vault:write", "risk": "R2"},
+    ("POST", "/api/v2/vault/{handle}/revoke"): {"caller": "Admin / HUD / API", "data": "Credentials/Secret", "side_effects": "Revokes & Wipes Encrypted Vault Credential", "scope": "vault:revoke", "risk": "R2"},
+    ("POST", "/api/v2/skills/quarantine"): {"caller": "HUD / API", "data": "External/Code", "side_effects": "Statically Inspects & Quarantines GitHub/Local Skill (No Exec)", "scope": "skills:import", "risk": "R1"},
+    ("POST", "/api/v2/skills/approve"): {"caller": "User / HUD / API", "data": "External/Code", "side_effects": "Promotes Checksum-Verified Skill into Managed Store", "scope": "skills:approve", "risk": "R2"},
+    ("POST", "/api/v2/skills/{skill_id}/rollback"): {"caller": "User / HUD / API", "data": "System", "side_effects": "Rolls Back Skill to Pinned Approved Version", "scope": "skills:admin", "risk": "R2"},
+    ("POST", "/api/v2/mcp/discover"): {"caller": "Admin / HUD / API", "data": "External/MCP", "side_effects": "Connects Allowlisted MCP Server & Quarantines Discovered Tools", "scope": "mcp:discover", "risk": "R2"},
+    ("POST", "/api/v2/workflows/content"): {"caller": "HUD / Android / API", "data": "Personal/Creative", "side_effects": "Runs Durable Content Pipeline & Creates Approval Request", "scope": "workflows:create", "risk": "R1"},
+    ("GET", "/api/v2/workflows"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only Durable Workflow Runs List", "scope": "workflows:read", "risk": "R0"},
+    ("GET", "/api/v2/workflows/{workflow_id}"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "Read-only Durable Workflow State & Artifacts", "scope": "workflows:read", "risk": "R0"},
+    ("POST", "/api/v2/workflows/{workflow_id}/publish"): {"caller": "User / HUD / Android", "data": "Personal/External", "side_effects": "Approves Exact Content Hash & Idempotently Publishes", "scope": "workflows:publish", "risk": "R2"},
+    ("POST", "/api/v2/workflows/{workflow_id}/cancel"): {"caller": "User / HUD / Android", "data": "System", "side_effects": "Cancels Pending Durable Workflow", "scope": "workflows:cancel", "risk": "R1"},
 }
 
 # Explicit tool classification: tool_name -> metadata

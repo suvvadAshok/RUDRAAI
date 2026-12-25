@@ -31,12 +31,23 @@ def _m0002_pairing_challenges_and_device_rotation(bind: Engine) -> None:
             conn.execute(text("ALTER TABLE devices ADD COLUMN rotated_at DATETIME"))
 
 
+def _m0003_capability_platform_tables(bind: Engine) -> None:
+    import app.db.models  # noqa: F401
+
+    Base.metadata.create_all(bind=bind)
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0001_initial_schema", "Create core RUDRA v1 and v2 SQLite tables", _m0001_initial_schema),
     (
         "0002_pairing_challenges_and_device_rotation",
         "Add pairing_challenges table and devices.rotated_at column",
         _m0002_pairing_challenges_and_device_rotation,
+    ),
+    (
+        "0003_capability_platform_tables",
+        "Add capabilities, credential_references, capability_approvals, and workflow_runs tables",
+        _m0003_capability_platform_tables,
     ),
 ]
 

@@ -21,6 +21,7 @@ from app.api.v1.phone import router as phone_router
 from app.api.v1.telegram import router as telegram_router
 from app.api.v1.trader import router as trader_router
 from app.api.v1.voice import router as voice_router
+from app.api.v2.capability_router import capability_router as v2_capability_router
 from app.api.v2.router import router as v2_router
 from app.api.v2.ws_router import ws_router as v2_ws_router
 from app.core.config import settings
@@ -149,6 +150,11 @@ def create_app(
     # Mount RUDRA v2 control plane (/api/v2/*) under the exact same central auth & policy boundary
     app.include_router(
         v2_router,
+        prefix="/api/v2",
+        dependencies=deps or None,
+    )
+    app.include_router(
+        v2_capability_router,
         prefix="/api/v2",
         dependencies=deps or None,
     )
