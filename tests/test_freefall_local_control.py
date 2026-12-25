@@ -312,6 +312,7 @@ def test_visual_hud_ui_endpoint_serves_html_without_secrets():
     assert "Largest Files" in resp.text
     assert "Launch Application" in resp.text
     assert "Open Folder" in resp.text
+    assert "New Chat" in resp.text
     assert "hf_" not in resp.text
 
 
@@ -351,5 +352,13 @@ def test_free_space_query_routes_to_system_status_not_stock_analyst(monkeypatch)
     assert r_stock is not None
     assert r_stock[1][0]["tool"] == "analyze_stock"
     assert r_stock[1][0]["arguments"]["ticker"] == "NVDA"
+
+    # Appreciation / acknowledgements respond naturally without echoing prior system stats
+    for phrase in ("Super", "Thanks!", "Awesome"):
+        r_ack = svc._try_fast_intent_route(phrase, "jarvis")
+        assert r_ack is not None
+        assert r_ack[1] == []
+        assert "next" in r_ack[0].lower() or "help" in r_ack[0].lower()
+
 
 

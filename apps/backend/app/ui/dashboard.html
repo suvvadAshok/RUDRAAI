@@ -493,7 +493,10 @@
         <div style="font-weight:700;font-size:15px;">RUDRA 100% Local Control Center</div>
         <div style="font-size:12px;color:var(--muted);">Voice, Desktop Automation, Files, Browser Tabs & Local AI — Zero Cloud Latency</div>
       </div>
-      <div style="font-size:12px;color:var(--cyan-bright);" id="clockEl"></div>
+      <div style="display:flex;align-items:center;gap:12px;">
+        <button class="chip accent" id="newChatBtn" title="Start a brand-new conversation">+ New Chat</button>
+        <div style="font-size:12px;color:var(--cyan-bright);" id="clockEl"></div>
+      </div>
     </div>
 
     <div class="quick-bar">
@@ -571,8 +574,9 @@
 
   <script>
     const TOKEN_KEY = "rudra_local_api_token";
+    const CONV_KEY = "rudra_active_conversation_id";
     let apiToken = localStorage.getItem(TOKEN_KEY) || "";
-    let conversationId = null;
+    let conversationId = sessionStorage.getItem(CONV_KEY) || null;
     let persona = "jarvis";
     let speakEnabled = false;
     let recognition = null;
@@ -688,6 +692,7 @@
         }
         const data = await res.json();
         conversationId = data.conversation_id || conversationId;
+        if (conversationId) sessionStorage.setItem(CONV_KEY, conversationId);
         const reply = data.response || JSON.stringify(data);
         appendMessage("assistant", reply, { tools: data.tools_executed || [], ms, model: data.model });
         speakText(reply);
@@ -822,6 +827,13 @@
 
     // Event bindings
     $("chatForm").addEventListener("submit", (e) => { e.preventDefault(); executeCommand(cmdInput.value); });
+    $("newChatBtn").addEventListener("click", () => {
+      conversationId = null;
+      sessionStorage.removeItem(CONV_KEY);
+      chatFeed.innerHTML = "";
+      appendMessage("assistant", "✨ **New conversation started.** Previous chat context has been cleared — what would you like to do next?");
+      cmdInput.focus();
+    });
     voiceOrb.addEventListener("click", startBrowserVoice);
     $("localMicBtn").addEventListener("click", triggerOfflineMic);
     $("stopBtn").addEventListener("click", async () => {

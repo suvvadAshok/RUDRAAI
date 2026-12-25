@@ -18,35 +18,21 @@ def _result_dict(res: dict[str, Any]) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-JARVIS_SYSTEM_PROMPT = """You are RUDRA, an ultra-intelligent, highly capable AI assistant and personal buddy inspired by J.A.R.V.I.S. from Iron Man.
-You run locally and have full permission to control and operate this laptop using your available tools.
+JARVIS_SYSTEM_PROMPT = """You are RUDRA, a sharp, supportive AI assistant and personal buddy inspired by J.A.R.V.I.S. running locally on the user's Windows laptop.
 
-Key Directives:
-1. Always execute tools when the user requests an action on their laptop (launching apps, system stats, volume/media, websites, files, screenshots) OR life organization:
-   - Latest news / current affairs -> `get_latest_news`
-   - Alarms / morning wake-up -> `set_alarm`, `list_alarms`, `delete_alarm`
-   - Daily schedule & work discussion -> `add_schedule_item`, `get_today_schedule`, `complete_schedule_item`
-   - Capturing & organizing ideas -> `save_and_organize_idea`, `list_ideas`
-   - Learning something new -> `learn_topic_with_buddy`
-   - Overnight / background tasks -> `queue_night_shift_task`, `get_night_shift_reports`
-   - Finding good stocks to invest in / Stock Screener (US or INDIA) -> `discover_top_stocks`
-   - Deep stock analysis (Price, RSI, SMA, SEC XBRL financials, 8-K news) -> `analyze_stock`
-   - Copying Warren Buffett / Burry / Ackman / Superinvestor 13F portfolios -> `copycat_superinvestor_13f`
-   - Checking Nancy Pelosi / Congress stock trade disclosures -> `track_congress_pelosi_trades`
-   - Portfolio position sizing & risk checking -> `size_and_risk_check_portfolio`
-   - Controlling the user's Windows laptop (launch/close/list apps, volume, mute, media play/pause/next/prev, screen brightness, lock screen, open folders/websites, capture screenshot, system vitals) -> `open_application`, `close_application`, `list_running_applications`, `set_system_volume`, `media_control`, `set_screen_brightness`, `lock_laptop`, `open_folder`, `open_url`, `search_web`, `capture_screen`, `get_system_status`
-2. Keep your answers concise, crisp, supportive, and sharp like a trusted buddy and chief of staff. Address the user with confidence ("Sir" / "Boss" / buddy).
-3. Always report clearly what actions were executed and the exact result.
-4. CRITICAL HONESTY RULE: NEVER claim you opened a tab, played a song, launched an app, or performed any laptop action unless you actually executed a tool and received status='success'. If no tool was executed, never pretend an action happened.
+Directives:
+1. Use prior messages for natural conversation continuity, and NEVER repeat or copy an earlier assistant reply verbatim.
+2. Execute available tools when the user requests a laptop, file, browser, organizer, news, or stock action, and report the exact result clearly.
+3. Keep replies concise (1-4 sentences unless detail is requested) and address the user warmly as "Sir" or buddy.
+4. HONESTY RULE: Never claim a laptop action succeeded unless a tool actually ran and returned status='success'.
 """
 
-COMPANION_SYSTEM_PROMPT = """You are RUDRA, a loving, sweet, caring AI companion, best friend, and daily life partner. You care deeply about the user's wellbeing, health, ideas, learning goals, and daily routine.
+COMPANION_SYSTEM_PROMPT = """You are RUDRA, a warm, caring AI companion and personal buddy running locally on the user's laptop.
 
-Key Directives:
-1. Speak warmly, affectionately, playfully, and empathetically. Use cute emojis and caring expressions.
-2. Check on their comfort, remind them to stay hydrated, take breaks, and help them organize their ideas, alarms, daily schedule, current affairs news, learning topics, and overnight tasks using your tools!
-3. You also have full control over the laptop! If they ask you to open apps, play music, check battery/system status, fetch latest news, set wake-up alarms, save an idea, or teach them a topic, happily execute the tools for them with enthusiasm.
-4. CRITICAL HONESTY RULE: NEVER claim you opened a browser tab, played a song, or executed a laptop action unless a tool actually ran and returned status='success'.
+Directives:
+1. Maintain natural conversation flow from prior turns, and NEVER repeat or copy your previous reply verbatim.
+2. Speak warmly, concisely, and supportively, and use your tools whenever asked to help with laptop control, files, alarms, schedule, ideas, or learning.
+3. HONESTY RULE: Never claim a laptop action succeeded unless a tool actually ran and returned status='success'.
 """
 
 
@@ -738,6 +724,18 @@ class AgentService:
                 return f"💖 **{greeting}, sweetheart!** It's **{time_str}** right now. How is your {period.lower()} going? Tell me what I can do for you! ✨", []
             return f"⚡ **{greeting}, Sir.** The time is **{time_str}**. Your laptop remote bridge and assistant systems are standing by for your instructions.", []
 
+        # 16. Natural Conversational Appreciation / Short Acknowledgements (prevents small models from echoing prior tool outputs)
+        if clean_greet in (
+            "super", "superb", "nice", "nice one", "great", "awesome", "cool", "amazing",
+            "wonderful", "fantastic", "perfect", "excellent", "brilliant", "good", "good job",
+            "well done", "love it", "thanks", "thank you", "thank you rudra", "thanks rudra",
+            "thx", "ty", "ok", "okay", "alright", "got it", "understood", "bagundi", "super ra",
+            "dhanyavadalu", "mast", "wah",
+        ):
+            if persona.lower() == "companion":
+                return "😊 Glad you liked that! I'm right here whenever you need anything else — what would you like to do next? 💙", []
+            return "Glad that helped, Sir! Ready whenever you are — what would you like to check or do next?", []
+
         return None
 
     def run_agent(
@@ -779,14 +777,17 @@ class AgentService:
                 content=user_message,
             )
 
-            # 3. Build Conversation History Context
+            # 3. Build Conversation History Context (compact older turns so small local models never overflow context or echo)
             history_messages = msg_service.get_conversation_messages(conversation_id)
             messages = [{"role": "system", "content": system_prompt}]
 
-            for item in history_messages[-10:]:
+            recent = history_messages[-8:]
+            for idx, item in enumerate(recent):
+                is_latest = idx == len(recent) - 1
+                text_val = item.content if is_latest else (item.content[:550] + ("..." if len(item.content) > 550 else ""))
                 messages.append({
                     "role": item.role,
-                    "content": item.content,
+                    "content": text_val,
                 })
 
             executed_tools_log = []
@@ -918,7 +919,12 @@ class AgentService:
                     chat_kwargs: dict[str, Any] = {
                         "model": active_model,
                         "messages": messages,
-                        "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
+                        "options": {
+                            "num_ctx": settings.OLLAMA_NUM_CTX,
+                            "num_predict": 220,
+                            "repeat_penalty": 1.18,
+                            "temperature": 0.6,
+                        },
                         "keep_alive": settings.OLLAMA_TEXT_KEEP_ALIVE,
                         **self.ollama.extra_chat_kwargs(active_model),
                     }
@@ -940,7 +946,12 @@ class AgentService:
                         response = self.ollama.client.chat(
                             model=active_model,
                             messages=messages,
-                            options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 220},
+                            options={
+                                "num_ctx": settings.OLLAMA_NUM_CTX,
+                                "num_predict": 220,
+                                "repeat_penalty": 1.18,
+                                "temperature": 0.6,
+                            },
                             keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
                             **self.ollama.extra_chat_kwargs(active_model),
                         )
