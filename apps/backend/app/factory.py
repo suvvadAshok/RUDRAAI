@@ -1,8 +1,10 @@
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI
+from fastapi.responses import HTMLResponse
 
 import app.db.models
 import app.tools  # noqa: F401 - register tools into tool_registry
@@ -96,9 +98,17 @@ def create_app(
                 "status": "online",
                 "app": settings.APP_NAME,
                 "version": settings.APP_VERSION,
+                "ui_url": "/ui",
                 "docs_url": "/docs",
                 "health_check": f"{settings.API_V1_PREFIX}/health",
             }
+
+        @app.get("/ui", tags=["UI"], response_class=HTMLResponse)
+        def visual_hud():
+            hud_path = Path(__file__).resolve().parent / "ui" / "dashboard.html"
+            if hud_path.exists():
+                return HTMLResponse(hud_path.read_text(encoding="utf-8"))
+            return HTMLResponse("<h1>RUDRA HUD asset missing</h1>", status_code=404)
 
     # Public liveness/health router (no sensitive data exposed)
     app.include_router(

@@ -43,6 +43,7 @@ from desktop.adapter import (  # noqa: E402
 )
 from filesystem.adapter import (  # noqa: E402
     download_file,
+    find_large_files,
     list_directory,
     open_folder,
     read_file_content,
@@ -103,6 +104,7 @@ ALLOWLISTED_TOOL_DISPATCH: dict[str, Any] = {
     "run_command": run_allowlisted_command,
     "check_local_http_health": check_local_http_health,
     "search_files": search_files,
+    "find_large_files": find_large_files,
     "list_directory": list_directory,
     "read_file_content": read_file_content,
     "download_file": download_file,

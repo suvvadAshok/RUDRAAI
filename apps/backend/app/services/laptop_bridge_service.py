@@ -34,6 +34,7 @@ LAPTOP_REMOTE_TOOLS = frozenset({
     "open_folder",
     "list_directory",
     "search_files",
+    "find_large_files",
     "read_file_content",
     "download_file",
     "upload_file",

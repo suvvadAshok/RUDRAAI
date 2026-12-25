@@ -86,6 +86,80 @@ def search_files(query: str = "", root_dir: str = "") -> dict[str, Any]:
     return {"status": "success", "query": query, "count": len(matches), "results": matches}
 
 
+def _format_size_human(size_bytes: int) -> str:
+    if size_bytes >= 1024 ** 3:
+        return f"{size_bytes / (1024 ** 3):.2f} GB"
+    if size_bytes >= 1024 ** 2:
+        return f"{size_bytes / (1024 ** 2):.1f} MB"
+    if size_bytes >= 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes} B"
+
+
+def find_large_files(min_size_mb: float = 25.0, limit: int = 15, root_dir: str = "") -> dict[str, Any]:
+    """Finds and ranks the largest non-sensitive files across approved roots (Desktop, Documents, Downloads, workspace)."""
+    aliases = {
+        "desktop": str(Path.home() / "Desktop"),
+        "downloads": str(Path.home() / "Downloads"),
+        "documents": str(Path.home() / "Documents"),
+    }
+    raw_root = (root_dir or "").strip()
+    if raw_root:
+        ok, resolved, reason = validate_path(aliases.get(raw_root.lower(), raw_root))
+        if not ok or resolved is None:
+            return {"status": "blocked", "error": reason, "count": 0, "files": []}
+        roots = [resolved]
+    else:
+        roots = get_approved_roots()
+
+    cap = max(1, min(int(limit), 50))
+    min_bytes = max(0, int(float(min_size_mb) * 1024 * 1024))
+    skip_dirs = {".git", "node_modules", ".venv", "__pycache__", "appdata", ".mypy_cache", ".ruff_cache"}
+    seen: set[str] = set()
+    candidates: list[tuple[int, str, str]] = []
+    scanned: list[str] = []
+
+    for root in roots:
+        if not root.exists():
+            continue
+        scanned.append(str(root))
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d.lower() not in skip_dirs]
+            for fn in filenames:
+                p = Path(dirpath) / fn
+                if is_sensitive_path(p):
+                    continue
+                try:
+                    key = str(p.resolve())
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    candidates.append((p.stat().st_size, fn, key))
+                except OSError:
+                    continue
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    filtered = [c for c in candidates if c[0] >= min_bytes]
+    chosen = (filtered if filtered else candidates)[:cap]
+    return {
+        "status": "success",
+        "min_size_mb": float(min_size_mb),
+        "matched_threshold": bool(filtered),
+        "scanned_roots": scanned,
+        "count": len(chosen),
+        "files": [
+            {
+                "name": name,
+                "path": fpath,
+                "size_bytes": sz,
+                "size_mb": round(sz / (1024 ** 2), 2),
+                "size_human": _format_size_human(sz),
+            }
+            for sz, name, fpath in chosen
+        ],
+    }
+
+
 def read_file_content(file_path: str = "", max_lines: int = 150) -> dict[str, Any]:
     ok, path, reason = validate_path(file_path)
     if not ok or path is None:

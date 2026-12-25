@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RUDRA — Local AI Control Center</title>
+  <style>
+    :root {
+      --bg-0: #050814;
+      --bg-1: #0b1224;
+      --panel: rgba(15, 23, 42, 0.76);
+      --panel-strong: rgba(15, 23, 42, 0.92);
+      --border: rgba(56, 189, 248, 0.18);
+      --border-strong: rgba(56, 189, 248, 0.42);
+      --cyan: #38bdf8;
+      --cyan-bright: #7dd3fc;
+      --indigo: #818cf8;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 18% 12%, rgba(56, 189, 248, 0.14), transparent 38%),
+        radial-gradient(circle at 86% 88%, rgba(129, 140, 248, 0.14), transparent 42%),
+        linear-gradient(155deg, var(--bg-0) 0%, var(--bg-1) 100%);
+      display: grid;
+      grid-template-columns: 310px 1fr;
+    }
+
+    /* Subtle sci-fi grid overlay */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px);
+      background-size: 36px 36px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Sidebar */
+    aside {
+      position: relative;
+      z-index: 2;
+      background: var(--panel);
+      backdrop-filter: blur(18px);
+      border-right: 1px solid var(--border);
+      padding: 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand-left { display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 14px var(--cyan);
+    }
+    .brand h1 {
+      font-size: 18px; letter-spacing: 0.18em; font-weight: 700;
+      background: linear-gradient(90deg, #fff, var(--cyan-bright));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .status-pill {
+      font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.12);
+      color: var(--emerald);
+      letter-spacing: 0.06em;
+    }
+    .status-pill.offline {
+      border-color: rgba(251, 113, 133, 0.4);
+      background: rgba(251, 113, 133, 0.12);
+      color: var(--rose);
+    }
+
+    /* Arc-Reactor Voice Orb */
+    .orb-card {
+      background: rgba(7, 13, 28, 0.7);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .orb-btn {
+      position: relative;
+      width: 96px; height: 96px;
+      border-radius: 50%;
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      background: radial-gradient(circle at 35% 30%, #38bdf8 0%, #0284c7 45%, #082f49 100%);
+      color: #fff;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 28px rgba(56, 189, 248, 0.35), inset 0 0 20px rgba(255,255,255,0.22);
+      transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .orb-btn:hover { transform: scale(1.04); box-shadow: 0 0 38px rgba(56, 189, 248, 0.55); }
+    .orb-btn::after {
+      content: "";
+      position: absolute;
+      inset: -10px;
+      border-radius: 50%;
+      border: 1.5px dashed rgba(56, 189, 248, 0.35);
+      animation: spin 16s linear infinite;
+    }
+    .orb-btn.listening {
+      border-color: var(--rose);
+      background: radial-gradient(circle at 35% 30%, #fb7185 0%, #e11d48 50%, #4c0519 100%);
+      box-shadow: 0 0 36px rgba(251, 113, 133, 0.65);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    .orb-btn.thinking {
+      border-color: var(--indigo);
+      background: radial-gradient(circle at 35% 30%, #a5b4fc 0%, #4f46e5 52%, #1e1b4b 100%);
+      box-shadow: 0 0 34px rgba(129, 140, 248, 0.6);
+    }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.07); }
+    }
+    .orb-label { font-size: 12px; color: var(--cyan-bright); font-weight: 600; text-align: center; }
+    .orb-sub { font-size: 11px; color: var(--muted); text-align: center; min-height: 15px; }
+    .orb-actions { display: flex; gap: 8px; width: 100%; }
+    .mini-btn {
+      flex: 1; font-size: 11px; font-weight: 600; padding: 7px 8px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.65); color: var(--text); cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .mini-btn:hover { background: rgba(56, 189, 248, 0.15); border-color: var(--border-strong); }
+    .mini-btn.danger { border-color: rgba(251, 113, 133, 0.4); color: var(--rose); }
+    .mini-btn.danger:hover { background: rgba(251, 113, 133, 0.16); }
+
+    /* Cards in Sidebar */
+    .card {
+      background: rgba(7, 13, 28, 0.62);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 13px;
+    }
+    .card-title {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em;
+      color: var(--muted); font-weight: 700; margin-bottom: 10px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .vitals-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    }
+    .vital {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.12);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .vital .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .vital .v { font-size: 15px; font-weight: 700; color: #fff; margin-top: 2px; }
+    .model-badge {
+      margin-top: 8px; font-size: 11px; color: var(--cyan-bright);
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+      padding: 6px 9px; border-radius: 9px;
+      display: flex; justify-content: space-between;
+    }
+
+    /* Toggles */
+    .toggle-row {
+      display: flex; gap: 6px;
+    }
+    .seg-btn {
+      flex: 1; padding: 7px 6px; font-size: 11px; font-weight: 600;
+      border-radius: 9px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted); cursor: pointer;
+    }
+    .seg-btn.active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: var(--cyan);
+      color: #fff;
+    }
+
+    .token-row { display: flex; gap: 6px; margin-top: 6px; }
+    .token-row input {
+      flex: 1; min-width: 0; background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 7px 9px; color: #fff; font-size: 12px; outline: none;
+    }
+    .token-row input:focus { border-color: var(--cyan); }
+
+    /* Main Workspace */
+    main {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .topbar {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 13, 28, 0.65);
+      backdrop-filter: blur(14px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .quick-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 12px 24px;
+      border-bottom: 1px solid rgba(56, 189, 248, 0.1);
+      background: rgba(7, 13, 28, 0.35);
+    }
+    .chip {
+      font-size: 12px; font-weight: 600; padding: 6px 12px;
+      border-radius: 999px; border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.75); color: var(--text);
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .chip:hover {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: var(--cyan);
+      transform: translateY(-1px);
+    }
+    .chip.warn { border-color: rgba(251, 191, 36, 0.35); color: var(--amber); }
+
+    .chat-feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 22px 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .msg {
+      max-width: 82%;
+      padding: 13px 16px;
+      border-radius: 16px;
+      line-height: 1.55;
+      font-size: 14px;
+      word-wrap: break-word;
+      animation: fadeUp 0.18s ease-out;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+      box-shadow: 0 8px 24px rgba(2, 132, 199, 0.25);
+    }
+    .msg.assistant {
+      align-self: flex-start;
+      background: var(--panel-strong);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    }
+    .msg code {
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--cyan-bright);
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 12.5px;
+    }
+    .msg-meta {
+      margin-top: 8px;
+      display: flex; flex-wrap: wrap; gap: 6px;
+      font-size: 11px; color: var(--muted);
+    }
+    .tool-pill {
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.3);
+      color: var(--emerald);
+      padding: 2px 8px; border-radius: 999px; font-weight: 600;
+    }
+
+    /* Composer */
+    .composer {
+      padding: 14px 24px 18px;
+      border-top: 1px solid var(--border);
+      background: rgba(7, 13, 28, 0.82);
+      backdrop-filter: blur(16px);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .composer input {
+      flex: 1;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 16px;
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .composer input:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
+    }
+    .send-btn {
+      padding: 13px 22px;
+      border-radius: 14px;
+      border: none;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      color: #03131f;
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.35);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .send-btn:hover { transform: translateY(-1px); filter: brightness(1.08); }
+    .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Modal for R2 Confirmations */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 30;
+      background: rgba(2, 6, 23, 0.78);
+      backdrop-filter: blur(8px);
+      display: none; align-items: center; justify-content: center;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(440px, 92vw);
+      background: #0f172a;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      border-radius: 18px;
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+    }
+    .modal h3 { color: var(--amber); font-size: 16px; margin-bottom: 8px; }
+    .modal p { font-size: 13.5px; color: var(--text); line-height: 1.5; margin-bottom: 18px; }
+    .modal-btns { display: flex; justify-content: flex-end; gap: 10px; }
+
+    @media (max-width: 860px) {
+      body { grid-template-columns: 1fr; }
+      aside { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <div class="brand-left">
+        <div class="brand-dot" id="brandDot"></div>
+        <h1>RUDRA</h1>
+      </div>
+      <span class="status-pill" id="statusPill">CONNECTING</span>
+    </div>
+
+    <div class="orb-card">
+      <button class="orb-btn" id="voiceOrb" title="Click to Speak (Instant Voice)">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" x2="12" y1="19" y2="22"/>
+        </svg>
+      </button>
+      <div class="orb-label" id="orbLabel">Tap Orb to Speak</div>
+      <div class="orb-sub" id="orbSub">Press Esc anytime to take back mouse/keyboard</div>
+      <div class="orb-actions">
+        <button class="mini-btn" id="localMicBtn" title="Use offline backend Whisper mic">Offline Mic</button>
+        <button class="mini-btn danger" id="stopBtn" title="Interrupt speech / stop">Stop</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Laptop Vitals</span>
+        <button class="mini-btn" style="flex:0;padding:2px 8px;" id="refreshVitalsBtn">↻</button>
+      </div>
+      <div class="vitals-grid">
+        <div class="vital"><div class="k">CPU</div><div class="v" id="vCpu">--</div></div>
+        <div class="vital"><div class="k">RAM</div><div class="v" id="vRam">--</div></div>
+        <div class="vital"><div class="k">Disk Free</div><div class="v" id="vDisk">--</div></div>
+        <div class="vital"><div class="k">Battery</div><div class="v" id="vBatt">--</div></div>
+      </div>
+      <div class="model-badge">
+        <span>Active LLM</span>
+        <strong id="vModel">qwen3:1.7b</strong>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>Mode & Voice Output</span></div>
+      <div class="toggle-row" style="margin-bottom:8px;">
+        <button class="seg-btn active" id="pJarvis">J.A.R.V.I.S.</button>
+        <button class="seg-btn" id="pCompanion">Companion</button>
+      </div>
+      <div class="toggle-row">
+        <button class="seg-btn active" id="ttsOff">Silent Replies</button>
+        <button class="seg-btn" id="ttsOn">Speak Replies</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Local API Token</span>
+        <span id="authState" style="color:var(--amber);">NOT SET</span>
+      </div>
+      <div class="token-row">
+        <input type="password" id="tokenInput" placeholder="Paste RUDRA_API_TOKEN from .env" />
+        <button class="mini-btn" style="flex:0;padding:7px 12px;" id="saveTokenBtn">Save</button>
+      </div>
+    </div>
+
+    <button class="mini-btn danger" id="estopBtn" style="padding:10px;font-size:12px;">
+      ⛔ EMERGENCY STOP — Cancel Active Tasks
+    </button>
+  </aside>
+
+  <main>
+    <div class="topbar">
+      <div>
+        <div style="font-weight:700;font-size:15px;">RUDRA 100% Local Control Center</div>
+        <div style="font-size:12px;color:var(--muted);">Voice, Desktop Automation, Files, Browser Tabs & Local AI — Zero Cloud Latency</div>
+      </div>
+      <div style="font-size:12px;color:var(--cyan-bright);" id="clockEl"></div>
+    </div>
+
+    <div class="quick-bar">
+      <button class="chip" data-cmd="list down the largest files in my laptop">📂 Largest Files</button>
+      <button class="chip" data-cmd="list open windows">🪟 Open Windows</button>
+      <button class="chip" data-cmd="how many chrome tabs are open">🌐 Chrome Tabs</button>
+      <button class="chip" data-cmd="check wifi status">📡 Wi-Fi & IP</button>
+      <button class="chip" data-cmd="check laptop status">💻 System Vitals</button>
+      <button class="chip" data-cmd="decrease volume by 15">🔉 Vol -15%</button>
+      <button class="chip" data-cmd="increase volume by 15">🔊 Vol +15%</button>
+      <button class="chip" data-cmd="snap left window">◧ Snap Left</button>
+      <button class="chip warn" data-cmd="lock my laptop">🔒 Lock Laptop</button>
+    </div>
+
+    <div class="chat-feed" id="chatFeed">
+      <div class="msg assistant">
+        <strong>⚡ RUDRA Local Control Center Online.</strong><br/>
+        Click the glowing <strong>Voice Orb</strong> to speak, tap any quick action above, or type a command below.<br/>
+        <span style="color:var(--muted);font-size:12.5px;">Tip: If this is your first launch, paste your <code>RUDRA_API_TOKEN</code> in the left sidebar once — it stays saved locally in your browser.</span>
+      </div>
+    </div>
+
+    <form class="composer" id="chatForm">
+      <input type="text" id="cmdInput" placeholder="Ask RUDRA anything or control your laptop (e.g., 'list largest files', 'decrease volume by 20')..." autocomplete="off" />
+      <button class="send-btn" type="submit" id="sendBtn">Send</button>
+    </form>
+  </main>
+
+  <div class="modal-backdrop" id="confirmModal">
+    <div class="modal">
+      <h3>⚠️ R2 Confirmation Required</h3>
+      <p id="confirmBody">Please confirm this sensitive laptop action.</p>
+      <div class="modal-btns">
+        <button class="mini-btn" id="confirmCancel" style="flex:0;padding:8px 16px;">Cancel</button>
+        <button class="send-btn" id="confirmApprove" style="padding:8px 18px;font-size:13px;">Approve & Run</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOKEN_KEY = "rudra_local_api_token";
+    let apiToken = localStorage.getItem(TOKEN_KEY) || "";
+    let conversationId = null;
+    let persona = "jarvis";
+    let speakEnabled = false;
+    let recognition = null;
+    let isListening = false;
+    let pendingSensitiveCmd = null;
+
+    const $ = (id) => document.getElementById(id);
+    const chatFeed = $("chatFeed");
+    const cmdInput = $("cmdInput");
+    const voiceOrb = $("voiceOrb");
+    const orbLabel = $("orbLabel");
+    const orbSub = $("orbSub");
+
+    // Allow ?token=... auto-bootstrap from local launcher (immediately stripped from URL bar!)
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get("token")) {
+      apiToken = urlParams.get("token").trim();
+      localStorage.setItem(TOKEN_KEY, apiToken);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    function authHeaders() {
+      const h = { "Content-Type": "application/json" };
+      if (apiToken) {
+        h["X-Rudra-Token"] = apiToken;
+        h["Authorization"] = "Bearer " + apiToken;
+      }
+      return h;
+    }
+
+    function escapeHtml(str) {
+      return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderMarkdown(text) {
+      let html = escapeHtml(text);
+      html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+      html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      html = html.replace(/\n/g, "<br/>");
+      return html;
+    }
+
+    function appendMessage(role, text, meta = {}) {
+      const el = document.createElement("div");
+      el.className = "msg " + role;
+      el.innerHTML = renderMarkdown(text);
+      if (role === "assistant" && ((meta.tools && meta.tools.length) || meta.ms)) {
+        const m = document.createElement("div");
+        m.className = "msg-meta";
+        (meta.tools || []).forEach((t) => {
+          const pill = document.createElement("span");
+          pill.className = "tool-pill";
+          pill.textContent = "⚡ " + (t.tool || "tool");
+          m.appendChild(pill);
+        });
+        if (meta.ms) {
+          const ms = document.createElement("span");
+          ms.textContent = meta.ms + " ms" + (meta.model ? " • " + meta.model : "");
+          m.appendChild(ms);
+        }
+        el.appendChild(m);
+      }
+      chatFeed.appendChild(el);
+      chatFeed.scrollTop = chatFeed.scrollHeight;
+    }
+
+    function speakText(text) {
+      if (!speakEnabled || !window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      const plain = (text || "").replace(/[*_`#]/g, "").slice(0, 350);
+      const u = new SpeechSynthesisUtterance(plain);
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+    }
+
+    function isSensitiveCommand(text) {
+      const low = (text || "").toLowerCase();
+      return /\b(sleep laptop|put laptop to sleep|lock laptop|lock my laptop|lock screen|read my clipboard|close .+ tab)\b/.test(low)
+        || /^(?:please\s+)?(?:close|kill|terminate|quit)\s+(?!tab\b)/.test(low);
+    }
+
+    async function executeCommand(text, confirmed = false) {
+      const clean = (text || "").trim();
+      if (!clean) return;
+
+      if (!confirmed && isSensitiveCommand(clean)) {
+        pendingSensitiveCmd = clean;
+        $("confirmBody").textContent = `RUDRA is about to run sensitive R2 action: "${clean}". Approve to execute on your laptop?`;
+        $("confirmModal").classList.add("open");
+        return;
+      }
+
+      appendMessage("user", clean);
+      cmdInput.value = "";
+      $("sendBtn").disabled = true;
+      voiceOrb.classList.add("thinking");
+      orbLabel.textContent = "Processing...";
+      const t0 = performance.now();
+
+      try {
+        const res = await fetch("/api/v1/agent/chat", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ message: clean, conversation_id: conversationId, persona }),
+        });
+        const ms = Math.round(performance.now() - t0);
+        if (res.status === 401 || res.status === 403) {
+          $("authState").textContent = "INVALID";
+          $("authState").style.color = "var(--rose)";
+          appendMessage("assistant", "🔐 **Authentication required:** Paste your `RUDRA_API_TOKEN` from `.env` in the left sidebar and click **Save**.");
+          return;
+        }
+        const data = await res.json();
+        conversationId = data.conversation_id || conversationId;
+        const reply = data.response || JSON.stringify(data);
+        appendMessage("assistant", reply, { tools: data.tools_executed || [], ms, model: data.model });
+        speakText(reply);
+      } catch (err) {
+        appendMessage("assistant", "⚠️ Could not reach local RUDRA backend: " + err.message);
+      } finally {
+        $("sendBtn").disabled = false;
+        voiceOrb.classList.remove("thinking");
+        orbLabel.textContent = "Tap Orb to Speak";
+      }
+    }
+
+    async function refreshHealthAndVitals() {
+      try {
+        const h = await fetch("/api/v1/health");
+        if (h.ok) {
+          const d = await h.json();
+          $("statusPill").textContent = "ONLINE";
+          $("statusPill").classList.remove("offline");
+          $("vModel").textContent = (d.ollama && d.ollama.text_model) ? d.ollama.text_model : "local";
+        } else {
+          $("statusPill").textContent = "OFFLINE";
+          $("statusPill").classList.add("offline");
+        }
+      } catch {
+        $("statusPill").textContent = "OFFLINE";
+        $("statusPill").classList.add("offline");
+      }
+
+      if (!apiToken) {
+        $("authState").textContent = "NOT SET";
+        return;
+      }
+
+      try {
+        const r = await fetch("/api/v1/agent/execute", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ tool_name: "get_system_status", arguments: {} }),
+        });
+        if (r.ok) {
+          $("authState").textContent = "CONNECTED";
+          $("authState").style.color = "var(--emerald)";
+          const payload = await r.json();
+          const s = payload.result || {};
+          if (s.cpu_usage_percent !== undefined) $("vCpu").textContent = s.cpu_usage_percent + "%";
+          if (s.ram_percent !== undefined) $("vRam").textContent = s.ram_percent + "%";
+          if (s.disk_free_gb !== undefined) $("vDisk").textContent = s.disk_free_gb + " GB";
+          if (s.battery && s.battery.percent !== undefined) {
+            $("vBatt").textContent = s.battery.percent + "%" + (s.battery.power_plugged ? " ⚡" : "");
+          } else {
+            $("vBatt").textContent = "AC";
+          }
+        } else if (r.status === 401 || r.status === 403) {
+          $("authState").textContent = "TOKEN NEEDED";
+          $("authState").style.color = "var(--amber)";
+        }
+      } catch {}
+    }
+
+    function startBrowserVoice() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        triggerOfflineMic();
+        return;
+      }
+      if (isListening && recognition) {
+        recognition.stop();
+        return;
+      }
+      recognition = new SR();
+      recognition.lang = "en-IN";
+      recognition.interimResults = true;
+      recognition.continuous = false;
+
+      recognition.onstart = () => {
+        isListening = true;
+        voiceOrb.classList.add("listening");
+        orbLabel.textContent = "[MIC ACTIVE] Listening...";
+        orbSub.textContent = "Speak clearly in English or Telugu-English";
+      };
+      recognition.onresult = (ev) => {
+        let interim = "";
+        let finalTxt = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const chunk = ev.results[i][0].transcript;
+          if (ev.results[i].isFinal) finalTxt += chunk;
+          else interim += chunk;
+        }
+        if (interim) orbSub.textContent = "Heard: " + interim;
+        if (finalTxt.trim()) {
+          orbSub.textContent = "Voice: " + finalTxt.trim();
+          executeCommand(finalTxt.trim());
+        }
+      };
+      recognition.onerror = (ev) => {
+        orbSub.textContent = "Mic notice: " + ev.error + " (try Offline Mic)";
+      };
+      recognition.onend = () => {
+        isListening = false;
+        voiceOrb.classList.remove("listening");
+        orbLabel.textContent = "Tap Orb to Speak";
+      };
+      recognition.start();
+    }
+
+    async function triggerOfflineMic() {
+      voiceOrb.classList.add("listening");
+      orbLabel.textContent = "[MIC ACTIVE] Local STT (5s)...";
+      orbSub.textContent = "Recording locally via RUDRA backend";
+      try {
+        const res = await fetch("/api/v1/voice/listen", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ duration_seconds: 5 }),
+        });
+        const data = await res.json();
+        const heard = (data.text || "").trim();
+        if (heard) {
+          orbSub.textContent = "Heard: " + heard;
+          executeCommand(heard);
+        } else {
+          orbSub.textContent = "No speech detected. Try again.";
+        }
+      } catch (err) {
+        orbSub.textContent = "Offline mic error: " + err.message;
+      } finally {
+        voiceOrb.classList.remove("listening");
+        orbLabel.textContent = "Tap Orb to Speak";
+      }
+    }
+
+    // Event bindings
+    $("chatForm").addEventListener("submit", (e) => { e.preventDefault(); executeCommand(cmdInput.value); });
+    voiceOrb.addEventListener("click", startBrowserVoice);
+    $("localMicBtn").addEventListener("click", triggerOfflineMic);
+    $("stopBtn").addEventListener("click", async () => {
+      if (recognition && isListening) recognition.stop();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      await fetch("/api/v2/voice/interrupt", { method: "POST", headers: authHeaders(), body: JSON.stringify({ reason: "hud_stop" }) }).catch(() => {});
+      orbSub.textContent = "Stopped active speech/voice.";
+    });
+    $("estopBtn").addEventListener("click", async () => {
+      await fetch("/api/v2/emergency-stop", { method: "POST", headers: authHeaders(), body: JSON.stringify({ reason: "hud_emergency_stop" }) }).catch(() => {});
+      appendMessage("assistant", "⛔ **Emergency Stop activated.** Active tasks have been cancelled.");
+    });
+    $("refreshVitalsBtn").addEventListener("click", refreshHealthAndVitals);
+    $("saveTokenBtn").addEventListener("click", () => {
+      const val = $("tokenInput").value.trim();
+      if (val) {
+        apiToken = val;
+        localStorage.setItem(TOKEN_KEY, apiToken);
+        $("tokenInput").value = "";
+        refreshHealthAndVitals();
+      }
+    });
+    $("pJarvis").addEventListener("click", () => { persona = "jarvis"; $("pJarvis").classList.add("active"); $("pCompanion").classList.remove("active"); });
+    $("pCompanion").addEventListener("click", () => { persona = "companion"; $("pCompanion").classList.add("active"); $("pJarvis").classList.remove("active"); });
+    $("ttsOff").addEventListener("click", () => { speakEnabled = false; $("ttsOff").classList.add("active"); $("ttsOn").classList.remove("active"); });
+    $("ttsOn").addEventListener("click", () => { speakEnabled = true; $("ttsOn").classList.add("active"); $("ttsOff").classList.remove("active"); });
+    document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => executeCommand(c.dataset.cmd)));
+    $("confirmCancel").addEventListener("click", () => { pendingSensitiveCmd = null; $("confirmModal").classList.remove("open"); });
+    $("confirmApprove").addEventListener("click", () => {
+      const cmd = pendingSensitiveCmd;
+      pendingSensitiveCmd = null;
+      $("confirmModal").classList.remove("open");
+      if (cmd) executeCommand(cmd, true);
+    });
+
+    function tickClock() {
+      $("clockEl").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+    tickClock();
+    setInterval(tickClock, 1000);
+    refreshHealthAndVitals();
+    setInterval(refreshHealthAndVitals, 20000);
+  </script>
+</body>
+</html>

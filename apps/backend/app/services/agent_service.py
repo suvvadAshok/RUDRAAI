@@ -132,8 +132,8 @@ class AgentService:
             selected.update(["set_clipboard_text", "get_clipboard_text"])
         if any(k in msg for k in ["battery", "cpu", "ram", "disk", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale"]):
             selected.update(["get_system_status", "get_network_status", "get_health_status"])
-        if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory"]):
-            selected.update(["search_files", "read_file_content", "open_folder"])
+        if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory", "large", "largest", "biggest", "disk space", "storage"]):
+            selected.update(["search_files", "find_large_files", "read_file_content", "open_folder"])
         if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play ", "tab", "tabs", "chrome", "edge", "browser"]):
             selected.update(["play_youtube_video", "open_url", "search_web", "get_open_browser_tabs", "switch_browser_tab", "close_browser_tab"])
         if any(k in msg for k in ["command", "powershell", "terminal", "cmd", "shell"]):
@@ -236,6 +236,36 @@ class AgentService:
                     reply += f"\n{iface_lines}"
                 return reply, [{"tool": "get_network_status", "arguments": {}, "result": ssid}]
             return f"⚠️ {data.get('message') or res.get('error') or 'Could not fetch network status.'}", []
+
+        # 0c. Largest / Heavy Files Finder ("list down the larger files in my laptop", "biggest files in downloads")
+        if re.search(r"\b(large|larger|largest|big|bigger|biggest|heavy|heaviest)\s+files?\b|\b(disk\s+hogs?|taking\s+up\s+(?:the\s+most\s+)?space)\b", lower):
+            root_arg = ""
+            for folder_alias in ("downloads", "documents", "desktop"):
+                if folder_alias in lower:
+                    root_arg = folder_alias
+                    break
+            m_mb = re.search(r"(?:over|above|greater\s+than|more\s+than|>)\s*(\d+)\s*(mb|gb)", lower)
+            min_mb = 25.0
+            if m_mb:
+                val = float(m_mb.group(1))
+                min_mb = val * 1024.0 if m_mb.group(2) == "gb" else val
+            args_lf: dict[str, Any] = {"min_size_mb": min_mb, "limit": 12}
+            if root_arg:
+                args_lf["root_dir"] = root_arg
+            res = tool_registry.execute_tool("find_large_files", args_lf)
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                files = data.get("files") or []
+                if not files:
+                    return "📂 No large files were found inside your approved folders (Desktop, Documents, Downloads, workspace).", [{"tool": "find_large_files", "arguments": args_lf, "result": "0 files"}]
+                lines = [
+                    f"{i}. **{f['size_human']}** — `{f['name']}`\n   `{f['path']}`"
+                    for i, f in enumerate(files[:12], start=1)
+                ]
+                scope_label = root_arg.title() if root_arg else "Desktop, Documents, Downloads & Workspace"
+                reply = f"📂 **Largest Files in {scope_label} ({len(files)} shown):**\n\n" + "\n".join(lines)
+                return reply, [{"tool": "find_large_files", "arguments": args_lf, "result": f"{len(files)} files"}]
+            return f"⚠️ {data.get('error') or res.get('error') or 'Could not scan for large files.'}", []
 
         # 1a. Execute Buy / Sell Trade (e.g. "Buy 10 shares of NVDA", "Sell 5 RELIANCE.NS", "Buy $500 of AAPL")
         m_trade_usd = re.search(r"\b(buy|sell)\s+\$(\d+(?:\.\d+)?)\s+(?:of\s+|in\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)

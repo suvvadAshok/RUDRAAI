@@ -85,6 +85,7 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "sleep_laptop": ToolPolicySpec(RiskTier.R2, "system:power", 10),
     "press_hotkey": ToolPolicySpec(RiskTier.R2, "desktop:input", 10),
     "search_files": ToolPolicySpec(RiskTier.R0, "files:read", 15),
+    "find_large_files": ToolPolicySpec(RiskTier.R0, "files:read", 20),
     "list_directory": ToolPolicySpec(RiskTier.R0, "files:read", 15),
     "read_file_content": ToolPolicySpec(RiskTier.R2, "files:read", 15),
     "download_file": ToolPolicySpec(RiskTier.R2, "files:read", 20),
@@ -321,9 +322,9 @@ class SafetyPolicyEngine:
                 ok, _, reason = validate_filesystem_path(dir_path)
                 if not ok:
                     return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
-        elif tool_name == "search_files":
+        elif tool_name in ("search_files", "find_large_files"):
             root_dir = str(args.get("root_dir", "") or "").strip()
-            if root_dir:
+            if root_dir and root_dir.lower() not in {"desktop", "downloads", "documents"}:
                 ok, _, reason = validate_filesystem_path(root_dir)
                 if not ok:
                     return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)

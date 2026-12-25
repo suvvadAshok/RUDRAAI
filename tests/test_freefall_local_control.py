@@ -29,6 +29,7 @@ NEW_LOCAL_CONTROL_TOOLS = (
     "sleep_laptop",
     "switch_browser_tab",
     "close_browser_tab",
+    "find_large_files",
 )
 
 
@@ -258,3 +259,56 @@ def test_local_voice_controller_cli_normalization_barge_in_and_r2_confirmation(m
     monkeypatch.setattr("builtins.input", lambda _prompt="": "no")
     cancel_out = client.send_command("put laptop to sleep", auto_confirm=False)
     assert cancel_out["status"] == "cancelled"
+
+
+def test_find_large_files_ranks_approved_files_and_skips_secrets(monkeypatch):
+    import shutil
+    import uuid
+
+    from app.tools.file_tools import find_large_files
+
+    sandbox = ROOT_DIR / "data" / f"test_large_files_{uuid.uuid4().hex[:8]}"
+    sandbox.mkdir(parents=True, exist_ok=True)
+    try:
+        (sandbox / "small.txt").write_bytes(b"a" * 512)
+        (sandbox / "bigger.bin").write_bytes(b"b" * 4096)
+        (sandbox / "largest.bin").write_bytes(b"c" * 12288)
+        (sandbox / ".env").write_bytes(b"SECRET=" + b"x" * 20000)
+
+        res = find_large_files(min_size_mb=0.0, limit=5, root_dir=str(sandbox))
+        assert res["status"] == "success"
+        names = [f["name"] for f in res["files"]]
+        assert names[0] == "largest.bin"
+        assert names[1] == "bigger.bin"
+        assert ".env" not in names
+
+        # Fast deterministic route handles exact spoken query ("Can you list down the larger files in my laptop?")
+        monkeypatch.setattr(
+            tool_registry,
+            "execute_tool",
+            lambda tool_name, arguments=None: {"success": True, "result": res} if tool_name == "find_large_files" else {"success": False},
+        )
+        svc = AgentService()
+        routed = svc._try_fast_intent_route("Can you list down the larger files in my laptop?", "jarvis")
+        assert routed is not None
+        assert routed[1][0]["tool"] == "find_large_files"
+        assert "largest.bin" in routed[0]
+    finally:
+        shutil.rmtree(sandbox, ignore_errors=True)
+
+
+def test_visual_hud_ui_endpoint_serves_html_without_secrets():
+    from fastapi.testclient import TestClient
+
+    from app.factory import create_app
+
+    app = create_app(enable_lifespan=False, enforce_auth=True)
+    client = TestClient(app)
+    resp = client.get("/ui")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers.get("content-type", "")
+    assert "RUDRA" in resp.text
+    assert "voiceOrb" in resp.text
+    assert "Largest Files" in resp.text
+    assert "hf_" not in resp.text
+
