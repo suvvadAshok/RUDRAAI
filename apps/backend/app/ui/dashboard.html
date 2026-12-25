@@ -609,6 +609,7 @@
 
     function renderMarkdown(text) {
       let html = escapeHtml(text);
+      html = html.replace(/```[\w-]*\n?([\s\S]*?)```/g, '<pre style="background:rgba(5,8,20,0.8);border:1px solid rgba(56,189,248,0.2);border-radius:10px;padding:10px;overflow-x:auto;margin:6px 0;font-size:12px;"><code>$1</code></pre>');
       html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
       html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       html = html.replace(/\n/g, "<br/>");

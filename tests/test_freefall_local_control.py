@@ -314,3 +314,42 @@ def test_visual_hud_ui_endpoint_serves_html_without_secrets():
     assert "Open Folder" in resp.text
     assert "hf_" not in resp.text
 
+
+def test_free_space_query_routes_to_system_status_not_stock_analyst(monkeypatch):
+    called: list[tuple[str, dict]] = []
+
+    def fake_exec(tool_name: str, arguments: dict | None = None):
+        args = arguments or {}
+        called.append((tool_name, args))
+        if tool_name == "get_system_status":
+            return {
+                "success": True,
+                "result": {
+                    "os": "Windows 11",
+                    "cpu_usage_percent": 18.0,
+                    "ram_percent": 72.0,
+                    "ram_used_gb": 5.6,
+                    "ram_total_gb": 7.84,
+                    "disk_free_gb": 175.8,
+                    "disk_total_gb": 475.5,
+                    "battery": {"percent": 82, "power_plugged": True},
+                },
+            }
+        if tool_name == "analyze_stock":
+            return {"success": True, "result": {"display_text": f"Stock {args.get('ticker')}"}}
+        return {"success": False}
+
+    monkeypatch.setattr(tool_registry, "execute_tool", fake_exec)
+    svc = AgentService()
+
+    r_space = svc._try_fast_intent_route("Now check how much free space there?", "jarvis")
+    assert r_space is not None
+    assert r_space[1][0]["tool"] == "get_system_status"
+    assert "175.8" in r_space[0]
+
+    r_stock = svc._try_fast_intent_route("Analyze stock NVDA", "jarvis")
+    assert r_stock is not None
+    assert r_stock[1][0]["tool"] == "analyze_stock"
+    assert r_stock[1][0]["arguments"]["ticker"] == "NVDA"
+
+

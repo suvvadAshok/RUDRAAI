@@ -130,7 +130,7 @@ class AgentService:
             selected.update(["set_system_volume", "adjust_volume", "media_control", "set_screen_brightness", "lock_laptop", "sleep_laptop", "press_hotkey"])
         if any(k in msg for k in ["clipboard", "copy", "paste"]):
             selected.update(["set_clipboard_text", "get_clipboard_text"])
-        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale"]):
+        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "storage", "free space", "space", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale"]):
             selected.update(["get_system_status", "get_network_status", "get_health_status"])
         if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory", "large", "largest", "biggest", "disk space", "storage"]):
             selected.update(["search_files", "find_large_files", "read_file_content", "open_folder"])
@@ -310,22 +310,29 @@ class AgentService:
             if res.get("success"):
                 return res["result"].get("display_text", "Done."), [{"tool": "build_test_and_deploy_code", "arguments": {"task_description": task_desc[:50]}, "result": "Built & Tested"}]
 
-        # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS")
+        # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS", "Check AAPL stock")
         non_ticker_words = {
-            "my", "the", "this", "screen", "system", "health", "inbox", "emails", "email",
-            "mail", "gmail", "news", "code", "portfolio", "battery", "laptop", "pc",
-            "computer", "cpu", "ram", "disk", "storage", "volume", "brightness", "apps",
-            "app", "processes", "running", "status", "wifi", "network", "weather", "time",
-            "alarm", "alarms", "schedule", "ideas", "files", "folder", "downloads",
+            "my", "the", "this", "that", "our", "your", "how", "what", "why", "where", "when", "who",
+            "if", "whether", "all", "out", "for", "much", "many", "there", "here", "now", "today",
+            "free", "space", "available", "remaining", "left", "drive", "memory", "internet", "connection",
+            "open", "screen", "system", "health", "inbox", "emails", "email", "mail", "gmail", "news",
+            "code", "portfolio", "battery", "laptop", "pc", "computer", "cpu", "ram", "disk", "storage",
+            "volume", "brightness", "apps", "app", "processes", "running", "status", "wifi", "network",
+            "weather", "time", "alarm", "alarms", "schedule", "ideas", "files", "folder", "downloads",
             "desktop", "documents", "chrome", "spotify", "notepad", "youtube", "google",
         }
-        m_stock = re.search(r"\b(?:analyze|analyse|check)\s+(?:stock\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
-        if m_stock and m_stock.group(1).lower() not in non_ticker_words:
-            ticker = m_stock.group(1).upper()
-            res = tool_registry.execute_tool("analyze_stock", {"ticker": ticker})
-            if res.get("success"):
-                data = res["result"]
-                return data.get("display_text", "Done."), [{"tool": "analyze_stock", "arguments": {"ticker": ticker}, "result": f"Analyzed {ticker}"}]
+        m_stock = re.search(r"\b(analyze|analyse|check)\s+(stock\s+)?([A-Za-z0-9\.\-&]{2,15})\b", msg, re.IGNORECASE)
+        if m_stock:
+            verb = m_stock.group(1).lower()
+            has_stock_kw = bool(m_stock.group(2)) or any(w in lower for w in ("stock", "share", "ticker", "nse", "bse", ".ns", ".bo"))
+            raw_cand = m_stock.group(3)
+            looks_like_explicit_ticker = raw_cand.isupper() or "." in raw_cand
+            if raw_cand.lower() not in non_ticker_words and (verb in ("analyze", "analyse") or has_stock_kw or looks_like_explicit_ticker):
+                ticker = raw_cand.upper()
+                res = tool_registry.execute_tool("analyze_stock", {"ticker": ticker})
+                if res.get("success"):
+                    data = _result_dict(res)
+                    return data.get("display_text", "Done."), [{"tool": "analyze_stock", "arguments": {"ticker": ticker}, "result": f"Analyzed {ticker}"}]
 
         # 2. Discover / Screen good stocks to invest in
         if any(k in lower for k in ["good stock", "top stock", "best stock", "stocks to invest", "screen stock", "stock screener", "stocks to watch", "find stock"]):
@@ -468,7 +475,31 @@ class AgentService:
                 return f"🔒 **{data['message']}**", [{"tool": "lock_laptop", "arguments": {}, "result": data["message"]}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
 
-        if any(p in lower for p in ["laptop status", "system status", "check battery", "battery status", "battery level", "check laptop", "cpu usage", "ram usage", "pc status"]):
+        if any(
+            p in lower
+            for p in [
+                "laptop status",
+                "system status",
+                "check battery",
+                "battery status",
+                "battery level",
+                "check laptop",
+                "cpu usage",
+                "ram usage",
+                "pc status",
+                "free space",
+                "disk space",
+                "storage space",
+                "how much space",
+                "how much storage",
+                "available space",
+                "remaining space",
+                "disk usage",
+                "check storage",
+                "check disk",
+                "drive space",
+            ]
+        ):
             res = tool_registry.execute_tool("get_system_status", {})
             if res.get("success") and isinstance(res.get("result"), dict):
                 s = res["result"]
