@@ -377,5 +377,57 @@ class DurableContentWorkflowEngine:
             )
             return [_record_to_dict(r) for r in rows]
 
+    def plan_weekly_calendar(
+        self,
+        *,
+        theme: str,
+        channel: str = "linkedin",
+        days: int = 7,
+        account_id: str = "default",
+        actor: str = "user",
+    ) -> dict[str, Any]:
+        """Generates a 1-to-7 day weekly topic & humanized draft calendar awaiting per-post approval."""
+        clean_theme = (theme or "").strip()
+        if not clean_theme:
+            raise ValueError("Weekly content theme cannot be empty.")
+        count = max(1, min(int(days), 7))
+        angles = [
+            "Core architecture lesson",
+            "Common pitfall and how to avoid it",
+            "Step-by-step practical checklist",
+            "Security & safety trade-offs",
+            "Real-world workflow breakdown",
+            "Tooling & productivity tip",
+            "Weekly recap & key takeaway",
+        ]
+        entries: list[dict[str, Any]] = []
+        for day_idx in range(count):
+            angle = angles[day_idx % len(angles)]
+            topic = f"Day {day_idx + 1} — {clean_theme}: {angle}"
+            wf = self.start_content_workflow(
+                goal=f"Weekly {channel} post: {topic}",
+                channel=channel,
+                topic=topic,
+                account_id=account_id,
+                actor=actor,
+            )
+            entries.append(
+                {
+                    "day": day_idx + 1,
+                    "angle": angle,
+                    "topic": topic,
+                    "workflow_id": wf["workflow_id"],
+                    "approval_id": wf["approval_id"],
+                    "status": wf["status"],
+                    "draft_preview": str((wf.get("artifacts") or {}).get("final_draft") or "")[:220],
+                }
+            )
+        return {
+            "theme": clean_theme,
+            "channel": channel,
+            "days": count,
+            "entries": entries,
+        }
+
 
 content_workflow_engine = DurableContentWorkflowEngine()

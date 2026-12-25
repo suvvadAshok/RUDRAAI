@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 129 total (`R0`: 60, `R1`: 31, `R2`: 36, `R3`: 2)
+- **HTTP Endpoints:** 138 total (`R0`: 63, `R1`: 33, `R2`: 40, `R3`: 2)
 - **Registered Tools:** 74 total (`R0`: 28, `R1`: 23, `R2`: 18, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -92,6 +92,9 @@
 | `POST` | `/api/v2/emergency-stop/reset` | Android / HUD / API | System | Clears Emergency Stop | `safety:emergency_stop` | **R2** |
 | `GET` | `/api/v2/integrations` | Android / HUD / API | System | Read-only Integration & Kill-Switch Status | `integrations:read` | **R0** |
 | `POST` | `/api/v2/integrations/{integration_id}/toggle` | Android / HUD / API | System | Toggles Per-Integration Kill Switch (Audited) | `integrations:admin` | **R2** |
+| `GET` | `/api/v2/jobs/applications` | User / HUD / API | Personal/Career | Read-only Job Matches, Scores & Application Tracker | `jobs:read` | **R0** |
+| `GET` | `/api/v2/jobs/profile` | User / HUD / API | Personal/Career | Read-only Verified Career Profile | `jobs:read` | **R0** |
+| `PUT` | `/api/v2/jobs/profile` | User / HUD / API | Personal/Career | Saves Verified Career Profile Facts (Zero Fabrication) | `jobs:profile` | **R1** |
 | `POST` | `/api/v2/mcp/discover` | Admin / HUD / API | External/MCP | Connects Allowlisted MCP Server & Quarantines Discovered Tools | `mcp:discover` | **R2** |
 | `POST` | `/api/v2/mcp/rpc` | Scoped MCP Client | Personal/System | Policy-Gated JSON-RPC 2.0 MCP Server Bridge | `mcp:rpc` | **R2** |
 | `POST` | `/api/v2/mcp/servers` | Android / HUD / API | System | Registers Allowlisted External MCP Server | `mcp:admin` | **R2** |
@@ -107,6 +110,10 @@
 | `GET` | `/api/v2/models/registry` | Android / HUD / API | System | Read-only Model Registry & Availability | `models:read` | **R0** |
 | `POST` | `/api/v2/models/route` | Android / HUD / API | Personal/System | Policy-Aware Model Routing & Trace Recording | `models:invoke` | **R1** |
 | `GET` | `/api/v2/models/traces` | Android / HUD / API | System | Read-only Sanitized Model Routing Traces | `models:read` | **R0** |
+| `GET` | `/api/v2/oauth/callback/{provider}` | OAuth Redirect | Credentials/Secret | Validates State/PKCE & Encrypts Provider Token into Vault | `oauth:callback` | **R2** |
+| `GET` | `/api/v2/oauth/providers` | HUD / Android / Admin | System | Read-only Connected OAuth Providers & Scope Explanations | `oauth:read` | **R0** |
+| `POST` | `/api/v2/oauth/{provider}/disconnect` | User / HUD / Admin | Credentials/Secret | Revokes Local Vault Handle & Provider Token | `oauth:disconnect` | **R2** |
+| `POST` | `/api/v2/oauth/{provider}/start` | User / HUD / Admin | Credentials/OAuth | Starts RFC 9700/8252 OAuth 2.0 PKCE + State Flow | `oauth:connect` | **R2** |
 | `POST` | `/api/v2/observation/session` | Android / HUD / API | Personal/Screen | Starts Consented Screen Session | `screen:observe` | **R2** |
 | `POST` | `/api/v2/observation/session/{session_id}/stop` | Android / HUD / API | System | Stops Screen Observation | `screen:observe` | **R0** |
 | `GET` | `/api/v2/ops/crashes` | Android / HUD / Ops | System | Read-only Sanitized Crash Reports | `ops:read` | **R0** |
@@ -140,8 +147,10 @@
 | `POST` | `/api/v2/voice/normalize` | Android / HUD / API | Personal | Normalizes Telugu-English & Builds Spoken Confirmation | `voice:read` | **R0** |
 | `POST` | `/api/v2/voice/session` | Android / HUD / API | Personal/Audio | Configures Consented Push-to-Talk / Text Fallback | `voice:session` | **R2** |
 | `GET` | `/api/v2/voice/status` | Android / HUD / API | System | Read-only Voice Session & Latency Status | `voice:read` | **R0** |
+| `POST` | `/api/v2/whatsapp/opt-in` | User / HUD / Admin | Personal/Comms | Records Explicit WhatsApp Business Contact Opt-In | `whatsapp:admin` | **R2** |
 | `GET` | `/api/v2/workflows` | HUD / Android / API | Personal | Read-only Durable Workflow Runs List | `workflows:read` | **R0** |
 | `POST` | `/api/v2/workflows/content` | HUD / Android / API | Personal/Creative | Runs Durable Content Pipeline & Creates Approval Request | `workflows:create` | **R1** |
+| `POST` | `/api/v2/workflows/weekly` | User / HUD / Android | Personal/Creative | Plans 1-7 Day Weekly Social Content Calendar (Approval-Gated) | `workflows:create` | **R1** |
 | `GET` | `/api/v2/workflows/{workflow_id}` | HUD / Android / API | Personal | Read-only Durable Workflow State & Artifacts | `workflows:read` | **R0** |
 | `POST` | `/api/v2/workflows/{workflow_id}/cancel` | User / HUD / Android | System | Cancels Pending Durable Workflow | `workflows:cancel` | **R1** |
 | `POST` | `/api/v2/workflows/{workflow_id}/publish` | User / HUD / Android | Personal/External | Approves Exact Content Hash & Idempotently Publishes | `workflows:publish` | **R2** |

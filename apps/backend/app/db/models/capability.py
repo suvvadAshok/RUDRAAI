@@ -95,3 +95,43 @@ class WorkflowRunRecord(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class CareerProfileRecord(Base):
+    """User-editable verified career profile & resume facts (Phase 7 Job Search Agent — zero fabricated facts)."""
+
+    __tablename__ = "career_profiles"
+
+    profile_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    headline: Mapped[str] = mapped_column(String(240), default="", nullable=False)
+    years_experience: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    skills_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    target_roles_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    preferred_locations_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    work_mode: Mapped[str] = mapped_column(String(32), default="remote", nullable=False)
+    verified_highlights_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class JobApplicationRecord(Base):
+    """Tracked job opportunities, explainable match scores, tailored drafts, and approval-gated submissions."""
+
+    __tablename__ = "job_applications"
+
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    company: Mapped[str] = mapped_column(String(160), nullable=False)
+    role: Mapped[str] = mapped_column(String(200), nullable=False)
+    location: Mapped[str] = mapped_column(String(140), default="", nullable=False)
+    source: Mapped[str] = mapped_column(String(80), default="permitted_feed", nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    date_found: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    match_score: Mapped[int] = mapped_column(default=0, nullable=False)
+    match_explanation_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    draft_cover_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="saved", index=True, nullable=False)
+    approval_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    follow_up_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow, nullable=False)

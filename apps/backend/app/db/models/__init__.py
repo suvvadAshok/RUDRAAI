@@ -1,7 +1,9 @@
 from app.db.models.capability import (
     CapabilityApprovalRecord,
     CapabilityRecord,
+    CareerProfileRecord,
     CredentialReferenceRecord,
+    JobApplicationRecord,
     WorkflowRunRecord,
 )
 from app.db.models.conversation import Conversation
@@ -49,4 +51,6 @@ __all__ = [
     "CredentialReferenceRecord",
     "CapabilityApprovalRecord",
     "WorkflowRunRecord",
+    "CareerProfileRecord",
+    "JobApplicationRecord",
 ]
