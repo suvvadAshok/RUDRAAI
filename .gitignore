@@ -33,6 +33,7 @@ venv/
 chroma/
 data/
 apps/backend/data/
+capability_store/
 
 # ==========================
 # Logs, Coverage & Build
