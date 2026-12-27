@@ -44,6 +44,74 @@ def get_system_status() -> dict:
 
 
 @tool_registry.register(
+    name="diagnose_laptop_performance",
+    description="Diagnoses why the laptop is slow by inspecting CPU, RAM, disk usage, and the top memory- and CPU-consuming applications.",
+)
+def diagnose_laptop_performance(top_n: int = 6) -> dict:
+    limit = max(3, min(15, int(top_n)))
+    cpu_percent = psutil.cpu_percent(interval=0.5)
+    memory = psutil.virtual_memory()
+    disk = psutil.disk_usage("/")
+
+    ram_by_app: dict[str, dict] = {}
+    cpu_by_app: dict[str, float] = {}
+
+    for proc in psutil.process_iter(["name", "memory_info", "cpu_times"]):
+        try:
+            raw_name = (proc.info.get("name") or "").strip()
+            if not raw_name or raw_name.lower() in ("system idle process", "idle"):
+                continue
+            app_name = raw_name[:-4] if raw_name.lower().endswith(".exe") else raw_name
+            mem_info = proc.info.get("memory_info")
+            rss_mb = (mem_info.rss / (1024 * 1024)) if mem_info else 0.0
+            entry = ram_by_app.setdefault(app_name, {"name": app_name, "ram_mb": 0.0, "processes": 0})
+            entry["ram_mb"] += rss_mb
+            entry["processes"] += 1
+
+            ct = proc.info.get("cpu_times")
+            if ct:
+                cpu_by_app[app_name] = cpu_by_app.get(app_name, 0.0) + float(ct.user + ct.system)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+
+    top_ram = sorted(ram_by_app.values(), key=lambda x: x["ram_mb"], reverse=True)[:limit]
+    for item in top_ram:
+        item["ram_mb"] = round(item["ram_mb"], 1)
+
+    top_cpu = [
+        {"name": name, "cpu_seconds": round(sec, 1)}
+        for name, sec in sorted(cpu_by_app.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+    ]
+
+    findings: list[str] = []
+    if memory.percent >= 80.0:
+        findings.append(
+            f"High RAM pressure ({memory.percent:.1f}% used, only {round(memory.available / (1024 ** 3), 2)} GB free) — Windows is likely swapping to disk, which causes noticeable slowdowns."
+        )
+    if cpu_percent >= 75.0:
+        findings.append(f"High CPU load ({cpu_percent:.1f}%) is actively saturating the processor.")
+    if disk.percent >= 90.0 or (disk.free / (1024 ** 3)) < 10.0:
+        findings.append(f"Low free disk space ({round(disk.free / (1024 ** 3), 2)} GB free, {disk.percent:.1f}% full).")
+    if not findings:
+        findings.append("CPU, RAM, and disk levels look moderate right now; any brief lag may be from background updates, disk I/O, or a cold local AI model load.")
+
+    return {
+        "status": "success",
+        "os": platform.system() + " " + platform.release(),
+        "cpu_usage_percent": cpu_percent,
+        "ram_percent": memory.percent,
+        "ram_used_gb": round((memory.total - memory.available) / (1024 ** 3), 2),
+        "ram_available_gb": round(memory.available / (1024 ** 3), 2),
+        "ram_total_gb": round(memory.total / (1024 ** 3), 2),
+        "disk_free_gb": round(disk.free / (1024 ** 3), 2),
+        "disk_percent": disk.percent,
+        "top_ram_apps": top_ram,
+        "top_cpu_apps": top_cpu,
+        "findings": findings,
+    }
+
+
+@tool_registry.register(
     name="get_health_status",
     description="Gets user health, screen session time, eye break timer, hydration status, active window, and posture stats.",
 )

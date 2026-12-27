@@ -1,3 +1,6 @@
+import os
+import threading
+
 import ollama
 
 from app.core.config import settings
@@ -11,7 +14,8 @@ from app.exceptions.custom_exceptions import (
 
 class OllamaService:
     def __init__(self):
-        self.client = ollama.Client(host=settings.OLLAMA_HOST, timeout=45.0)
+        self.client = ollama.Client(host=settings.OLLAMA_HOST, timeout=settings.OLLAMA_TIMEOUT_SECONDS)
+        self._warmup_started = False
 
     def is_connected(self) -> bool:
         try:
@@ -92,11 +96,36 @@ class OllamaService:
         except Exception as e:
             logger.debug(f"Model unload skipped for '{model_name}': {e}")
 
+    def warmup_active_model_async(self) -> None:
+        """Pre-loads the active local text model in a background thread so first chat replies are fast."""
+        if self._warmup_started or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        self._warmup_started = True
+
+        def _warm() -> None:
+            try:
+                if not self.is_connected():
+                    return
+                model = self.get_active_model()
+                logger.info(
+                    f"Pre-warming local Ollama text model '{model}' in background (keep_alive={settings.OLLAMA_TEXT_KEEP_ALIVE})."
+                )
+                self.client.chat(
+                    model=model,
+                    messages=[{"role": "user", "content": "ok"}],
+                    options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 1},
+                    keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                    **self.extra_chat_kwargs(model),
+                )
+                logger.info(f"Local Ollama text model '{model}' is warm and ready.")
+            except Exception as exc:
+                logger.debug(f"Background Ollama warmup skipped: {exc}")
+
+        threading.Thread(target=_warm, name="ollama-warmup", daemon=True).start()
+
     @staticmethod
     def extra_chat_kwargs(model_name: str) -> dict:
         """Disables slow hidden thinking tokens on Qwen3 models by default for fast interactive replies."""
-        import os
-
         if "qwen3" in (model_name or "").lower() and os.environ.get("OLLAMA_THINK_MODE", "").strip().lower() != "true":
             return {"think": False}
         return {}

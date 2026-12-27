@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from typing import Any
 
@@ -16,6 +17,34 @@ from app.tools.registry import tool_registry
 def _result_dict(res: dict[str, Any]) -> dict[str, Any]:
     raw = res.get("result")
     return raw if isinstance(raw, dict) else {}
+
+
+def _is_cloud_space_runtime() -> bool:
+    """Returns True only when running inside a Hugging Face Space container."""
+    return bool(os.environ.get("SPACE_ID") or os.environ.get("HF_SPACE_HOST"))
+
+
+def _format_ollama_error_reply(active_model: str, err: Exception) -> str:
+    """Builds an honest local-first or HF-Space-specific error message when Ollama fails."""
+    if _is_cloud_space_runtime():
+        return (
+            "⏳ RUDRA's cloud CPU model is currently warming up or busy. "
+            "Please try again in 20-30 seconds (or enable CLOUD_LLM_ENABLED=true in Space Secrets for instant 1-second replies)."
+        )
+
+    err_low = str(err).lower()
+    if any(k in err_low for k in ("connection", "refused", "failed to establish", "unreachable", "connect")):
+        return (
+            f"⚠️ Cannot reach your local Ollama server at `{settings.OLLAMA_HOST}`. "
+            "Please make sure Ollama is running on this laptop and try again."
+        )
+    if any(k in err_low for k in ("timed out", "timeout")):
+        timeout_s = int(getattr(settings, "OLLAMA_TIMEOUT_SECONDS", 120))
+        return (
+            f"⏳ Local Ollama model `{active_model}` timed out after {timeout_s}s while loading or generating a reply. "
+            "If RAM usage is high, cold-loading the model can take extra time — please retry in a few seconds once it finishes warming up."
+        )
+    return f"⚠️ Local Ollama model `{active_model}` returned an error: {err}"
 
 
 JARVIS_SYSTEM_PROMPT = """You are RUDRA, a sharp, supportive AI assistant and personal buddy inspired by J.A.R.V.I.S. running locally on the user's Windows laptop.
@@ -116,8 +145,8 @@ class AgentService:
             selected.update(["set_system_volume", "adjust_volume", "media_control", "set_screen_brightness", "lock_laptop", "sleep_laptop", "press_hotkey"])
         if any(k in msg for k in ["clipboard", "copy", "paste"]):
             selected.update(["set_clipboard_text", "get_clipboard_text"])
-        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "storage", "free space", "space", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale"]):
-            selected.update(["get_system_status", "get_network_status", "get_health_status"])
+        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "storage", "free space", "space", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale", "slow", "lag", "lagging", "hang", "hanging", "freeze", "freezing", "performance", "memory", "process", "processes"]):
+            selected.update(["get_system_status", "diagnose_laptop_performance", "get_network_status", "get_health_status"])
         if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory", "large", "largest", "biggest", "disk space", "storage"]):
             selected.update(["search_files", "find_large_files", "read_file_content", "open_folder"])
         if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play ", "tab", "tabs", "chrome", "edge", "browser"]):
@@ -460,6 +489,62 @@ class AgentService:
             if res.get("success") and data.get("status") == "success":
                 return f"🔒 **{data['message']}**", [{"tool": "lock_laptop", "arguments": {}, "result": data["message"]}]
             return f"⚠️ {data.get('message') or res.get('error')}", []
+
+        if any(
+            p in lower
+            for p in [
+                "laptop got slow",
+                "laptop is slow",
+                "laptop became slow",
+                "laptop feels slow",
+                "laptop slow",
+                "pc is slow",
+                "pc got slow",
+                "pc slow",
+                "computer is slow",
+                "computer got slow",
+                "system is slow",
+                "system got slow",
+                "why is my laptop slow",
+                "why my laptop is slow",
+                "laptop lagging",
+                "laptop is lagging",
+                "laptop hanging",
+                "laptop is hanging",
+                "diagnose performance",
+                "performance issue",
+                "what is slowing",
+                "what's slowing",
+                "whats slowing",
+                "top processes",
+                "memory hogs",
+                "eating ram",
+                "eating memory",
+                "eating cpu",
+                "high ram",
+                "high memory",
+                "high cpu",
+            ]
+        ):
+            res = tool_registry.execute_tool("diagnose_laptop_performance", {"top_n": 6})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                ram_lines = "\n".join(
+                    f"  • **{a['name']}** — {a['ram_mb']} MB"
+                    + (f" ({a['processes']} processes)" if a.get("processes", 1) > 1 else "")
+                    for a in (data.get("top_ram_apps") or [])[:6]
+                )
+                findings = "\n".join(f"• {f}" for f in (data.get("findings") or []))
+                reply = (
+                    f"🩺 **Laptop Performance Diagnostics ({data.get('os', 'Windows')})**\n"
+                    f"• **CPU:** {data.get('cpu_usage_percent')}% | "
+                    f"**RAM:** {data.get('ram_percent')}% ({data.get('ram_used_gb')} / {data.get('ram_total_gb')} GB, {data.get('ram_available_gb')} GB free) | "
+                    f"**Free Disk:** {data.get('disk_free_gb')} GB\n\n"
+                    f"**Likely Cause:**\n{findings}\n\n"
+                    f"**Top RAM Consumers:**\n{ram_lines}"
+                )
+                return reply, [{"tool": "diagnose_laptop_performance", "arguments": {"top_n": 6}, "result": f"RAM {data.get('ram_percent')}%, CPU {data.get('cpu_usage_percent')}%"}]
+            return f"⚠️ {data.get('message') or res.get('error') or 'Could not inspect laptop performance.'}", []
 
         if any(
             p in lower
@@ -936,10 +1021,7 @@ class AgentService:
                     is_timeout_or_conn = any(k in err_low for k in ("timed out", "timeout", "connection", "refused", "connect"))
                     if is_timeout_or_conn or not tools_schema:
                         logger.warning(f"Ollama chat unavailable/timed out: {e}")
-                        final_content = (
-                            "⏳ RUDRA's cloud CPU model is currently warming up or busy. "
-                            "Please try again in 20-30 seconds (or enable CLOUD_LLM_ENABLED=true in Space Secrets for instant 1-second replies)."
-                        )
+                        final_content = _format_ollama_error_reply(active_model, e)
                         break
                     logger.warning(f"Ollama native tool calling failed: {e}. Retrying without tools parameter.")
                     try:
@@ -957,7 +1039,7 @@ class AgentService:
                         )
                     except Exception as e2:
                         logger.warning(f"Ollama retry failed: {e2}")
-                        final_content = "⏳ RUDRA's AI engine is currently busy. Please retry in a moment."
+                        final_content = _format_ollama_error_reply(active_model, e2)
                         break
 
                 response_message = response.get("message", {})

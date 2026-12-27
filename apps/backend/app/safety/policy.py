@@ -67,6 +67,7 @@ SENSITIVE_FILE_SUFFIXES: tuple[str, ...] = (".pem", ".key", ".p12", ".pfx", ".kd
 # Complete risk & scope table for all registered tools
 TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "get_system_status": ToolPolicySpec(RiskTier.R0, "system:read", 10),
+    "diagnose_laptop_performance": ToolPolicySpec(RiskTier.R0, "system:read", 15),
     "get_network_status": ToolPolicySpec(RiskTier.R0, "system:read", 10),
     "get_health_status": ToolPolicySpec(RiskTier.R0, "wellness:read", 10),
     "list_running_applications": ToolPolicySpec(RiskTier.R0, "apps:read", 10),

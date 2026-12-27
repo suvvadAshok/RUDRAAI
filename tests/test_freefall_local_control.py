@@ -361,4 +361,66 @@ def test_free_space_query_routes_to_system_status_not_stock_analyst(monkeypatch)
         assert "next" in r_ack[0].lower() or "help" in r_ack[0].lower()
 
 
+def test_local_ollama_error_message_never_mentions_cloud_space_locally(monkeypatch):
+    from app.core.config import settings
+    from app.services.agent_service import _format_ollama_error_reply
+
+    assert settings.OLLAMA_TIMEOUT_SECONDS >= 120.0
+
+    monkeypatch.delenv("SPACE_ID", raising=False)
+    monkeypatch.delenv("HF_SPACE_HOST", raising=False)
+
+    timeout_msg = _format_ollama_error_reply("qwen3:1.7b", TimeoutError("read operation timed out"))
+    assert "local ollama" in timeout_msg.lower()
+    assert "qwen3:1.7b" in timeout_msg
+    assert "cloud cpu model" not in timeout_msg.lower()
+    assert "space secrets" not in timeout_msg.lower()
+
+    conn_msg = _format_ollama_error_reply("qwen3:1.7b", ConnectionError("Connection refused"))
+    assert "cannot reach" in conn_msg.lower()
+    assert "cloud cpu model" not in conn_msg.lower()
+
+    monkeypatch.setenv("SPACE_ID", "suvvada1403/rudra-ai")
+    space_msg = _format_ollama_error_reply("qwen2.5:3b", TimeoutError("timed out"))
+    assert "space secrets" in space_msg.lower()
+
+
+def test_slow_laptop_query_routes_to_performance_diagnostics(monkeypatch):
+    def fake_exec(tool_name: str, arguments: dict | None = None):
+        if tool_name == "diagnose_laptop_performance":
+            return {
+                "success": True,
+                "result": {
+                    "status": "success",
+                    "os": "Windows 11",
+                    "cpu_usage_percent": 22.5,
+                    "ram_percent": 86.4,
+                    "ram_used_gb": 6.78,
+                    "ram_available_gb": 1.06,
+                    "ram_total_gb": 7.84,
+                    "disk_free_gb": 155.13,
+                    "disk_percent": 67.4,
+                    "top_ram_apps": [
+                        {"name": "chrome", "ram_mb": 1240.5, "processes": 14},
+                        {"name": "llama-server", "ram_mb": 1100.0, "processes": 1},
+                    ],
+                    "top_cpu_apps": [{"name": "chrome", "cpu_seconds": 350.0}],
+                    "findings": ["High RAM pressure (86.4% used, only 1.06 GB free)."],
+                },
+            }
+        return {"success": False}
+
+    monkeypatch.setattr(tool_registry, "execute_tool", fake_exec)
+    svc = AgentService()
+
+    res = svc._try_fast_intent_route("laptop got slow, could you please check the reason?", "jarvis")
+    assert res is not None
+    reply, tools = res
+    assert tools[0]["tool"] == "diagnose_laptop_performance"
+    assert "86.4%" in reply
+    assert "chrome" in reply.lower()
+    assert "1240.5 MB" in reply
+
+
+
 
