@@ -168,6 +168,7 @@ class OllamaService:
         self,
         messages: list[dict],
         image_path: str | None = None,
+        image_paths: list[str] | None = None,
         num_predict: int = 650,
     ) -> dict:
         vision_model = self.get_vision_model()
@@ -177,10 +178,18 @@ class OllamaService:
         if vision_model != text_model:
             self.unload_model(text_model)
 
+        all_paths: list[str] = []
+        if image_path:
+            all_paths.append(image_path)
+        if image_paths:
+            for p in image_paths:
+                if p and p not in all_paths:
+                    all_paths.append(p)
+
         vision_ctx = max(int(settings.OLLAMA_NUM_CTX), int(settings.OLLAMA_VISION_NUM_CTX))
         vision_timeout = max(float(settings.OLLAMA_TIMEOUT_SECONDS), float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
         logger.info(
-            f"Analyzing image with vision model '{vision_model}' "
+            f"Analyzing {max(1, len(all_paths))} image(s) with vision model '{vision_model}' "
             f"(num_ctx={vision_ctx}, keep_alive={settings.OLLAMA_VISION_KEEP_ALIVE}, timeout={vision_timeout}s)."
         )
 
@@ -192,15 +201,16 @@ class OllamaService:
                 "content": msg.get("content", ""),
             }
             if "images" in msg:
-                item["images"] = msg["images"]
+                item["images"] = list(msg["images"])
             formatted_messages.append(item)
 
-        # Attach image to latest user message if provided
-        if image_path and formatted_messages:
+        # Attach image(s) to latest user message if provided
+        if all_paths and formatted_messages:
             if "images" not in formatted_messages[-1]:
                 formatted_messages[-1]["images"] = []
-            if image_path not in formatted_messages[-1]["images"]:
-                formatted_messages[-1]["images"].append(image_path)
+            for p in all_paths:
+                if p not in formatted_messages[-1]["images"]:
+                    formatted_messages[-1]["images"].append(p)
 
         try:
             vision_client = ollama.Client(host=settings.OLLAMA_HOST, timeout=vision_timeout)

@@ -28,15 +28,25 @@ def _is_cloud_space_runtime() -> bool:
     return bool(os.environ.get("SPACE_ID") or os.environ.get("HF_SPACE_HOST"))
 
 
-MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_UPLOAD_IMAGES = 4
+MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
 MAX_VISION_IMAGE_EDGE_PX = 896
+MAX_VISION_MULTI_IMAGE_EDGE_PX = 640
 DEFAULT_IMAGE_PROMPT = (
     "Give a clear, concise brief of what this image shows, and if it contains a question, problem, code, or error, solve it step by step."
 )
+DEFAULT_MULTI_IMAGE_PROMPT = (
+    "Give a clear, concise brief of each shared image, explain how they connect or differ, and solve any questions, problems, code, or errors shown step by step."
+)
 
 
-def _save_and_optimize_uploaded_image(image_base64: str, image_name: str | None = None) -> tuple[str, int, int, str]:
-    """Validates, resizes (<=1024px edge for fast local vision), and saves an uploaded base64 image."""
+def _save_and_optimize_uploaded_image(
+    image_base64: str,
+    image_name: str | None = None,
+    *,
+    max_edge_px: int = MAX_VISION_IMAGE_EDGE_PX,
+) -> tuple[str, int, int, str]:
+    """Validates, resizes (<=max_edge_px for fast local vision), and saves an uploaded base64 image."""
     raw = (image_base64 or "").strip()
     if not raw:
         raise ValueError("Image payload is empty.")
@@ -51,7 +61,7 @@ def _save_and_optimize_uploaded_image(image_base64: str, image_name: str | None 
     if not img_bytes:
         raise ValueError("Image payload is empty.")
     if len(img_bytes) > MAX_UPLOAD_IMAGE_BYTES:
-        raise ValueError("Image is too large (maximum allowed size is 10 MB).")
+        raise ValueError("Image is too large (maximum allowed size is 10 MB per image).")
 
     from PIL import Image, ImageOps
 
@@ -63,8 +73,8 @@ def _save_and_optimize_uploaded_image(image_base64: str, image_name: str | None 
         raise ValueError("Unsupported or corrupted image file. Please share a PNG, JPG, WEBP, GIF, or BMP image.") from exc
 
     width, height = img.size
-    if max(width, height) > MAX_VISION_IMAGE_EDGE_PX:
-        img.thumbnail((MAX_VISION_IMAGE_EDGE_PX, MAX_VISION_IMAGE_EDGE_PX), Image.Resampling.LANCZOS)
+    if max(width, height) > max_edge_px:
+        img.thumbnail((max_edge_px, max_edge_px), Image.Resampling.LANCZOS)
         width, height = img.size
 
     if img.mode not in ("RGB", "L"):
@@ -891,12 +901,25 @@ class AgentService:
         persona: str = "jarvis",
         image_base64: str | None = None,
         image_name: str | None = None,
+        images: list[dict[str, str | None]] | None = None,
     ) -> dict[str, Any]:
         from app.services.memory_service import memory_service
-        has_image = bool((image_base64 or "").strip())
+        incoming_images: list[tuple[str, str | None]] = []
+        if images:
+            for item in images:
+                b64 = (item.get("image_base64") or "").strip() if isinstance(item, dict) else ""
+                if b64:
+                    incoming_images.append((b64, item.get("image_name")))
+        if (image_base64 or "").strip():
+            incoming_images.insert(0, (image_base64 or "", image_name))
+
+        if len(incoming_images) > MAX_UPLOAD_IMAGES:
+            raise ValueError(f"You can attach up to {MAX_UPLOAD_IMAGES} images per message.")
+
+        has_image = bool(incoming_images)
         clean_user_message = (user_message or "").strip()
         if has_image and not clean_user_message:
-            clean_user_message = DEFAULT_IMAGE_PROMPT
+            clean_user_message = DEFAULT_MULTI_IMAGE_PROMPT if len(incoming_images) > 1 else DEFAULT_IMAGE_PROMPT
 
         now = now_ist()
         time_str, period, greeting = self._get_time_context()
@@ -910,15 +933,27 @@ class AgentService:
         system_prompt = base_prompt + time_directive + ("\n" + memory_context if memory_context else "")
         tools_schema = [] if has_image else self._select_relevant_tools_schema(clean_user_message)
 
-        saved_image_info: tuple[str, int, int, str] | None = None
+        saved_images: list[tuple[str, int, int, str]] = []
         if has_image:
-            saved_image_info = _save_and_optimize_uploaded_image(image_base64 or "", image_name=image_name)
+            edge_cap = MAX_VISION_MULTI_IMAGE_EDGE_PX if len(incoming_images) > 1 else MAX_VISION_IMAGE_EDGE_PX
+            for idx, (b64_val, name_val) in enumerate(incoming_images, start=1):
+                default_name = name_val or f"shared_image_{idx}.png"
+                saved_images.append(
+                    _save_and_optimize_uploaded_image(b64_val, image_name=default_name, max_edge_px=edge_cap)
+                )
 
         with SessionLocal() as db:
             conv_service, msg_service = self._get_services(db)
 
             # 1. Manage Conversation
-            conv_title = (f"Image: {saved_image_info[3]}" if saved_image_info and not (user_message or "").strip() else clean_user_message)[:45]
+            if saved_images and not (user_message or "").strip():
+                conv_title = (
+                    f"{len(saved_images)} Images: {saved_images[0][3]}"
+                    if len(saved_images) > 1
+                    else f"Image: {saved_images[0][3]}"
+                )[:45]
+            else:
+                conv_title = clean_user_message[:45]
             if not conversation_id:
                 conv = conv_service.create_conversation(title=conv_title)
                 conversation_id = conv.id
@@ -929,25 +964,32 @@ class AgentService:
                     conversation_id = conv.id
 
             # 2. Record User Message
-            stored_user_content = (
-                f"[Shared image: {saved_image_info[3]}]\n{clean_user_message}"
-                if saved_image_info
-                else clean_user_message
-            )
+            if saved_images:
+                names_csv = ", ".join(item[3] for item in saved_images)
+                label = f"[Shared {len(saved_images)} images: {names_csv}]" if len(saved_images) > 1 else f"[Shared image: {names_csv}]"
+                stored_user_content = f"{label}\n{clean_user_message}"
+            else:
+                stored_user_content = clean_user_message
             msg_service.create_message(
                 conversation_id=conversation_id,
                 role="user",
                 content=stored_user_content,
             )
 
-            # 2b. Direct Shared Image Vision Route (Solve & Brief locally via Ollama Vision Model)
-            if saved_image_info:
-                img_path, img_w, img_h, safe_img_name = saved_image_info
+            # 2b. Direct Shared Image(s) Vision Route (Solve & Brief locally via Ollama Vision Model)
+            if saved_images:
+                img_paths = [item[0] for item in saved_images]
+                img_names = [item[3] for item in saved_images]
+                img_sizes = [f"{item[1]}x{item[2]}" for item in saved_images]
                 executed_tools_log = [
                     {
                         "tool": "vision_analyze_image",
-                        "arguments": {"image": safe_img_name, "size": f"{img_w}x{img_h}"},
-                        "result": f"Prepared {img_w}x{img_h} image for local vision analysis",
+                        "arguments": {
+                            "count": len(saved_images),
+                            "images": img_names,
+                            "sizes": img_sizes,
+                        },
+                        "result": f"Prepared {len(saved_images)} image(s) ({', '.join(img_sizes)}) for local vision analysis",
                     }
                 ]
                 vision_model = settings.OLLAMA_VISION_MODEL
@@ -959,25 +1001,37 @@ class AgentService:
                     if persona.lower() == "companion"
                     else "Respond clearly, accurately, and concisely like J.A.R.V.I.S. (addressing the user as Sir when natural)."
                 )
-                vision_prompt = (
-                    f"{tone_hint}\n"
-                    "Examine the shared image carefully:\n"
-                    "1. **Brief Summary**: Clearly describe what the image shows (key text, diagram, code, error, equation, or scene).\n"
-                    "2. **Solution / Key Takeaways**: If the image contains a question, math/logic problem, code bug, error message, or task, solve it accurately step by step and clearly state the final answer. Otherwise, give the most useful insights or next steps.\n"
-                    "Format equations and steps in clean plain text/Markdown (avoid raw LaTeX delimiters like \\( \\) or \\[ \\]).\n\n"
-                    f"User request: {clean_user_message}"
-                )
+                if len(saved_images) > 1:
+                    image_list_desc = "\n".join(f"- Image {i}: {name}" for i, name in enumerate(img_names, start=1))
+                    vision_prompt = (
+                        f"{tone_hint}\n"
+                        f"You are given {len(saved_images)} shared images in order:\n{image_list_desc}\n\n"
+                        "Examine every image carefully:\n"
+                        "1. **Brief Summary**: Clearly describe each image (Image 1, Image 2, etc.) and note how they relate or differ.\n"
+                        "2. **Solution / Key Takeaways**: If any images contain questions, math/logic problems, code bugs, error messages, or multi-part tasks, solve them accurately step by step and clearly state the final answer(s). Otherwise, give the most useful combined insights.\n"
+                        "Format equations and steps in clean plain text/Markdown (avoid raw LaTeX delimiters like \\( \\) or \\[ \\]).\n\n"
+                        f"User request: {clean_user_message}"
+                    )
+                else:
+                    vision_prompt = (
+                        f"{tone_hint}\n"
+                        "Examine the shared image carefully:\n"
+                        "1. **Brief Summary**: Clearly describe what the image shows (key text, diagram, code, error, equation, or scene).\n"
+                        "2. **Solution / Key Takeaways**: If the image contains a question, math/logic problem, code bug, error message, or task, solve it accurately step by step and clearly state the final answer. Otherwise, give the most useful insights or next steps.\n"
+                        "Format equations and steps in clean plain text/Markdown (avoid raw LaTeX delimiters like \\( \\) or \\[ \\]).\n\n"
+                        f"User request: {clean_user_message}"
+                    )
 
                 try:
                     vision_resp = self.ollama.chat_with_image(
                         messages=[{"role": "user", "content": vision_prompt}],
-                        image_path=img_path,
-                        num_predict=650,
+                        image_paths=img_paths,
+                        num_predict=850 if len(saved_images) > 1 else 650,
                     )
-                    final_content = (vision_resp.get("response") or "").strip() or "I analyzed the image, but the vision model returned an empty response. Please try again with a more specific question."
+                    final_content = (vision_resp.get("response") or "").strip() or "I analyzed the image(s), but the vision model returned an empty response. Please try again with a more specific question."
                     used_model = vision_resp.get("model") or vision_model
                 except Exception as ve:
-                    logger.warning(f"Local vision analysis failed for '{safe_img_name}': {ve}")
+                    logger.warning(f"Local vision analysis failed for {img_names}: {ve}")
                     final_content = _format_ollama_error_reply(vision_model, ve)
                     used_model = vision_model
 

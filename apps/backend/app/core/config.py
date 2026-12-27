@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     OLLAMA_TEXT_MODEL: str = "qwen2.5:3b"
     OLLAMA_VISION_MODEL: str = "qwen2.5vl:3b"
     OLLAMA_NUM_CTX: int = 2048
-    OLLAMA_VISION_NUM_CTX: int = 3072
+    OLLAMA_VISION_NUM_CTX: int = 4096
     OLLAMA_TIMEOUT_SECONDS: float = 120.0
     OLLAMA_VISION_TIMEOUT_SECONDS: float = 240.0
     OLLAMA_TEXT_KEEP_ALIVE: str = "10m"

@@ -314,9 +314,11 @@ def test_visual_hud_ui_endpoint_serves_html_without_secrets():
     assert "Open Folder" in resp.text
     assert "New Chat" in resp.text
     assert "imageFileInput" in resp.text
+    assert 'accept="image/*" multiple' in resp.text
     assert "attachImgBtn" in resp.text
     assert "imgSolvePill" in resp.text
     assert "imgBriefPill" in resp.text
+    assert "imgComparePill" in resp.text
     assert "hf_" not in resp.text
 
 
@@ -445,9 +447,10 @@ def test_agent_chat_shared_image_resize_solve_and_brief(monkeypatch):
 
     captured: dict = {}
 
-    def fake_chat_with_image(messages, image_path=None, num_predict=650):
+    def fake_chat_with_image(messages, image_path=None, image_paths=None, num_predict=650):
         captured["messages"] = messages
         captured["image_path"] = image_path
+        captured["image_paths"] = image_paths
         captured["num_predict"] = num_predict
         return {
             "model": "qwen2.5vl:3b",
@@ -460,7 +463,7 @@ def test_agent_chat_shared_image_resize_solve_and_brief(monkeypatch):
     app = create_app(enable_lifespan=False, enforce_auth=False)
     client = TestClient(app)
 
-    # Empty message + valid image should automatically use default solve+brief prompt
+    # Empty message + valid single image should automatically use default solve+brief prompt
     resp = client.post(
         "/api/v1/agent/chat",
         json={"message": "", "image_base64": data_url, "image_name": "math_problem.png", "persona": "jarvis"},
@@ -470,11 +473,48 @@ def test_agent_chat_shared_image_resize_solve_and_brief(monkeypatch):
     assert body["model"] == "qwen2.5vl:3b"
     assert "x = 5" in body["response"]
     assert body["tools_executed"][0]["tool"] == "vision_analyze_image"
-    saved_path = Path(captured["image_path"])
+    assert len(captured["image_paths"]) == 1
+    saved_path = Path(captured["image_paths"][0])
     assert saved_path.exists()
     with Image.open(saved_path) as saved_img:
-        assert max(saved_img.size) <= 1024
+        assert max(saved_img.size) <= 896
     saved_path.unlink(missing_ok=True)
+
+    # Multi-image payload (2 images) passes both resized <= 640px images together
+    img2 = Image.new("RGB", (1280, 720), color=(96, 48, 24))
+    buf2 = io.BytesIO()
+    img2.save(buf2, format="PNG")
+    data_url2 = "data:image/png;base64," + base64.b64encode(buf2.getvalue()).decode("ascii")
+
+    multi_resp = client.post(
+        "/api/v1/agent/chat",
+        json={
+            "message": "",
+            "images": [
+                {"image_base64": data_url, "image_name": "page1.png"},
+                {"image_base64": data_url2, "image_name": "page2.png"},
+            ],
+            "persona": "jarvis",
+        },
+    )
+    assert multi_resp.status_code == 200
+    multi_body = multi_resp.json()
+    assert multi_body["tools_executed"][0]["arguments"]["count"] == 2
+    assert multi_body["tools_executed"][0]["arguments"]["images"] == ["page1.png", "page2.png"]
+    assert len(captured["image_paths"]) == 2
+    for p_str in captured["image_paths"]:
+        p = Path(p_str)
+        assert p.exists()
+        with Image.open(p) as im:
+            assert max(im.size) <= 640
+        p.unlink(missing_ok=True)
+
+    # Reject > 4 images cleanly with HTTP 400
+    too_many = client.post(
+        "/api/v1/agent/chat",
+        json={"message": "compare", "images": [{"image_base64": data_url, "image_name": f"i{i}.png"} for i in range(5)]},
+    )
+    assert too_many.status_code == 400
 
     # Reject invalid base64 image cleanly with HTTP 400
     bad_resp = client.post(

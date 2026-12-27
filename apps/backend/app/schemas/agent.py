@@ -3,12 +3,21 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class AgentChatImageItem(BaseModel):
+    image_base64: str = Field(..., description="Base64-encoded image or data URL.")
+    image_name: str | None = Field(None, description="Optional filename of the uploaded image.")
+
+
 class AgentChatRequest(BaseModel):
-    message: str = Field("", description="User message or instruction to the agent (optional when an image is attached).")
+    message: str = Field("", description="User message or instruction to the agent (optional when image(s) are attached).")
     conversation_id: str | None = Field(None, description="Optional conversation ID for history tracking.")
     persona: str = Field("jarvis", description="Persona mode: 'jarvis' or 'companion'.")
-    image_base64: str | None = Field(None, description="Optional base64-encoded image or data URL to analyze or solve locally.")
-    image_name: str | None = Field(None, description="Optional filename of the uploaded image.")
+    image_base64: str | None = Field(None, description="Optional single base64-encoded image or data URL (legacy/shortcut).")
+    image_name: str | None = Field(None, description="Optional filename of the single uploaded image.")
+    images: list[AgentChatImageItem] | None = Field(
+        None,
+        description="Optional list of up to 4 base64-encoded images to analyze, compare, or solve locally.",
+    )
 
 
 class ToolExecutionItem(BaseModel):

@@ -15,18 +15,25 @@ router = APIRouter(prefix="/agent", tags=["Agent"])
 @router.post("/chat", response_model=AgentChatResponse)
 def agent_chat(request: AgentChatRequest):
     """
-    Execute a natural language prompt (and optional shared image) through the Rudra AI Agent.
+    Execute a natural language prompt (and optional shared image(s)) through the Rudra AI Agent.
     The agent autonomously reasons, calls OS/system tools, or runs local vision analysis.
     """
-    if not (request.message or "").strip() and not (request.image_base64 or "").strip():
-        raise HTTPException(status_code=400, detail="Please enter a message or attach an image.")
+    has_images = bool((request.image_base64 or "").strip()) or bool(request.images)
+    if not (request.message or "").strip() and not has_images:
+        raise HTTPException(status_code=400, detail="Please enter a message or attach at least one image.")
     try:
+        images_payload = (
+            [{"image_base64": item.image_base64, "image_name": item.image_name} for item in request.images]
+            if request.images
+            else None
+        )
         result = agent_service.run_agent(
             user_message=request.message,
             conversation_id=request.conversation_id,
             persona=request.persona,
             image_base64=request.image_base64,
             image_name=request.image_name,
+            images=images_payload,
         )
         return result
     except ValueError as ve:

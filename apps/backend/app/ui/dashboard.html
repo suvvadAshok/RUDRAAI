@@ -360,34 +360,57 @@
     }
     .image-preview-bar {
       display: none;
-      align-items: center;
-      gap: 12px;
+      flex-direction: column;
+      gap: 8px;
       padding: 10px 24px 0;
     }
     .image-preview-bar.open { display: flex; }
-    .image-preview-thumb {
-      width: 54px;
-      height: 54px;
-      object-fit: cover;
+    .image-thumbs-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .image-thumb-card {
+      position: relative;
+      width: 60px;
+      height: 60px;
       border-radius: 10px;
+      overflow: hidden;
       border: 1px solid rgba(56, 189, 248, 0.45);
       background: #020617;
       flex-shrink: 0;
     }
-    .image-preview-meta {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
+    .image-thumb-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
     }
-    .image-preview-name {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--text);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    .image-thumb-del {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(15, 23, 42, 0.88);
+      color: var(--rose);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      line-height: 1;
+    }
+    .image-thumb-del:hover { background: rgba(251, 113, 133, 0.9); color: #fff; }
+    .image-preview-footer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
     }
     .image-preview-actions {
       display: flex;
@@ -413,8 +436,8 @@
       border: 1px solid rgba(251, 113, 133, 0.4);
       color: var(--rose);
       border-radius: 9px;
-      padding: 6px 10px;
-      font-size: 12px;
+      padding: 4px 10px;
+      font-size: 11.5px;
       font-weight: 700;
       cursor: pointer;
       flex-shrink: 0;
@@ -427,6 +450,7 @@
       align-items: center;
     }
     .attach-btn {
+      position: relative;
       width: 44px;
       height: 44px;
       border-radius: 13px;
@@ -440,6 +464,23 @@
       flex-shrink: 0;
       transition: all 0.14s ease;
     }
+    .attach-badge {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--cyan);
+      color: #03131f;
+      font-size: 10px;
+      font-weight: 800;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .attach-badge.open { display: flex; }
     .attach-btn:hover, .attach-btn.has-image {
       border-color: var(--cyan);
       background: rgba(56, 189, 248, 0.16);
@@ -450,16 +491,22 @@
       outline-offset: -10px;
       background: rgba(56, 189, 248, 0.06);
     }
+    .msg-images-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
     .msg-image {
       display: block;
-      max-width: 280px;
-      max-height: 220px;
+      max-width: 220px;
+      max-height: 180px;
       width: auto;
       height: auto;
       border-radius: 10px;
-      margin-bottom: 8px;
       border: 1px solid rgba(255, 255, 255, 0.2);
       cursor: zoom-in;
+      object-fit: cover;
     }
     .lightbox-backdrop {
       position: fixed;
@@ -829,21 +876,22 @@
 
     <div class="composer-wrap" id="composerWrap">
       <div class="image-preview-bar" id="imagePreviewBar">
-        <img id="imagePreviewThumb" class="image-preview-thumb" alt="Attached preview" />
-        <div class="image-preview-meta">
-          <div class="image-preview-name" id="imagePreviewName">image.png</div>
+        <div class="image-thumbs-strip" id="imageThumbsStrip"></div>
+        <div class="image-preview-footer">
           <div class="image-preview-actions">
+            <span id="imageCountLabel" style="font-size:11.5px;font-weight:700;color:var(--text);">0/4 images</span>
             <button type="button" class="img-quick-pill" id="imgSolvePill">🧠 Solve Step-by-Step</button>
             <button type="button" class="img-quick-pill" id="imgBriefPill">📝 Brief Summary</button>
+            <button type="button" class="img-quick-pill" id="imgComparePill" style="display:none;">🔍 Compare Images</button>
             <span style="font-size:11px;color:var(--muted);">100% local vision (qwen2.5vl)</span>
           </div>
+          <button type="button" class="img-remove-btn" id="removeImgBtn" title="Clear all attached images">Clear All</button>
         </div>
-        <button type="button" class="img-remove-btn" id="removeImgBtn" title="Remove attached image">✕</button>
       </div>
       <form class="composer" id="chatForm">
-        <input type="file" id="imageFileInput" accept="image/*" hidden />
-        <button type="button" class="attach-btn" id="attachImgBtn" title="Share image to solve or brief (or paste Ctrl+V / drag & drop)">🖼️</button>
-        <input type="text" id="cmdInput" placeholder="Ask RUDRA anything, paste/attach an image to solve, or control your laptop..." autocomplete="off" />
+        <input type="file" id="imageFileInput" accept="image/*" multiple hidden />
+        <button type="button" class="attach-btn" id="attachImgBtn" title="Share up to 4 images to solve, brief, or compare (or paste Ctrl+V / drag & drop)">🖼️<span class="attach-badge" id="attachBadge">0</span></button>
+        <input type="text" id="cmdInput" placeholder="Ask RUDRA anything, attach/paste up to 4 images to solve or brief, or control your laptop..." autocomplete="off" />
         <button class="send-btn" type="submit" id="sendBtn">Send</button>
       </form>
     </div>
@@ -874,8 +922,8 @@
     let recognition = null;
     let isListening = false;
     let pendingSensitiveCmd = null;
-    let pendingImageDataUrl = null;
-    let pendingImageName = null;
+    const MAX_ATTACH_IMAGES = 4;
+    let pendingImages = [];
 
     const $ = (id) => document.getElementById(id);
     const chatFeed = $("chatFeed");
@@ -917,16 +965,23 @@
     function appendMessage(role, text, meta = {}) {
       const el = document.createElement("div");
       el.className = "msg " + role;
-      if (meta.imageUrl) {
-        const img = document.createElement("img");
-        img.className = "msg-image";
-        img.src = meta.imageUrl;
-        img.alt = meta.imageName || "Shared image";
-        img.addEventListener("click", () => {
-          $("imgLightboxSrc").src = meta.imageUrl;
-          $("imgLightbox").classList.add("open");
+      const msgImages = meta.images || (meta.imageUrl ? [{ dataUrl: meta.imageUrl, name: meta.imageName || "Shared image" }] : []);
+      if (msgImages.length) {
+        const grid = document.createElement("div");
+        grid.className = "msg-images-grid";
+        msgImages.forEach((item) => {
+          const img = document.createElement("img");
+          img.className = "msg-image";
+          img.src = item.dataUrl;
+          img.alt = item.name || "Shared image";
+          img.title = item.name || "Click to zoom";
+          img.addEventListener("click", () => {
+            $("imgLightboxSrc").src = item.dataUrl;
+            $("imgLightbox").classList.add("open");
+          });
+          grid.appendChild(img);
         });
-        el.appendChild(img);
+        el.appendChild(grid);
       }
       const contentDiv = document.createElement("div");
       contentDiv.innerHTML = renderMarkdown(text);
@@ -951,35 +1006,87 @@
       chatFeed.scrollTop = chatFeed.scrollHeight;
     }
 
-    function clearPendingImage() {
-      pendingImageDataUrl = null;
-      pendingImageName = null;
-      $("imageFileInput").value = "";
-      $("imagePreviewBar").classList.remove("open");
-      $("attachImgBtn").classList.remove("has-image");
+    function renderPendingImages() {
+      const strip = $("imageThumbsStrip");
+      strip.innerHTML = "";
+      const count = pendingImages.length;
+      if (!count) {
+        $("imagePreviewBar").classList.remove("open");
+        $("attachImgBtn").classList.remove("has-image");
+        $("attachBadge").classList.remove("open");
+        $("attachBadge").textContent = "0";
+        return;
+      }
+      pendingImages.forEach((item, idx) => {
+        const card = document.createElement("div");
+        card.className = "image-thumb-card";
+        card.title = `${item.name} (${item.kb} KB)`;
+        const img = document.createElement("img");
+        img.src = item.dataUrl;
+        img.alt = item.name;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "image-thumb-del";
+        del.textContent = "×";
+        del.title = "Remove " + item.name;
+        del.addEventListener("click", () => {
+          pendingImages.splice(idx, 1);
+          renderPendingImages();
+        });
+        card.appendChild(img);
+        card.appendChild(del);
+        strip.appendChild(card);
+      });
+      $("imageCountLabel").textContent = `${count}/${MAX_ATTACH_IMAGES} image${count > 1 ? "s" : ""}`;
+      $("imgBriefPill").textContent = count > 1 ? "📝 Brief All" : "📝 Brief Summary";
+      $("imgComparePill").style.display = count > 1 ? "inline-block" : "none";
+      $("attachBadge").textContent = String(count);
+      $("attachBadge").classList.add("open");
+      $("attachImgBtn").classList.add("has-image");
+      $("imagePreviewBar").classList.add("open");
     }
 
-    function attachImageFile(file) {
-      if (!file || !file.type || !file.type.startsWith("image/")) {
-        appendMessage("assistant", "⚠️ Please choose a valid image file (PNG, JPG, WEBP, GIF, or BMP).");
-        return;
+    function clearPendingImages() {
+      pendingImages = [];
+      $("imageFileInput").value = "";
+      renderPendingImages();
+    }
+
+    function attachImageFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      let skippedLimit = false;
+      files.forEach((file) => {
+        if (!file || !file.type || !file.type.startsWith("image/")) {
+          appendMessage("assistant", `⚠️ Skipped "${file ? file.name : 'file'}" — please share valid image files (PNG, JPG, WEBP, GIF, BMP).`);
+          return;
+        }
+        if (file.size > 10 * 1024 * 1024) {
+          appendMessage("assistant", `⚠️ Skipped "${file.name}" — each image must be under 10 MB.`);
+          return;
+        }
+        if (pendingImages.length >= MAX_ATTACH_IMAGES) {
+          skippedLimit = true;
+          return;
+        }
+        const placeholder = {
+          dataUrl: "",
+          name: file.name || `pasted_image_${pendingImages.length + 1}.png`,
+          kb: Math.max(1, Math.round(file.size / 1024)),
+        };
+        pendingImages.push(placeholder);
+        const reader = new FileReader();
+        reader.onload = () => {
+          placeholder.dataUrl = reader.result;
+          renderPendingImages();
+          cmdInput.focus();
+        };
+        reader.readAsDataURL(file);
+      });
+      if (skippedLimit) {
+        appendMessage("assistant", `ℹ️ You can attach up to **${MAX_ATTACH_IMAGES} images** per message.`);
       }
-      if (file.size > 10 * 1024 * 1024) {
-        appendMessage("assistant", "⚠️ That image is larger than 10 MB. Please share a smaller image.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        pendingImageDataUrl = reader.result;
-        pendingImageName = file.name || "pasted_image.png";
-        $("imagePreviewThumb").src = pendingImageDataUrl;
-        const kb = Math.max(1, Math.round(file.size / 1024));
-        $("imagePreviewName").textContent = `${pendingImageName} (${kb} KB)`;
-        $("imagePreviewBar").classList.add("open");
-        $("attachImgBtn").classList.add("has-image");
-        cmdInput.focus();
-      };
-      reader.readAsDataURL(file);
+      $("imageFileInput").value = "";
     }
 
     function speakText(text) {
@@ -999,32 +1106,38 @@
 
     async function executeCommand(text, confirmed = false) {
       const clean = (text || "").trim();
-      const attachedImage = pendingImageDataUrl;
-      const attachedName = pendingImageName;
-      if (!clean && !attachedImage) return;
+      const attachedImages = pendingImages.filter((item) => item.dataUrl);
+      const hasImages = attachedImages.length > 0;
+      if (!clean && !hasImages) return;
 
-      if (!attachedImage && !confirmed && isSensitiveCommand(clean)) {
+      if (!hasImages && !confirmed && isSensitiveCommand(clean)) {
         pendingSensitiveCmd = clean;
         $("confirmBody").textContent = `RUDRA is about to run sensitive R2 action: "${clean}". Approve to execute on your laptop?`;
         $("confirmModal").classList.add("open");
         return;
       }
 
-      const displayPrompt = clean || "Solve this image & give me a clear brief.";
-      appendMessage("user", displayPrompt, attachedImage ? { imageUrl: attachedImage, imageName: attachedName } : {});
+      const displayPrompt = clean || (
+        attachedImages.length > 1
+          ? `Brief & solve these ${attachedImages.length} images.`
+          : "Solve this image & give me a clear brief."
+      );
+      appendMessage("user", displayPrompt, hasImages ? { images: attachedImages } : {});
       cmdInput.value = "";
-      if (attachedImage) clearPendingImage();
+      if (hasImages) clearPendingImages();
       $("sendBtn").disabled = true;
       voiceOrb.classList.add("thinking");
-      orbLabel.textContent = attachedImage ? "Analyzing Image..." : "Processing...";
-      if (attachedImage) orbSub.textContent = "Running local vision model (qwen2.5vl) — cold load may take 1–2 min on 8 GB RAM";
+      orbLabel.textContent = hasImages ? `Analyzing ${attachedImages.length} Image${attachedImages.length > 1 ? "s" : ""}...` : "Processing...";
+      if (hasImages) orbSub.textContent = "Running local vision model (qwen2.5vl) — cold load may take 1–2 min on 8 GB RAM";
       const t0 = performance.now();
 
       try {
         const payload = { message: clean, conversation_id: conversationId, persona };
-        if (attachedImage) {
-          payload.image_base64 = attachedImage;
-          payload.image_name = attachedName;
+        if (hasImages) {
+          payload.images = attachedImages.map((item) => ({
+            image_base64: item.dataUrl,
+            image_name: item.name,
+          }));
         }
         const res = await fetch("/api/v1/agent/chat", {
           method: "POST",
@@ -1054,7 +1167,7 @@
         $("sendBtn").disabled = false;
         voiceOrb.classList.remove("thinking");
         orbLabel.textContent = "Tap Orb to Speak";
-        if (attachedImage) orbSub.textContent = "Press Esc anytime to take back mouse/keyboard";
+        if (hasImages) orbSub.textContent = "Press Esc anytime to take back mouse/keyboard";
       }
     }
 
@@ -1182,28 +1295,41 @@
     $("chatForm").addEventListener("submit", (e) => { e.preventDefault(); executeCommand(cmdInput.value); });
     $("attachImgBtn").addEventListener("click", () => $("imageFileInput").click());
     $("imageFileInput").addEventListener("change", (e) => {
-      const f = e.target.files && e.target.files[0];
-      if (f) attachImageFile(f);
+      if (e.target.files && e.target.files.length) attachImageFiles(e.target.files);
     });
-    $("removeImgBtn").addEventListener("click", clearPendingImage);
+    $("removeImgBtn").addEventListener("click", clearPendingImages);
     $("imgSolvePill").addEventListener("click", () => {
-      executeCommand("Solve the problem shown in this image step by step, explain the reasoning, and give the final answer clearly.");
+      const plural = pendingImages.length > 1;
+      executeCommand(
+        plural
+          ? "Solve the problems shown across these images step by step, explain the reasoning, and clearly list the final answers."
+          : "Solve the problem shown in this image step by step, explain the reasoning, and give the final answer clearly."
+      );
     });
     $("imgBriefPill").addEventListener("click", () => {
-      executeCommand("Give me a clear, concise brief of everything shown in this image and its key points.");
+      const plural = pendingImages.length > 1;
+      executeCommand(
+        plural
+          ? "Give me a clear, concise brief of each shared image and highlight the key points."
+          : "Give me a clear, concise brief of everything shown in this image and its key points."
+      );
+    });
+    $("imgComparePill").addEventListener("click", () => {
+      executeCommand("Compare these shared images side by side: briefly summarize each, highlight key differences/similarities, and conclude what matters most.");
     });
     $("imgLightbox").addEventListener("click", () => $("imgLightbox").classList.remove("open"));
     document.addEventListener("paste", (e) => {
       const items = (e.clipboardData && e.clipboardData.items) || [];
+      const pasted = [];
       for (const item of items) {
         if (item.type && item.type.startsWith("image/")) {
           const blob = item.getAsFile();
-          if (blob) {
-            e.preventDefault();
-            attachImageFile(blob);
-            break;
-          }
+          if (blob) pasted.push(blob);
         }
+      }
+      if (pasted.length) {
+        e.preventDefault();
+        attachImageFiles(pasted);
       }
     });
     ["dragenter", "dragover"].forEach((evt) => {
@@ -1213,13 +1339,14 @@
       chatFeed.addEventListener(evt, (e) => { e.preventDefault(); chatFeed.classList.remove("drag-over"); });
     });
     chatFeed.addEventListener("drop", (e) => {
-      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) attachImageFile(f);
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        attachImageFiles(e.dataTransfer.files);
+      }
     });
     $("newChatBtn").addEventListener("click", () => {
       conversationId = null;
       sessionStorage.removeItem(CONV_KEY);
-      clearPendingImage();
+      clearPendingImages();
       chatFeed.innerHTML = "";
       appendMessage("assistant", "✨ **New conversation started.** Previous chat context has been cleared — what would you like to do next?");
       cmdInput.focus();
