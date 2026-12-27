@@ -313,6 +313,10 @@ def test_visual_hud_ui_endpoint_serves_html_without_secrets():
     assert "Launch Application" in resp.text
     assert "Open Folder" in resp.text
     assert "New Chat" in resp.text
+    assert "imageFileInput" in resp.text
+    assert "attachImgBtn" in resp.text
+    assert "imgSolvePill" in resp.text
+    assert "imgBriefPill" in resp.text
     assert "hf_" not in resp.text
 
 
@@ -420,6 +424,69 @@ def test_slow_laptop_query_routes_to_performance_diagnostics(monkeypatch):
     assert "86.4%" in reply
     assert "chrome" in reply.lower()
     assert "1240.5 MB" in reply
+
+
+def test_agent_chat_shared_image_resize_solve_and_brief(monkeypatch):
+    import base64
+    import io
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+    from PIL import Image
+
+    from app.factory import create_app
+    from app.services.ollama_service import ollama_service
+
+    # Build a large 1600x900 PNG to verify auto-downscaling <= 1024px for fast local vision
+    img = Image.new("RGB", (1600, 900), color=(24, 48, 96))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    captured: dict = {}
+
+    def fake_chat_with_image(messages, image_path=None, num_predict=650):
+        captured["messages"] = messages
+        captured["image_path"] = image_path
+        captured["num_predict"] = num_predict
+        return {
+            "model": "qwen2.5vl:3b",
+            "response": "**Brief Summary:** A test equation image.\n**Solution:** x = 5.",
+        }
+
+    monkeypatch.setattr(ollama_service, "get_vision_model", lambda: "qwen2.5vl:3b")
+    monkeypatch.setattr(ollama_service, "chat_with_image", fake_chat_with_image)
+
+    app = create_app(enable_lifespan=False, enforce_auth=False)
+    client = TestClient(app)
+
+    # Empty message + valid image should automatically use default solve+brief prompt
+    resp = client.post(
+        "/api/v1/agent/chat",
+        json={"message": "", "image_base64": data_url, "image_name": "math_problem.png", "persona": "jarvis"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["model"] == "qwen2.5vl:3b"
+    assert "x = 5" in body["response"]
+    assert body["tools_executed"][0]["tool"] == "vision_analyze_image"
+    saved_path = Path(captured["image_path"])
+    assert saved_path.exists()
+    with Image.open(saved_path) as saved_img:
+        assert max(saved_img.size) <= 1024
+    saved_path.unlink(missing_ok=True)
+
+    # Reject invalid base64 image cleanly with HTTP 400
+    bad_resp = client.post(
+        "/api/v1/agent/chat",
+        json={"message": "solve this", "image_base64": "not-valid-base64!!!"},
+    )
+    assert bad_resp.status_code == 400
+
+    # Reject completely empty request (no text and no image) with HTTP 400
+    empty_resp = client.post("/api/v1/agent/chat", json={"message": "   "})
+    assert empty_resp.status_code == 400
+
 
 
 

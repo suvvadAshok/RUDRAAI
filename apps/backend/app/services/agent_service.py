@@ -1,9 +1,13 @@
+import base64
+import contextlib
+import io
 import json
 import os
 import re
+import uuid
 from typing import Any
 
-from app.core.config import settings
+from app.core.config import BACKEND_DIR, settings
 from app.core.logger import logger
 from app.core.timezone import now_ist
 from app.db.repositories import ConversationRepository, MessageRepository
@@ -22,6 +26,63 @@ def _result_dict(res: dict[str, Any]) -> dict[str, Any]:
 def _is_cloud_space_runtime() -> bool:
     """Returns True only when running inside a Hugging Face Space container."""
     return bool(os.environ.get("SPACE_ID") or os.environ.get("HF_SPACE_HOST"))
+
+
+MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_VISION_IMAGE_EDGE_PX = 896
+DEFAULT_IMAGE_PROMPT = (
+    "Give a clear, concise brief of what this image shows, and if it contains a question, problem, code, or error, solve it step by step."
+)
+
+
+def _save_and_optimize_uploaded_image(image_base64: str, image_name: str | None = None) -> tuple[str, int, int, str]:
+    """Validates, resizes (<=1024px edge for fast local vision), and saves an uploaded base64 image."""
+    raw = (image_base64 or "").strip()
+    if not raw:
+        raise ValueError("Image payload is empty.")
+    if "," in raw and raw.lower().startswith("data:image/"):
+        raw = raw.split(",", 1)[1].strip()
+
+    try:
+        img_bytes = base64.b64decode(raw, validate=True)
+    except Exception as exc:
+        raise ValueError("Invalid base64 image data.") from exc
+
+    if not img_bytes:
+        raise ValueError("Image payload is empty.")
+    if len(img_bytes) > MAX_UPLOAD_IMAGE_BYTES:
+        raise ValueError("Image is too large (maximum allowed size is 10 MB).")
+
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(io.BytesIO(img_bytes)) as opened:
+            img = ImageOps.exif_transpose(opened)
+            img.load()
+    except Exception as exc:
+        raise ValueError("Unsupported or corrupted image file. Please share a PNG, JPG, WEBP, GIF, or BMP image.") from exc
+
+    width, height = img.size
+    if max(width, height) > MAX_VISION_IMAGE_EDGE_PX:
+        img.thumbnail((MAX_VISION_IMAGE_EDGE_PX, MAX_VISION_IMAGE_EDGE_PX), Image.Resampling.LANCZOS)
+        width, height = img.size
+
+    if img.mode not in ("RGB", "L"):
+        background = Image.new("RGB", img.size, (255, 255, 255))
+        converted = img.convert("RGBA") if img.mode in ("RGBA", "LA", "P") else img.convert("RGB")
+        if converted.mode == "RGBA":
+            background.paste(converted, mask=converted.split()[3])
+            img = background
+        else:
+            img = converted
+
+    uploads_dir = BACKEND_DIR / "data" / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    out_path = uploads_dir / f"chat_{uuid.uuid4().hex[:12]}.png"
+    img.save(out_path, format="PNG", optimize=True)
+
+    safe_name = re.sub(r"[^A-Za-z0-9._\- ]+", "_", (image_name or "shared_image.png").strip())[:60] or "shared_image.png"
+    return str(out_path), width, height, safe_name
 
 
 def _format_ollama_error_reply(active_model: str, err: Exception) -> str:
@@ -828,8 +889,15 @@ class AgentService:
         user_message: str,
         conversation_id: str | None = None,
         persona: str = "jarvis",
+        image_base64: str | None = None,
+        image_name: str | None = None,
     ) -> dict[str, Any]:
         from app.services.memory_service import memory_service
+        has_image = bool((image_base64 or "").strip())
+        clean_user_message = (user_message or "").strip()
+        if has_image and not clean_user_message:
+            clean_user_message = DEFAULT_IMAGE_PROMPT
+
         now = now_ist()
         time_str, period, greeting = self._get_time_context()
         date_str = now.strftime("%A, %B %d, %Y")
@@ -840,27 +908,90 @@ class AgentService:
         base_prompt = COMPANION_SYSTEM_PROMPT if persona.lower() == "companion" else JARVIS_SYSTEM_PROMPT
         memory_context = memory_service.get_context_injection_string()
         system_prompt = base_prompt + time_directive + ("\n" + memory_context if memory_context else "")
-        tools_schema = self._select_relevant_tools_schema(user_message)
+        tools_schema = [] if has_image else self._select_relevant_tools_schema(clean_user_message)
+
+        saved_image_info: tuple[str, int, int, str] | None = None
+        if has_image:
+            saved_image_info = _save_and_optimize_uploaded_image(image_base64 or "", image_name=image_name)
 
         with SessionLocal() as db:
             conv_service, msg_service = self._get_services(db)
 
             # 1. Manage Conversation
+            conv_title = (f"Image: {saved_image_info[3]}" if saved_image_info and not (user_message or "").strip() else clean_user_message)[:45]
             if not conversation_id:
-                conv = conv_service.create_conversation(title=user_message[:45])
+                conv = conv_service.create_conversation(title=conv_title)
                 conversation_id = conv.id
             else:
                 conv = conv_service.get_conversation(conversation_id)
                 if not conv:
-                    conv = conv_service.create_conversation(title=user_message[:45])
+                    conv = conv_service.create_conversation(title=conv_title)
                     conversation_id = conv.id
 
             # 2. Record User Message
+            stored_user_content = (
+                f"[Shared image: {saved_image_info[3]}]\n{clean_user_message}"
+                if saved_image_info
+                else clean_user_message
+            )
             msg_service.create_message(
                 conversation_id=conversation_id,
                 role="user",
-                content=user_message,
+                content=stored_user_content,
             )
+
+            # 2b. Direct Shared Image Vision Route (Solve & Brief locally via Ollama Vision Model)
+            if saved_image_info:
+                img_path, img_w, img_h, safe_img_name = saved_image_info
+                executed_tools_log = [
+                    {
+                        "tool": "vision_analyze_image",
+                        "arguments": {"image": safe_img_name, "size": f"{img_w}x{img_h}"},
+                        "result": f"Prepared {img_w}x{img_h} image for local vision analysis",
+                    }
+                ]
+                vision_model = settings.OLLAMA_VISION_MODEL
+                with contextlib.suppress(Exception):
+                    vision_model = self.ollama.get_vision_model()
+
+                tone_hint = (
+                    "Respond warmly and clearly like a supportive personal companion."
+                    if persona.lower() == "companion"
+                    else "Respond clearly, accurately, and concisely like J.A.R.V.I.S. (addressing the user as Sir when natural)."
+                )
+                vision_prompt = (
+                    f"{tone_hint}\n"
+                    "Examine the shared image carefully:\n"
+                    "1. **Brief Summary**: Clearly describe what the image shows (key text, diagram, code, error, equation, or scene).\n"
+                    "2. **Solution / Key Takeaways**: If the image contains a question, math/logic problem, code bug, error message, or task, solve it accurately step by step and clearly state the final answer. Otherwise, give the most useful insights or next steps.\n"
+                    "Format equations and steps in clean plain text/Markdown (avoid raw LaTeX delimiters like \\( \\) or \\[ \\]).\n\n"
+                    f"User request: {clean_user_message}"
+                )
+
+                try:
+                    vision_resp = self.ollama.chat_with_image(
+                        messages=[{"role": "user", "content": vision_prompt}],
+                        image_path=img_path,
+                        num_predict=650,
+                    )
+                    final_content = (vision_resp.get("response") or "").strip() or "I analyzed the image, but the vision model returned an empty response. Please try again with a more specific question."
+                    used_model = vision_resp.get("model") or vision_model
+                except Exception as ve:
+                    logger.warning(f"Local vision analysis failed for '{safe_img_name}': {ve}")
+                    final_content = _format_ollama_error_reply(vision_model, ve)
+                    used_model = vision_model
+
+                msg_service.create_message(
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    content=final_content,
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "response": final_content,
+                    "tools_executed": executed_tools_log,
+                    "model": used_model,
+                }
 
             # 3. Build Conversation History Context (compact older turns so small local models never overflow context or echo)
             history_messages = msg_service.get_conversation_messages(conversation_id)
@@ -878,7 +1009,7 @@ class AgentService:
             executed_tools_log = []
 
             # 4. Check for Fast Deterministic Intent Route (News, Stocks, Alarms, Ideas, Learning, Night Shift)
-            fast_route = self._try_fast_intent_route(user_message, persona)
+            fast_route = self._try_fast_intent_route(clean_user_message, persona)
             if fast_route:
                 final_content, executed_tools_log = fast_route
                 msg_service.create_message(

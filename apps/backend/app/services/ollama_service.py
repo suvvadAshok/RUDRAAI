@@ -168,6 +168,7 @@ class OllamaService:
         self,
         messages: list[dict],
         image_path: str | None = None,
+        num_predict: int = 650,
     ) -> dict:
         vision_model = self.get_vision_model()
         text_model = self.get_active_model()
@@ -176,7 +177,12 @@ class OllamaService:
         if vision_model != text_model:
             self.unload_model(text_model)
 
-        logger.info(f"Analyzing image with vision model '{vision_model}' (num_ctx={settings.OLLAMA_NUM_CTX}, keep_alive={settings.OLLAMA_VISION_KEEP_ALIVE}).")
+        vision_ctx = max(int(settings.OLLAMA_NUM_CTX), int(settings.OLLAMA_VISION_NUM_CTX))
+        vision_timeout = max(float(settings.OLLAMA_TIMEOUT_SECONDS), float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
+        logger.info(
+            f"Analyzing image with vision model '{vision_model}' "
+            f"(num_ctx={vision_ctx}, keep_alive={settings.OLLAMA_VISION_KEEP_ALIVE}, timeout={vision_timeout}s)."
+        )
 
         # Format messages for vision model
         formatted_messages = []
@@ -197,12 +203,13 @@ class OllamaService:
                 formatted_messages[-1]["images"].append(image_path)
 
         try:
-            response = self.client.chat(
+            vision_client = ollama.Client(host=settings.OLLAMA_HOST, timeout=vision_timeout)
+            response = vision_client.chat(
                 model=vision_model,
                 messages=formatted_messages,
                 options={
-                    "num_ctx": settings.OLLAMA_NUM_CTX,
-                    "num_predict": 400,
+                    "num_ctx": vision_ctx,
+                    "num_predict": num_predict,
                 },
                 keep_alive=settings.OLLAMA_VISION_KEEP_ALIVE,
             )
@@ -214,7 +221,7 @@ class OllamaService:
 
         except Exception as e:
             logger.exception("Failed to generate vision response from Ollama.")
-            raise OllamaConnectionError() from e
+            raise OllamaConnectionError(str(e)) from e
 
 
 ollama_service = OllamaService()

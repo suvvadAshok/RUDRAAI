@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException
+
 from app.schemas.agent import (
     AgentChatRequest,
     AgentChatResponse,
@@ -14,18 +15,24 @@ router = APIRouter(prefix="/agent", tags=["Agent"])
 @router.post("/chat", response_model=AgentChatResponse)
 def agent_chat(request: AgentChatRequest):
     """
-    Execute a natural language prompt through the Rudra AI Agent.
-    The agent autonomously reasons, calls OS/system tools, and responds in character.
+    Execute a natural language prompt (and optional shared image) through the Rudra AI Agent.
+    The agent autonomously reasons, calls OS/system tools, or runs local vision analysis.
     """
+    if not (request.message or "").strip() and not (request.image_base64 or "").strip():
+        raise HTTPException(status_code=400, detail="Please enter a message or attach an image.")
     try:
         result = agent_service.run_agent(
             user_message=request.message,
             conversation_id=request.conversation_id,
             persona=request.persona,
+            image_base64=request.image_base64,
+            image_name=request.image_name,
         )
         return result
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve)) from ve
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.get("/tools")
