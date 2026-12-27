@@ -501,13 +501,14 @@ def test_agent_chat_shared_image_resize_solve_and_brief(monkeypatch):
     multi_body = multi_resp.json()
     assert multi_body["tools_executed"][0]["arguments"]["count"] == 2
     assert multi_body["tools_executed"][0]["arguments"]["images"] == ["page1.png", "page2.png"]
-    assert len(captured["image_paths"]) == 2
-    for p_str in captured["image_paths"]:
-        p = Path(p_str)
-        assert p.exists()
-        with Image.open(p) as im:
-            assert max(im.size) <= 640
-        p.unlink(missing_ok=True)
+    # Multiple images are stitched into ONE labeled composite sheet (<=1120px) for 3x faster local Ollama vision
+    assert len(captured["image_paths"]) == 1
+    sheet_path = Path(captured["image_paths"][0])
+    assert sheet_path.exists()
+    assert "chat_sheet_" in sheet_path.name
+    with Image.open(sheet_path) as im:
+        assert max(im.size) <= 1120
+    sheet_path.unlink(missing_ok=True)
 
     # Reject > 4 images cleanly with HTTP 400
     too_many = client.post(

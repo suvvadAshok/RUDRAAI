@@ -32,6 +32,7 @@ MAX_UPLOAD_IMAGES = 4
 MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
 MAX_VISION_IMAGE_EDGE_PX = 896
 MAX_VISION_MULTI_IMAGE_EDGE_PX = 640
+MAX_VISION_COMPOSITE_EDGE_PX = 1120
 DEFAULT_IMAGE_PROMPT = (
     "Give a clear, concise brief of what this image shows, and if it contains a question, problem, code, or error, solve it step by step."
 )
@@ -95,7 +96,80 @@ def _save_and_optimize_uploaded_image(
     return str(out_path), width, height, safe_name
 
 
-def _format_ollama_error_reply(active_model: str, err: Exception) -> str:
+def _compose_multi_image_sheet(saved_images: list[tuple[str, int, int, str]]) -> tuple[str, int, int]:
+    """
+    Combines 2-4 uploaded images into one clean labeled composite sheet.
+    Why: Ollama's Qwen2.5-VL enforces --image-min-tokens 1024 per separate image (~75-85s each on CPU).
+    Stitching into a single labeled composite sheet runs the vision encoder once (~3-4x faster) while
+    keeping every image clearly separated and readable.
+    """
+    from PIL import Image, ImageDraw, ImageFont
+
+    opened: list[tuple[Image.Image, str]] = []
+    for path_str, _w, _h, label_name in saved_images:
+        with Image.open(path_str) as im:
+            opened.append((im.convert("RGB"), label_name))
+
+    count = len(opened)
+    avg_aspect = sum(im.width / max(1, im.height) for im, _ in opened) / max(1, count)
+    if count == 2:
+        cols, rows = (1, 2) if avg_aspect > 1.35 else (2, 1)
+    elif count == 3:
+        cols, rows = (3, 1) if avg_aspect <= 1.05 else (2, 2)
+    else:
+        cols, rows = (2, 2)
+
+    pad = 10
+    header_h = 26
+    cell_w = max(im.width for im, _ in opened)
+    cell_h = max(im.height for im, _ in opened)
+
+    canvas_w = cols * cell_w + (cols + 1) * pad
+    canvas_h = rows * (cell_h + header_h) + (rows + 1) * pad
+    canvas = Image.new("RGB", (canvas_w, canvas_h), (245, 247, 250))
+    draw = ImageDraw.Draw(canvas)
+    try:
+        font = ImageFont.truetype("arial.ttf", 16)
+    except Exception:
+        font = ImageFont.load_default()
+
+    for idx, (im, name) in enumerate(opened):
+        r = idx // cols
+        c = idx % cols
+        x0 = pad + c * (cell_w + pad)
+        y0 = pad + r * (cell_h + header_h + pad)
+
+        # Header strip & crisp tile border
+        draw.rectangle([x0, y0, x0 + cell_w, y0 + header_h], fill=(20, 35, 65))
+        header_text = f"Image {idx + 1}: {name[:28]}"
+        draw.text((x0 + 8, y0 + 5), header_text, fill=(255, 255, 255), font=font)
+
+        # Center image inside its cell without distortion
+        scale = min(cell_w / max(1, im.width), cell_h / max(1, im.height), 1.0)
+        new_w = max(1, int(im.width * scale))
+        new_h = max(1, int(im.height * scale))
+        tile_im = im.resize((new_w, new_h), Image.Resampling.LANCZOS) if scale < 1.0 else im
+        ox = x0 + (cell_w - new_w) // 2
+        oy = y0 + header_h + (cell_h - new_h) // 2
+        canvas.paste(tile_im, (ox, oy))
+        draw.rectangle([x0, y0, x0 + cell_w, y0 + header_h + cell_h], outline=(180, 195, 215), width=2)
+
+    if max(canvas.width, canvas.height) > MAX_VISION_COMPOSITE_EDGE_PX:
+        canvas.thumbnail((MAX_VISION_COMPOSITE_EDGE_PX, MAX_VISION_COMPOSITE_EDGE_PX), Image.Resampling.LANCZOS)
+
+    uploads_dir = BACKEND_DIR / "data" / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    sheet_path = uploads_dir / f"chat_sheet_{uuid.uuid4().hex[:12]}.png"
+    canvas.save(sheet_path, format="PNG", optimize=True)
+    return str(sheet_path), canvas.width, canvas.height
+
+
+def _format_ollama_error_reply(
+    active_model: str,
+    err: Exception,
+    *,
+    timeout_seconds: float | None = None,
+) -> str:
     """Builds an honest local-first or HF-Space-specific error message when Ollama fails."""
     if _is_cloud_space_runtime():
         return (
@@ -110,7 +184,7 @@ def _format_ollama_error_reply(active_model: str, err: Exception) -> str:
             "Please make sure Ollama is running on this laptop and try again."
         )
     if any(k in err_low for k in ("timed out", "timeout")):
-        timeout_s = int(getattr(settings, "OLLAMA_TIMEOUT_SECONDS", 120))
+        timeout_s = int(timeout_seconds if timeout_seconds is not None else getattr(settings, "OLLAMA_TIMEOUT_SECONDS", 120))
         return (
             f"⏳ Local Ollama model `{active_model}` timed out after {timeout_s}s while loading or generating a reply. "
             "If RAM usage is high, cold-loading the model can take extra time — please retry in a few seconds once it finishes warming up."
@@ -978,9 +1052,19 @@ class AgentService:
 
             # 2b. Direct Shared Image(s) Vision Route (Solve & Brief locally via Ollama Vision Model)
             if saved_images:
-                img_paths = [item[0] for item in saved_images]
                 img_names = [item[3] for item in saved_images]
                 img_sizes = [f"{item[1]}x{item[2]}" for item in saved_images]
+                if len(saved_images) > 1:
+                    sheet_path, sheet_w, sheet_h = _compose_multi_image_sheet(saved_images)
+                    vision_image_paths = [sheet_path]
+                    prep_summary = (
+                        f"Combined {len(saved_images)} images ({', '.join(img_sizes)}) "
+                        f"into one labeled {sheet_w}x{sheet_h} composite sheet for fast local vision"
+                    )
+                else:
+                    vision_image_paths = [saved_images[0][0]]
+                    prep_summary = f"Prepared 1 image ({img_sizes[0]}) for local vision analysis"
+
                 executed_tools_log = [
                     {
                         "tool": "vision_analyze_image",
@@ -989,7 +1073,7 @@ class AgentService:
                             "images": img_names,
                             "sizes": img_sizes,
                         },
-                        "result": f"Prepared {len(saved_images)} image(s) ({', '.join(img_sizes)}) for local vision analysis",
+                        "result": prep_summary,
                     }
                 ]
                 vision_model = settings.OLLAMA_VISION_MODEL
@@ -1005,10 +1089,10 @@ class AgentService:
                     image_list_desc = "\n".join(f"- Image {i}: {name}" for i, name in enumerate(img_names, start=1))
                     vision_prompt = (
                         f"{tone_hint}\n"
-                        f"You are given {len(saved_images)} shared images in order:\n{image_list_desc}\n\n"
-                        "Examine every image carefully:\n"
-                        "1. **Brief Summary**: Clearly describe each image (Image 1, Image 2, etc.) and note how they relate or differ.\n"
-                        "2. **Solution / Key Takeaways**: If any images contain questions, math/logic problems, code bugs, error messages, or multi-part tasks, solve them accurately step by step and clearly state the final answer(s). Otherwise, give the most useful combined insights.\n"
+                        f"This composite sheet shows {len(saved_images)} labeled images side by side / in a grid:\n{image_list_desc}\n\n"
+                        "Examine every labeled panel carefully:\n"
+                        "1. **Brief Summary**: Clearly describe each panel (Image 1, Image 2, etc.) and note how they relate or differ.\n"
+                        "2. **Solution / Key Takeaways**: If the images contain questions, puzzles, math/logic problems, code bugs, or errors, solve them accurately step by step and clearly state the final answer(s). If any tiny text is too blurry to read reliably, say which specific part needs a closer crop.\n"
                         "Format equations and steps in clean plain text/Markdown (avoid raw LaTeX delimiters like \\( \\) or \\[ \\]).\n\n"
                         f"User request: {clean_user_message}"
                     )
@@ -1022,17 +1106,18 @@ class AgentService:
                         f"User request: {clean_user_message}"
                     )
 
+                vision_timeout_s = max(float(settings.OLLAMA_TIMEOUT_SECONDS), float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
                 try:
                     vision_resp = self.ollama.chat_with_image(
                         messages=[{"role": "user", "content": vision_prompt}],
-                        image_paths=img_paths,
+                        image_paths=vision_image_paths,
                         num_predict=850 if len(saved_images) > 1 else 650,
                     )
                     final_content = (vision_resp.get("response") or "").strip() or "I analyzed the image(s), but the vision model returned an empty response. Please try again with a more specific question."
                     used_model = vision_resp.get("model") or vision_model
                 except Exception as ve:
                     logger.warning(f"Local vision analysis failed for {img_names}: {ve}")
-                    final_content = _format_ollama_error_reply(vision_model, ve)
+                    final_content = _format_ollama_error_reply(vision_model, ve, timeout_seconds=vision_timeout_s)
                     used_model = vision_model
 
                 msg_service.create_message(

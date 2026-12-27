@@ -20,9 +20,9 @@ class Settings(BaseSettings):
     OLLAMA_NUM_CTX: int = 2048
     OLLAMA_VISION_NUM_CTX: int = 4096
     OLLAMA_TIMEOUT_SECONDS: float = 120.0
-    OLLAMA_VISION_TIMEOUT_SECONDS: float = 240.0
+    OLLAMA_VISION_TIMEOUT_SECONDS: float = 300.0
     OLLAMA_TEXT_KEEP_ALIVE: str = "10m"
-    OLLAMA_VISION_KEEP_ALIVE: str = "30s"
+    OLLAMA_VISION_KEEP_ALIVE: str = "2m"
 
     DATABASE_URL: str = "sqlite:///data/rudra.db"
 
