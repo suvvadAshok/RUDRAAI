@@ -779,3 +779,127 @@ def test_vercel_connector_vault_projects_deployments_and_confirmed_deploy(phase7
         vercel_adapter.set_api_base("https://api.vercel.com")
         srv.shutdown()
         srv.server_close()
+
+
+def test_github_create_repo_intent_fix_and_conversation_history_export(phase7_client):
+    from app.services.agent_service import agent_service
+
+    client, headers = phase7_client
+
+    class MockGitHubCreateHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any, extra_headers: dict[str, str] | None = None) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_create_repo_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            if self.path == "/user":
+                self._send(
+                    200,
+                    {"login": "suvvadAshok", "public_repos": 24, "html_url": "https://github.com/suvvadAshok"},
+                    {"X-OAuth-Scopes": "read:user, public_repo"},
+                )
+            else:
+                self._send(404, {"message": self.path})
+
+        def do_POST(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_create_repo_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path == "/user/repos":
+                name = body["name"]
+                self._send(
+                    201,
+                    {
+                        "id": 77701,
+                        "name": name,
+                        "full_name": f"suvvadAshok/{name}",
+                        "private": bool(body.get("private", False)),
+                        "default_branch": "main",
+                        "html_url": f"https://github.com/suvvadAshok/{name}",
+                    },
+                )
+            else:
+                self._send(404, {"message": self.path})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockGitHubCreateHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    gh_handle = credential_vault.store_secret(
+        provider="github",
+        account_id="default",
+        secret_payload={"access_token": "gh_create_repo_tok"},
+        scopes=["read:user", "public_repo"],
+    )["handle"]
+    try:
+        github_adapter.set_api_base(base)
+
+        # 1. Regression fix: 'are you able to create a new repository?' must NOT list repos!
+        r_able = agent_service._try_fast_intent_route("are you able to create a new repository?", "jarvis")
+        assert r_able is not None
+        assert "Yes! I can create a new GitHub repository" in r_able[0]
+        assert "GitHub Repositories Scanned" not in r_able[0]
+
+        # 2. General repo-word question must fall through to LLM (not hijack to repo list)
+        assert agent_service._try_github_fast_route("how do i structure a repo?", "how do i structure a repo?", "jarvis") is None
+
+        # 3. Confirmation-gated repository creation
+        r_create = agent_service._try_fast_intent_route("create a new repository called rudra-demo", "jarvis")
+        assert r_create is not None and "Ready for Confirmation" in r_create[0] and "cap_apr_" in r_create[0]
+
+        r_conf = agent_service._try_fast_intent_route("confirm github", "jarvis")
+        assert r_conf is not None
+        assert "GitHub Repository Created" in r_conf[0]
+        assert "https://github.com/suvvadAshok/rudra-demo" in r_conf[0]
+
+        # 4. Conversation history list, thread reload, Markdown/JSON export & delete
+        chat_res = client.post(
+            "/api/v1/agent/chat",
+            headers=headers,
+            json={"message": "are you able to create a new repository?", "persona": "jarvis"},
+        )
+        assert chat_res.status_code == 200
+        conv_id = chat_res.json()["conversation_id"]
+
+        hist_list = client.get("/api/v1/agent/conversations", headers=headers)
+        assert hist_list.status_code == 200
+        ids = [c["id"] for c in hist_list.json()["conversations"]]
+        assert conv_id in ids
+
+        hist_detail = client.get(f"/api/v1/agent/conversations/{conv_id}", headers=headers)
+        assert hist_detail.status_code == 200
+        assert hist_detail.json()["message_count"] >= 2
+
+        md_exp = client.get(f"/api/v1/agent/conversations/{conv_id}/export?format=md", headers=headers)
+        assert md_exp.status_code == 200
+        assert "attachment;" in md_exp.headers.get("content-disposition", "")
+        assert "are you able to create a new repository?" in md_exp.text
+        assert "Yes! I can create a new GitHub repository" in md_exp.text
+
+        json_exp = client.get(f"/api/v1/agent/conversations/{conv_id}/export?format=json", headers=headers)
+        assert json_exp.status_code == 200
+        assert json_exp.json()["id"] == conv_id
+
+        del_res = client.delete(f"/api/v1/agent/conversations/{conv_id}", headers=headers)
+        assert del_res.status_code == 200 and del_res.json()["status"] == "deleted"
+        assert client.get(f"/api/v1/agent/conversations/{conv_id}", headers=headers).status_code == 404
+    finally:
+        credential_vault.revoke_handle(gh_handle)
+        github_adapter.set_api_base("https://api.github.com")
+        srv.shutdown()
+        srv.server_close()

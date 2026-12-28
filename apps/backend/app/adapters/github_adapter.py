@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -24,6 +25,7 @@ from app.capabilities.vault import credential_vault
 from app.workers.execution_broker import WorkerJobEnvelope, execution_broker
 
 OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+REPO_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 GITHUB_CAPABILITY_SPECS: list[dict[str, Any]] = [
     {
@@ -109,6 +111,25 @@ GITHUB_CAPABILITY_SPECS: list[dict[str, Any]] = [
         },
         "triggers": ["create github issue", "open issue"],
     },
+    {
+        "id": "github.create_repo",
+        "name": "GitHub Create Repository",
+        "description": "Creates a new GitHub repository under the connected account (T2 external write: explicit confirmation required).",
+        "risk_tier": CapabilityRiskTier.T2,
+        "effects": [CapabilityEffect.WRITE],
+        "scopes": ["github:repo:write"],
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "maxLength": 100},
+                "description": {"type": "string", "maxLength": 350},
+                "private": {"type": "boolean"},
+                "auto_init": {"type": "boolean"},
+            },
+            "required": ["name"],
+        },
+        "triggers": ["create github repo", "create new repository"],
+    },
 ]
 
 
@@ -117,6 +138,8 @@ class GitHubConnectorAdapter:
 
     def __init__(self, api_base: str = "https://api.github.com") -> None:
         self._api_base = api_base.rstrip("/")
+        self._pending_lock = threading.Lock()
+        self._pending_actions: dict[str, dict[str, Any]] = {}
 
     def set_api_base(self, api_base: str) -> None:
         self._api_base = api_base.rstrip("/")
@@ -149,6 +172,37 @@ class GitHubConnectorAdapter:
 
     def has_connection(self, account_id: str | None = None) -> bool:
         return bool(self.resolve_active_handle(account_id=account_id) or os.environ.get("GITHUB_TOKEN", "").strip())
+
+    def record_pending_action(
+        self,
+        approval_id: str,
+        *,
+        capability_id: str,
+        arguments: dict[str, Any],
+        account_id: str = "default",
+        summary: str = "",
+    ) -> None:
+        with self._pending_lock:
+            self._pending_actions[approval_id] = {
+                "approval_id": approval_id,
+                "capability_id": capability_id,
+                "arguments": dict(arguments),
+                "account_id": account_id,
+                "summary": summary or capability_id,
+            }
+
+    def get_pending_action(self, approval_id: str | None = None) -> dict[str, Any] | None:
+        with self._pending_lock:
+            if approval_id:
+                return self._pending_actions.get(approval_id)
+            if not self._pending_actions:
+                return None
+            last_key = list(self._pending_actions.keys())[-1]
+            return self._pending_actions.get(last_key)
+
+    def pop_pending_action(self, approval_id: str) -> dict[str, Any] | None:
+        with self._pending_lock:
+            return self._pending_actions.pop(approval_id, None)
 
     def _headers(self, credential_handle: str | None, *, auto_resolve: bool = True) -> dict[str, str]:
         headers = {
@@ -342,6 +396,41 @@ class GitHubConnectorAdapter:
                 "empty_repos": empty_repos[:limit],
                 "single_file_repos": single_file_repos[:limit],
                 "repos": filtered[:limit],
+            }
+
+        if capability_id == "github.create_repo":
+            if "Authorization" not in headers:
+                raise PermissionError("GitHub repository creation requires an authenticated credential handle from the vault.")
+            raw_name = str(arguments.get("name") or "").strip()
+            clean_name = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_name).strip(".-")
+            if not clean_name or not REPO_NAME_RE.match(clean_name):
+                raise ValueError(f"Invalid GitHub repository name '{raw_name}'.")
+            description = str(arguments.get("description") or "").strip()[:350]
+            private = bool(arguments.get("private", False))
+            auto_init = bool(arguments.get("auto_init", True))
+            r = httpx.post(
+                f"{self._api_base}/user/repos",
+                headers=headers,
+                json={
+                    "name": clean_name,
+                    "description": description,
+                    "private": private,
+                    "auto_init": auto_init,
+                },
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            self._raise_for_github_status(r)
+            d = r.json()
+            return {
+                "created": True,
+                "provider_object_id": str(d.get("id") or ""),
+                "full_name": str(d.get("full_name") or clean_name),
+                "name": str(d.get("name") or clean_name),
+                "private": bool(d.get("private", private)),
+                "default_branch": str(d.get("default_branch") or "main"),
+                "html_url": str(d.get("html_url") or ""),
+                "clone_url": str(d.get("clone_url") or ""),
             }
 
         repo = self._validate_repo(str(arguments.get("repo") or ""))

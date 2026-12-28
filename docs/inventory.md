@@ -4,8 +4,8 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 138 total (`R0`: 63, `R1`: 33, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 93 total (`R0`: 41, `R1`: 25, `R2`: 22, `R3`: 5)
+- **HTTP Endpoints:** 142 total (`R0`: 66, `R1`: 34, `R2`: 40, `R3`: 2)
+- **Registered Tools:** 95 total (`R0`: 41, `R1`: 25, `R2`: 24, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -19,6 +19,10 @@
 |---|---|---|---|---|---|---|
 | `GET` | `/` | Public / Local | Public | Read-only | `health:read` | **R0** |
 | `POST` | `/api/v1/agent/chat` | HUD / Android / API | Personal | LLM + Tool Orchestration | `agent:chat` | **R2** |
+| `GET` | `/api/v1/agent/conversations` | HUD / Android / API | Personal/Chat | Read-only Saved Conversation History List | `agent:read` | **R0** |
+| `DELETE` | `/api/v1/agent/conversations/{conversation_id}` | HUD / API | Personal/Chat | Deletes Saved Conversation & Messages | `agent:write` | **R1** |
+| `GET` | `/api/v1/agent/conversations/{conversation_id}` | HUD / Android / API | Personal/Chat | Read-only Saved Conversation Message Thread | `agent:read` | **R0** |
+| `GET` | `/api/v1/agent/conversations/{conversation_id}/export` | HUD / Android / API | Personal/Chat | Read-only Redacted Markdown/JSON Conversation Download | `agent:read` | **R0** |
 | `POST` | `/api/v1/agent/execute` | Trusted API Only | System/Personal | Direct Tool Execution | `agent:execute` | **R3** |
 | `GET` | `/api/v1/agent/tools` | HUD / Android / API | System | Read-only | `tools:read` | **R0** |
 | `GET` | `/api/v1/briefing` | HUD / Android / API | Personal | Read + Optional TTS | `briefing:read` | **R0** |
@@ -199,6 +203,8 @@
 | `get_today_schedule` | Personal | Read-only | `organizer:read` | **R0** |
 | `get_user_profile` | Personal | Read-only | `memory:read` | **R0** |
 | `github_account_status` | External/GitHub | Read-only Connected GitHub Profile & Scope Check via Vault | `github:read` | **R0** |
+| `github_confirm_action` | External/GitHub | Executes Explicitly Confirmed Hash-Bound GitHub Write Action | `github:approve` | **R2** |
+| `github_create_repository` | External/GitHub | Approval-Gated GitHub Repository Creation via Official REST API | `github:write` | **R2** |
 | `github_discover_repo_skills` | External/GitHub | Read-only Static Discovery of SKILL.md Files in a GitHub Repo | `github:read` | **R0** |
 | `github_get_repository` | External/GitHub | Read-only GitHub Repository Metadata via Official REST API | `github:read` | **R0** |
 | `github_list_issues` | External/GitHub | Read-only GitHub Repository Issues Listing | `github:read` | **R0** |

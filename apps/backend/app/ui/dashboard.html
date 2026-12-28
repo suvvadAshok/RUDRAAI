@@ -644,6 +644,81 @@
       overflow-y: auto;
     }
 
+    /* Conversation History Sidebar */
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 9px;
+      border-radius: 10px;
+      background: rgba(7, 13, 28, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .history-item:hover {
+      border-color: var(--cyan);
+      background: rgba(14, 165, 233, 0.1);
+    }
+    .history-item.active {
+      border-color: var(--cyan-bright);
+      background: rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25) inset;
+    }
+    .history-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .history-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .history-meta {
+      font-size: 10.5px;
+      color: var(--muted);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .history-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      color: var(--cyan-bright);
+      border-radius: 7px;
+      padding: 3px 6px;
+      font-size: 11px;
+      cursor: pointer;
+      line-height: 1.2;
+      transition: all 0.15s ease;
+    }
+    .icon-btn:hover {
+      border-color: var(--cyan-bright);
+      background: rgba(56, 189, 248, 0.2);
+      color: #fff;
+    }
+    .icon-btn.del { color: var(--muted); }
+    .icon-btn.del:hover { border-color: var(--rose); color: var(--rose); background: rgba(251, 113, 133, 0.12); }
+
     @media (max-width: 860px) {
       body { grid-template-columns: 1fr; }
       aside { display: none; }
@@ -708,6 +783,16 @@
 
     <div class="card">
       <div class="card-title">
+        <span>Conversation History</span>
+        <button class="mini-btn" style="flex:0;padding:2px 8px;" id="refreshHistoryBtn" title="Refresh conversation history">↻</button>
+      </div>
+      <div class="history-list" id="historyList">
+        <div style="font-size:11.5px;color:var(--muted);">No saved conversations yet.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
         <span>Local API Token</span>
         <span id="authState" style="color:var(--amber);">NOT SET</span>
       </div>
@@ -731,6 +816,7 @@
       <div style="display:flex;align-items:center;gap:10px;">
         <button class="chip accent" id="viewConsoleBtn">💬 Console</button>
         <button class="chip" id="viewHubBtn">🧩 Capability Hub</button>
+        <button class="chip" id="downloadCurrentBtn" title="Download current conversation as Markdown (.md)">⬇ Export Chat</button>
         <button class="chip" id="newChatBtn" title="Start a brand-new conversation">+ New Chat</button>
         <div style="font-size:12px;color:var(--cyan-bright);" id="clockEl"></div>
       </div>
@@ -916,7 +1002,7 @@
     const TOKEN_KEY = "rudra_local_api_token";
     const CONV_KEY = "rudra_active_conversation_id";
     let apiToken = localStorage.getItem(TOKEN_KEY) || "";
-    let conversationId = sessionStorage.getItem(CONV_KEY) || null;
+    let conversationId = localStorage.getItem(CONV_KEY) || sessionStorage.getItem(CONV_KEY) || null;
     let persona = "jarvis";
     let speakEnabled = false;
     let recognition = null;
@@ -1157,10 +1243,14 @@
           return;
         }
         conversationId = data.conversation_id || conversationId;
-        if (conversationId) sessionStorage.setItem(CONV_KEY, conversationId);
+        if (conversationId) {
+          localStorage.setItem(CONV_KEY, conversationId);
+          sessionStorage.setItem(CONV_KEY, conversationId);
+        }
         const reply = data.response || JSON.stringify(data);
         appendMessage("assistant", reply, { tools: data.tools_executed || [], ms, model: data.model });
         speakText(reply);
+        loadConversationHistory();
       } catch (err) {
         appendMessage("assistant", "⚠️ Could not reach local RUDRA backend: " + err.message);
       } finally {
@@ -1343,14 +1433,132 @@
         attachImageFiles(e.dataTransfer.files);
       }
     });
+    async function downloadConversation(convId, title = "conversation", format = "md") {
+      if (!convId) {
+        appendMessage("assistant", "💬 Start or select a conversation first to download it.");
+        return;
+      }
+      try {
+        const res = await fetch(`/api/v1/agent/conversations/${encodeURIComponent(convId)}/export?format=${encodeURIComponent(format)}`, {
+          headers: authHeaders(),
+        });
+        if (!res.ok) {
+          appendMessage("assistant", `⚠️ Could not download conversation (${res.status}).`);
+          return;
+        }
+        const blob = await res.blob();
+        const safeSlug = (title || "conversation").toLowerCase().replace(/[^a-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 42) || "conversation";
+        const filename = `rudra_${safeSlug}_${convId.slice(0, 8)}.${format}`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        appendMessage("assistant", "⚠️ Download failed: " + err.message);
+      }
+    }
+
+    async function openConversation(convId) {
+      if (!convId || !apiToken) return;
+      try {
+        const res = await fetch(`/api/v1/agent/conversations/${encodeURIComponent(convId)}`, {
+          headers: authHeaders(),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        conversationId = data.id;
+        localStorage.setItem(CONV_KEY, conversationId);
+        sessionStorage.setItem(CONV_KEY, conversationId);
+        switchHudView("console");
+        chatFeed.innerHTML = "";
+        (data.messages || []).forEach((m) => {
+          appendMessage(m.role === "user" ? "user" : "assistant", m.content || "");
+        });
+        if (!(data.messages || []).length) {
+          appendMessage("assistant", `💬 Resumed conversation **${data.title || "Untitled"}**.`);
+        }
+        loadConversationHistory();
+      } catch {}
+    }
+
+    async function loadConversationHistory() {
+      const box = $("historyList");
+      if (!box) return;
+      if (!apiToken) {
+        box.innerHTML = `<div style="font-size:11.5px;color:var(--muted);">Save API Token to view saved chats.</div>`;
+        return;
+      }
+      try {
+        const res = await fetch("/api/v1/agent/conversations?limit=40", { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        const items = data.conversations || [];
+        if (!items.length) {
+          box.innerHTML = `<div style="font-size:11.5px;color:var(--muted);">No saved conversations yet.</div>`;
+          return;
+        }
+        box.innerHTML = "";
+        items.forEach((c) => {
+          const row = document.createElement("div");
+          row.className = "history-item" + (c.id === conversationId ? " active" : "");
+          const dt = c.updated_at ? new Date(c.updated_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+          row.innerHTML = `
+            <div class="history-info" title="${escapeHtml(c.title || 'Untitled')}">
+              <div class="history-title">${escapeHtml(c.title || "Untitled chat")}</div>
+              <div class="history-meta">${c.message_count || 0} msgs${dt ? " • " + escapeHtml(dt) : ""}</div>
+            </div>
+            <div class="history-actions">
+              <button type="button" class="icon-btn" data-dl="${escapeHtml(c.id)}" title="Download this conversation as Markdown (.md)">⬇</button>
+              <button type="button" class="icon-btn del" data-del="${escapeHtml(c.id)}" title="Delete conversation">×</button>
+            </div>
+          `;
+          row.addEventListener("click", (ev) => {
+            if (ev.target.closest("button")) return;
+            openConversation(c.id);
+          });
+          row.querySelector("[data-dl]").addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            downloadConversation(c.id, c.title || "conversation", "md");
+          });
+          row.querySelector("[data-del]").addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            if (!confirm(`Delete conversation "${c.title || c.id}"?`)) return;
+            await fetch(`/api/v1/agent/conversations/${encodeURIComponent(c.id)}`, {
+              method: "DELETE",
+              headers: authHeaders(),
+            });
+            if (conversationId === c.id) {
+              conversationId = null;
+              localStorage.removeItem(CONV_KEY);
+              sessionStorage.removeItem(CONV_KEY);
+              chatFeed.innerHTML = "";
+              appendMessage("assistant", "✨ Conversation deleted. Ready for a new chat!");
+            }
+            loadConversationHistory();
+          });
+          box.appendChild(row);
+        });
+      } catch {}
+    }
+
     $("newChatBtn").addEventListener("click", () => {
       conversationId = null;
+      localStorage.removeItem(CONV_KEY);
       sessionStorage.removeItem(CONV_KEY);
       clearPendingImages();
       chatFeed.innerHTML = "";
       appendMessage("assistant", "✨ **New conversation started.** Previous chat context has been cleared — what would you like to do next?");
+      loadConversationHistory();
       cmdInput.focus();
     });
+    $("downloadCurrentBtn").addEventListener("click", () => {
+      downloadConversation(conversationId, "current_chat", "md");
+    });
+    $("refreshHistoryBtn").addEventListener("click", loadConversationHistory);
     voiceOrb.addEventListener("click", startBrowserVoice);
     $("localMicBtn").addEventListener("click", triggerOfflineMic);
     $("stopBtn").addEventListener("click", async () => {
@@ -1371,6 +1579,7 @@
         localStorage.setItem(TOKEN_KEY, apiToken);
         $("tokenInput").value = "";
         refreshHealthAndVitals();
+        loadConversationHistory();
       }
     });
     $("pJarvis").addEventListener("click", () => { persona = "jarvis"; $("pJarvis").classList.add("active"); $("pCompanion").classList.remove("active"); });
@@ -1633,6 +1842,13 @@
     tickClock();
     setInterval(tickClock, 1000);
     refreshHealthAndVitals();
+    if (apiToken) {
+      if (conversationId) {
+        openConversation(conversationId);
+      } else {
+        loadConversationHistory();
+      }
+    }
     setInterval(refreshHealthAndVitals, 20000);
   </script>
 </body>

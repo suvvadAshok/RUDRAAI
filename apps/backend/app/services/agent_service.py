@@ -271,6 +271,8 @@ class AgentService:
                 "github_get_repository",
                 "github_list_issues",
                 "github_list_pull_requests",
+                "github_create_repository",
+                "github_confirm_action",
                 "github_discover_repo_skills",
                 "github_search_skill_repos",
                 "quarantine_github_skill",
@@ -596,7 +598,16 @@ class AgentService:
             r"\b(confirm|approve|reject|cancel)\s+(?:the\s+)?(?:vercel|deploy|deployment)(?:\s+(?:action|deploy|project))?(?:\s+(cap_apr_[a-f0-9]{6,16}))?\b",
             lower,
         )
-        m_v_conf_id = re.search(r"\b(confirm|approve|reject|cancel)\b.*?\b(cap_apr_[a-f0-9]{6,16})\b", lower)
+        m_v_conf_id = (
+            re.search(r"\b(confirm|approve|reject|cancel)\b.*?\b(cap_apr_[a-f0-9]{6,16})\b", lower)
+            if "github" not in lower
+            else None
+        )
+        if m_v_conf_id and not m_v_conf:
+            from app.adapters.vercel_adapter import vercel_adapter
+
+            if vercel_adapter.get_pending_action(m_v_conf_id.group(2)) is None:
+                m_v_conf_id = None
         if m_v_conf or m_v_conf_id:
             verb = (m_v_conf.group(1) if m_v_conf else m_v_conf_id.group(1)).lower()
             aid = (m_v_conf.group(2) if (m_v_conf and m_v_conf.group(2)) else (m_v_conf_id.group(2) if m_v_conf_id else "")) or ""
@@ -775,6 +786,113 @@ class AgentService:
         has_git_word = bool(re.search(r"\bgit\b", lower))
         m_owner_repo = re.search(r"\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b", msg)
 
+        # 0. Confirm or cancel pending GitHub write action (e.g. create repo)
+        m_gh_conf = re.search(
+            r"\b(confirm|approve|reject|cancel)\s+(?:the\s+)?(?:github|repo|repository)(?:\s+(?:action|create|creation))?(?:\s+(cap_apr_[a-f0-9]{6,16}))?\b",
+            lower,
+        )
+        m_gh_conf_id = re.search(r"\b(confirm|approve|reject|cancel)\b.*?\b(cap_apr_[a-f0-9]{6,16})\b", lower)
+        if m_gh_conf_id and not m_gh_conf:
+            from app.adapters.github_adapter import github_adapter
+
+            if github_adapter.get_pending_action(m_gh_conf_id.group(2)) is None:
+                m_gh_conf_id = None
+        if m_gh_conf or m_gh_conf_id:
+            verb = (m_gh_conf.group(1) if m_gh_conf else m_gh_conf_id.group(1)).lower()
+            aid = (m_gh_conf.group(2) if (m_gh_conf and m_gh_conf.group(2)) else (m_gh_conf_id.group(2) if m_gh_conf_id else "")) or ""
+            approve = verb in ("confirm", "approve")
+            res = tool_registry.execute_tool("github_confirm_action", {"approval_id": aid, "approve": approve})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **GitHub Confirmation:** {data.get('message') or res.get('error') or 'No pending GitHub action found.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled GitHub action `{data.get('approval_id', aid)}`** ({data.get('summary', '')}). Nothing was created.", [{"tool": "github_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
+            vis = "Private" if data.get("private") else "Public"
+            return (
+                f"🐙 **GitHub Repository Created!**\n"
+                f"• **Repo:** `{data.get('full_name', '')}` ({vis})\n"
+                f"• **Default Branch:** `{data.get('default_branch', 'main')}`\n"
+                f"• **URL:** {data.get('html_url', '')}"
+            ), [{"tool": "github_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": data.get("full_name", "created")}]
+
+        # 0b. Capability question & creation flow for creating a new GitHub repository
+        asks_create_repo = has_repo_word and any(
+            k in lower for k in ("create", "new repo", "new repository", "make a repo", "make repo", "init repo")
+        )
+        if asks_create_repo:
+            is_capability_question = bool(
+                re.search(
+                    r"\b(are\s+you\s+able|can\s+you|could\s+you|able\s+to|possible\s+to|do\s+you\s+have\s+(?:permission|access)\s+to|cheyyagalava|create\s+cheyocha|create\s+cheyyocha)\b",
+                    lower,
+                )
+            )
+            # Extract explicit repo name if provided (e.g. "create a new repo called my-app" or "create private repo demo-api")
+            m_named = re.search(
+                r"\b(?:called|named)\s+([A-Za-z0-9][A-Za-z0-9._-]{0,99})\b",
+                msg,
+                re.IGNORECASE,
+            )
+            if not m_named and not is_capability_question:
+                m_named = re.search(
+                    r"\brepo(?:sitory)?\s+([A-Za-z0-9][A-Za-z0-9._-]{0,99})\b",
+                    msg,
+                    re.IGNORECASE,
+                )
+            repo_name = ""
+            if m_named:
+                cand = m_named.group(1).strip()
+                if cand.lower() not in ("on", "in", "for", "with", "under", "to", "from", "or", "and", "github", "git", "please", "now", "here"):
+                    repo_name = cand
+
+            if is_capability_question and not repo_name:
+                st = tool_registry.execute_tool("github_account_status", {})
+                sdata = _result_dict(st)
+                if st.get("success") and sdata.get("status") == "success":
+                    login = sdata.get("login", "your account")
+                    scopes = sdata.get("token_scopes") or []
+                    scope_note = (
+                        "Your token has full `repo` scope (can create **public or private** repos)."
+                        if "repo" in scopes
+                        else (
+                            "Your token currently has `public_repo` scope (can create **public** repos; add `repo` scope if you want private repos too)."
+                            if "public_repo" in scopes
+                            else "Fine-grained / custom token active — make sure Repository **Administration: Read & Write** permission is enabled."
+                        )
+                    )
+                    reply = (
+                        f"🐙 **Yes! I can create a new GitHub repository for you under `@{login}`** (always asking your confirmation first).\n"
+                        f"• **Token Note:** {scope_note}\n\n"
+                        f"Just tell me the name — for example:\n"
+                        f"- `create a new repo called my-project`\n"
+                        f"- `create a private repo called my-secret-app`"
+                    )
+                    return reply, [{"tool": "github_account_status", "arguments": {}, "result": f"Connected as @{login}"}]
+                return f"⚠️ **GitHub Repo Creation Check:** {sdata.get('message') or st.get('error') or 'Connect GitHub in Capability Hub first.'}", []
+
+            if repo_name:
+                wants_private = "private" in lower
+                m_desc = re.search(r"\b(?:description|desc|about)\s+[\"']?([^\"'\n]{3,200})[\"']?", msg, re.IGNORECASE)
+                desc = m_desc.group(1).strip() if m_desc else ""
+                res = tool_registry.execute_tool(
+                    "github_create_repository",
+                    {"name": repo_name, "description": desc, "private": wants_private, "auto_init": True},
+                )
+                data = _result_dict(res)
+                if data.get("status") == "approval_required" and data.get("approval_id"):
+                    aid = data["approval_id"]
+                    return (
+                        f"🐙 **GitHub Repository Creation Ready for Confirmation (`{aid}`)**\n"
+                        f"• **Action:** {data.get('summary', '')}\n\n"
+                        f"Reply **`confirm github {aid}`** (or **`confirm github`**) to create it, or **`cancel github {aid}`** to abort."
+                    ), [{"tool": "github_create_repository", "arguments": {"name": repo_name, "private": wants_private}, "result": f"approval_required:{aid}"}]
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not propose GitHub repository creation.'}", []
+
+            return (
+                "🐙 **Sure!** Tell me the name of the repository you want to create (and whether it should be public or private), e.g.:\n"
+                "- `create a new repo called my-app`\n"
+                "- `create a private repo called my-api`"
+            ), []
+
         # A. Specific repository (<owner>/<repo>) issues, PRs, or metadata
         if m_owner_repo and (has_github_word or has_repo_word or any(k in lower for k in ("issue", "issues", "pr", "prs", "pull request"))):
             target_repo = m_owner_repo.group(1)
@@ -818,8 +936,19 @@ class AgentService:
                 return reply, [{"tool": "github_get_repository", "arguments": {"repo": target_repo}, "result": data.get("full_name", target_repo)}]
             return f"⚠️ {data.get('message') or res.get('error') or f'Could not fetch repository {target_repo}.'}", []
 
-        # B. Repository listing & empty / single-file scans (supports English & Telugu-English)
-        if has_repo_word:
+        # B. Repository listing & empty / single-file scans ONLY when user asks to list/scan/count/filter repos
+        non_list_repo_verbs = (
+            "delete", "remove", "rename", "archive", "clone", "fork a", "transfer",
+            "able to", "can you", "could you", "how to", "how do i", "what is a repo",
+        )
+        list_repo_signals = (
+            "list", "show", "my repo", "my repos", "all repo", "how many", "count", "scan", "check",
+            "empty", "blank", "zero file", "0 file", "no file", "khali", "unused",
+            "single", "1 file", "one file", "only readme", "just readme", "okate",
+            "private repo", "public repo", "forked", "forks", "available",
+            "emainaa", "emaina", "vunnayaa", "unnaya", "chupinchu", "cheppu", "enni",
+        )
+        if has_repo_word and any(s in lower for s in list_repo_signals) and not any(v in lower for v in non_list_repo_verbs):
             wants_empty = any(k in lower for k in ("empty", "blank", "zero file", "0 file", "no file", "khali", "unused"))
             wants_single = any(k in lower for k in ("single", "1 file", "one file", "only readme", "just readme", "okate"))
             wants_private = "private" in lower
