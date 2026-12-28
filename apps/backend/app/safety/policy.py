@@ -67,6 +67,7 @@ SENSITIVE_FILE_SUFFIXES: tuple[str, ...] = (".pem", ".key", ".p12", ".pfx", ".kd
 # Complete risk & scope table for all registered tools
 TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "get_system_status": ToolPolicySpec(RiskTier.R0, "system:read", 10),
+    "diagnose_laptop_performance": ToolPolicySpec(RiskTier.R0, "system:read", 15),
     "get_network_status": ToolPolicySpec(RiskTier.R0, "system:read", 10),
     "get_health_status": ToolPolicySpec(RiskTier.R0, "wellness:read", 10),
     "list_running_applications": ToolPolicySpec(RiskTier.R0, "apps:read", 10),
@@ -141,6 +142,26 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "computer_use_click_target": ToolPolicySpec(RiskTier.R2, "computer_use:input", 10),
     "computer_use_type_text": ToolPolicySpec(RiskTier.R2, "computer_use:input", 10),
     "computer_use_scroll": ToolPolicySpec(RiskTier.R2, "computer_use:input", 10),
+    # Connected GitHub read-only tools (backed by EncryptedCredentialVault + ExecutionBroker)
+    "github_account_status": ToolPolicySpec(RiskTier.R0, "github:read", 15),
+    "github_list_repositories": ToolPolicySpec(RiskTier.R0, "github:read", 25),
+    "github_get_repository": ToolPolicySpec(RiskTier.R0, "github:read", 15),
+    "github_list_issues": ToolPolicySpec(RiskTier.R0, "github:read", 15),
+    "github_list_pull_requests": ToolPolicySpec(RiskTier.R0, "github:read", 15),
+    "github_discover_repo_skills": ToolPolicySpec(RiskTier.R0, "github:read", 25),
+    "github_search_skill_repos": ToolPolicySpec(RiskTier.R0, "github:read", 20),
+    "quarantine_github_skill": ToolPolicySpec(RiskTier.R1, "skills:import", 30),
+    "confirm_and_install_skill": ToolPolicySpec(RiskTier.R2, "skills:approve", 20),
+    "list_skills_status": ToolPolicySpec(RiskTier.R0, "skills:read", 10),
+    "reject_quarantined_skill": ToolPolicySpec(RiskTier.R1, "skills:admin", 10),
+    # Connected Vercel deployment connector tools (vault-backed + exact-content approval for writes)
+    "vercel_account_status": ToolPolicySpec(RiskTier.R0, "vercel:read", 15),
+    "vercel_list_projects": ToolPolicySpec(RiskTier.R0, "vercel:read", 20),
+    "vercel_list_deployments": ToolPolicySpec(RiskTier.R0, "vercel:read", 20),
+    "vercel_list_env_vars": ToolPolicySpec(RiskTier.R0, "vercel:read", 15),
+    "vercel_create_project": ToolPolicySpec(RiskTier.R2, "vercel:write", 20),
+    "vercel_trigger_deploy": ToolPolicySpec(RiskTier.R2, "vercel:write", 25),
+    "vercel_confirm_action": ToolPolicySpec(RiskTier.R2, "vercel:approve", 25),
 }
 
 

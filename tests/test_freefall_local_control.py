@@ -313,6 +313,12 @@ def test_visual_hud_ui_endpoint_serves_html_without_secrets():
     assert "Launch Application" in resp.text
     assert "Open Folder" in resp.text
     assert "New Chat" in resp.text
+    assert "imageFileInput" in resp.text
+    assert 'accept="image/*" multiple' in resp.text
+    assert "attachImgBtn" in resp.text
+    assert "imgSolvePill" in resp.text
+    assert "imgBriefPill" in resp.text
+    assert "imgComparePill" in resp.text
     assert "hf_" not in resp.text
 
 
@@ -359,6 +365,170 @@ def test_free_space_query_routes_to_system_status_not_stock_analyst(monkeypatch)
         assert r_ack is not None
         assert r_ack[1] == []
         assert "next" in r_ack[0].lower() or "help" in r_ack[0].lower()
+
+
+def test_local_ollama_error_message_never_mentions_cloud_space_locally(monkeypatch):
+    from app.core.config import settings
+    from app.services.agent_service import _format_ollama_error_reply
+
+    assert settings.OLLAMA_TIMEOUT_SECONDS >= 120.0
+
+    monkeypatch.delenv("SPACE_ID", raising=False)
+    monkeypatch.delenv("HF_SPACE_HOST", raising=False)
+
+    timeout_msg = _format_ollama_error_reply("qwen3:1.7b", TimeoutError("read operation timed out"))
+    assert "local ollama" in timeout_msg.lower()
+    assert "qwen3:1.7b" in timeout_msg
+    assert "cloud cpu model" not in timeout_msg.lower()
+    assert "space secrets" not in timeout_msg.lower()
+
+    conn_msg = _format_ollama_error_reply("qwen3:1.7b", ConnectionError("Connection refused"))
+    assert "cannot reach" in conn_msg.lower()
+    assert "cloud cpu model" not in conn_msg.lower()
+
+    monkeypatch.setenv("SPACE_ID", "suvvada1403/rudra-ai")
+    space_msg = _format_ollama_error_reply("qwen2.5:3b", TimeoutError("timed out"))
+    assert "space secrets" in space_msg.lower()
+
+
+def test_slow_laptop_query_routes_to_performance_diagnostics(monkeypatch):
+    def fake_exec(tool_name: str, arguments: dict | None = None):
+        if tool_name == "diagnose_laptop_performance":
+            return {
+                "success": True,
+                "result": {
+                    "status": "success",
+                    "os": "Windows 11",
+                    "cpu_usage_percent": 22.5,
+                    "ram_percent": 86.4,
+                    "ram_used_gb": 6.78,
+                    "ram_available_gb": 1.06,
+                    "ram_total_gb": 7.84,
+                    "disk_free_gb": 155.13,
+                    "disk_percent": 67.4,
+                    "top_ram_apps": [
+                        {"name": "chrome", "ram_mb": 1240.5, "processes": 14},
+                        {"name": "llama-server", "ram_mb": 1100.0, "processes": 1},
+                    ],
+                    "top_cpu_apps": [{"name": "chrome", "cpu_seconds": 350.0}],
+                    "findings": ["High RAM pressure (86.4% used, only 1.06 GB free)."],
+                },
+            }
+        return {"success": False}
+
+    monkeypatch.setattr(tool_registry, "execute_tool", fake_exec)
+    svc = AgentService()
+
+    res = svc._try_fast_intent_route("laptop got slow, could you please check the reason?", "jarvis")
+    assert res is not None
+    reply, tools = res
+    assert tools[0]["tool"] == "diagnose_laptop_performance"
+    assert "86.4%" in reply
+    assert "chrome" in reply.lower()
+    assert "1240.5 MB" in reply
+
+
+def test_agent_chat_shared_image_resize_solve_and_brief(monkeypatch):
+    import base64
+    import io
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+    from PIL import Image
+
+    from app.factory import create_app
+    from app.services.ollama_service import ollama_service
+
+    # Build a large 1600x900 PNG to verify auto-downscaling <= 1024px for fast local vision
+    img = Image.new("RGB", (1600, 900), color=(24, 48, 96))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    captured: dict = {}
+
+    def fake_chat_with_image(messages, image_path=None, image_paths=None, num_predict=650):
+        captured["messages"] = messages
+        captured["image_path"] = image_path
+        captured["image_paths"] = image_paths
+        captured["num_predict"] = num_predict
+        return {
+            "model": "qwen2.5vl:3b",
+            "response": "**Brief Summary:** A test equation image.\n**Solution:** x = 5.",
+        }
+
+    monkeypatch.setattr(ollama_service, "get_vision_model", lambda: "qwen2.5vl:3b")
+    monkeypatch.setattr(ollama_service, "chat_with_image", fake_chat_with_image)
+
+    app = create_app(enable_lifespan=False, enforce_auth=False)
+    client = TestClient(app)
+
+    # Empty message + valid single image should automatically use default solve+brief prompt
+    resp = client.post(
+        "/api/v1/agent/chat",
+        json={"message": "", "image_base64": data_url, "image_name": "math_problem.png", "persona": "jarvis"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["model"] == "qwen2.5vl:3b"
+    assert "x = 5" in body["response"]
+    assert body["tools_executed"][0]["tool"] == "vision_analyze_image"
+    assert len(captured["image_paths"]) == 1
+    saved_path = Path(captured["image_paths"][0])
+    assert saved_path.exists()
+    with Image.open(saved_path) as saved_img:
+        assert max(saved_img.size) <= 896
+    saved_path.unlink(missing_ok=True)
+
+    # Multi-image payload (2 images) passes both resized <= 640px images together
+    img2 = Image.new("RGB", (1280, 720), color=(96, 48, 24))
+    buf2 = io.BytesIO()
+    img2.save(buf2, format="PNG")
+    data_url2 = "data:image/png;base64," + base64.b64encode(buf2.getvalue()).decode("ascii")
+
+    multi_resp = client.post(
+        "/api/v1/agent/chat",
+        json={
+            "message": "",
+            "images": [
+                {"image_base64": data_url, "image_name": "page1.png"},
+                {"image_base64": data_url2, "image_name": "page2.png"},
+            ],
+            "persona": "jarvis",
+        },
+    )
+    assert multi_resp.status_code == 200
+    multi_body = multi_resp.json()
+    assert multi_body["tools_executed"][0]["arguments"]["count"] == 2
+    assert multi_body["tools_executed"][0]["arguments"]["images"] == ["page1.png", "page2.png"]
+    # Multiple images are stitched into ONE labeled composite sheet (<=1120px) for 3x faster local Ollama vision
+    assert len(captured["image_paths"]) == 1
+    sheet_path = Path(captured["image_paths"][0])
+    assert sheet_path.exists()
+    assert "chat_sheet_" in sheet_path.name
+    with Image.open(sheet_path) as im:
+        assert max(im.size) <= 1120
+    sheet_path.unlink(missing_ok=True)
+
+    # Reject > 4 images cleanly with HTTP 400
+    too_many = client.post(
+        "/api/v1/agent/chat",
+        json={"message": "compare", "images": [{"image_base64": data_url, "image_name": f"i{i}.png"} for i in range(5)]},
+    )
+    assert too_many.status_code == 400
+
+    # Reject invalid base64 image cleanly with HTTP 400
+    bad_resp = client.post(
+        "/api/v1/agent/chat",
+        json={"message": "solve this", "image_base64": "not-valid-base64!!!"},
+    )
+    assert bad_resp.status_code == 400
+
+    # Reject completely empty request (no text and no image) with HTTP 400
+    empty_resp = client.post("/api/v1/agent/chat", json={"message": "   "})
+    assert empty_resp.status_code == 400
+
+
 
 
 

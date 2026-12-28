@@ -1,0 +1,237 @@
+"""Read-only GitHub tools for RUDRA Agent chat backed by the encrypted Credential Vault & ExecutionBroker."""
+from __future__ import annotations
+
+from typing import Any
+
+from app.adapters.github_adapter import github_adapter, register_github_capabilities
+from app.tools.registry import tool_registry
+
+
+def _ensure_github_registered() -> None:
+    register_github_capabilities()
+
+
+@tool_registry.register(
+    name="github_account_status",
+    description="Checks whether GitHub is connected in the local vault and returns the authenticated GitHub username, repository counts, and active token scopes.",
+)
+def github_account_status() -> dict[str, Any]:
+    _ensure_github_registered()
+    if not github_adapter.has_connection():
+        return {
+            "status": "not_connected",
+            "connected": False,
+            "message": "GitHub is not connected yet. Open Capability Hub -> Connected Platforms -> GitHub -> Link Token or OAuth Connect.",
+        }
+    res = github_adapter.invoke("github.get_user", {}, actor="agent")
+    if not res.success:
+        return {
+            "status": "error",
+            "connected": False,
+            "message": res.error or "Failed to verify GitHub connection.",
+        }
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
+    name="github_list_repositories",
+    description=(
+        "Lists repositories for the connected GitHub account. "
+        "Supports filter_mode: 'all', 'empty', 'single_file', 'empty_or_single', 'public', 'private', or 'forks'. "
+        "Set check_single_file=True to also detect repositories that contain only 1 file at their root."
+    ),
+)
+def github_list_repositories(
+    filter_mode: str = "all",
+    limit: int = 30,
+    check_single_file: bool = False,
+) -> dict[str, Any]:
+    _ensure_github_registered()
+    if not github_adapter.has_connection():
+        return {
+            "status": "not_connected",
+            "connected": False,
+            "message": "GitHub is not connected yet. Open Capability Hub -> Connected Platforms -> GitHub -> Link Token or OAuth Connect.",
+        }
+    res = github_adapter.invoke(
+        "github.list_repos",
+        {
+            "filter_mode": filter_mode,
+            "limit": limit,
+            "check_single_file": check_single_file,
+        },
+        actor="agent",
+    )
+    if not res.success:
+        return {
+            "status": "error",
+            "message": res.error or "Could not fetch GitHub repositories.",
+        }
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
+    name="github_get_repository",
+    description="Gets metadata (stars, default branch, open issues, visibility, size, empty status) for a specific GitHub repository '<owner>/<repo>'.",
+)
+def github_get_repository(repo: str) -> dict[str, Any]:
+    _ensure_github_registered()
+    res = github_adapter.invoke("github.get_repo", {"repo": repo}, actor="agent")
+    if not res.success:
+        return {"status": "error", "message": res.error or f"Could not inspect repository '{repo}'."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
+    name="github_list_issues",
+    description="Lists open or closed GitHub issues for a specific repository '<owner>/<repo>'.",
+)
+def github_list_issues(repo: str, state: str = "open", limit: int = 10) -> dict[str, Any]:
+    _ensure_github_registered()
+    res = github_adapter.invoke("github.list_issues", {"repo": repo, "state": state, "limit": limit}, actor="agent")
+    if not res.success:
+        return {"status": "error", "message": res.error or f"Could not fetch issues for '{repo}'."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
+    name="github_list_pull_requests",
+    description="Lists open or closed GitHub pull requests for a specific repository '<owner>/<repo>'.",
+)
+def github_list_pull_requests(repo: str, state: str = "open", limit: int = 10) -> dict[str, Any]:
+    _ensure_github_registered()
+    res = github_adapter.invoke("github.list_prs", {"repo": repo, "state": state, "limit": limit}, actor="agent")
+    if not res.success:
+        return {"status": "error", "message": res.error or f"Could not fetch pull requests for '{repo}'."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
+    name="github_discover_repo_skills",
+    description=(
+        "Uses connected GitHub access to statically inspect another GitHub repository ('owner/repo' or https://github.com/owner/repo) "
+        "and list all SKILL.md skills inside it without cloning or running any code."
+    ),
+)
+def github_discover_repo_skills(source: str) -> dict[str, Any]:
+    from app.skills.inspector import discover_skills_in_github_repo
+
+    try:
+        info = discover_skills_in_github_repo(source)
+        info["status"] = "success"
+        return info
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
+
+
+@tool_registry.register(
+    name="github_search_skill_repos",
+    description="Searches GitHub for repositories containing agent skills matching a topic (read-only).",
+)
+def github_search_skill_repos(query: str, limit: int = 6) -> dict[str, Any]:
+    from app.skills.inspector import search_github_skill_repos
+
+    try:
+        info = search_github_skill_repos(query, limit=limit)
+        info["status"] = "success"
+        return info
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
+
+
+@tool_registry.register(
+    name="quarantine_github_skill",
+    description=(
+        "Statically fetches a skill from a GitHub repository into isolated quarantine, runs license & security checks "
+        "(zero auto-execution), and returns an import_id awaiting explicit user confirmation before installation."
+    ),
+)
+def quarantine_github_skill(source: str, subpath: str = "") -> dict[str, Any]:
+    from app.skills.store import skill_store
+
+    try:
+        res = skill_store.quarantine_from_source(source, subpath=subpath, caller_id="agent")
+        res["status"] = "quarantined"
+        return res
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
+
+
+@tool_registry.register(
+    name="confirm_and_install_skill",
+    description=(
+        "Installs and pins a previously quarantined skill ONLY after the user explicitly confirms it. "
+        "Verifies SHA-256 checksum, license gate, and security scan before enabling."
+    ),
+)
+def confirm_and_install_skill(
+    import_id: str,
+    allow_unknown_license: bool = False,
+    allow_high_risk: bool = False,
+) -> dict[str, Any]:
+    from app.skills.store import skill_store
+
+    try:
+        return skill_store.approve_and_install(
+            import_id,
+            allow_unknown_license=allow_unknown_license,
+            allow_high_risk=allow_high_risk,
+            caller_id="user_chat_confirmed",
+        )
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
+
+
+@tool_registry.register(
+    name="list_skills_status",
+    description="Lists all approved installed skills in RUDRA and any quarantined skill imports waiting for user confirmation.",
+)
+def list_skills_status() -> dict[str, Any]:
+    from app.capabilities.catalog import capability_catalog
+    from app.capabilities.schemas import CapabilityKind, CapabilityStatus, TrustState
+    from app.skills.store import skill_store
+
+    installed = [
+        {
+            "skill_id": mf.id,
+            "name": mf.name,
+            "version": mf.version,
+            "description": mf.description,
+            "source_url": mf.source.url,
+            "license": mf.source.license,
+            "triggers": list(mf.triggers or []),
+        }
+        for mf in capability_catalog.list_capabilities(kind=CapabilityKind.SKILL, status=CapabilityStatus.ENABLED)
+        if mf.trust_state == TrustState.APPROVED
+    ]
+    pending = skill_store.list_pending_quarantines()
+    return {
+        "status": "success",
+        "installed_count": len(installed),
+        "installed": installed,
+        "pending_count": len(pending),
+        "pending": pending,
+    }
+
+
+@tool_registry.register(
+    name="reject_quarantined_skill",
+    description="Discards a pending quarantined skill import without installing it.",
+)
+def reject_quarantined_skill(import_id: str) -> dict[str, Any]:
+    from app.skills.store import skill_store
+
+    try:
+        return skill_store.reject_quarantine(import_id, caller_id="user_chat")
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}

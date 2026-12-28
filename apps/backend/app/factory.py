@@ -1,3 +1,4 @@
+import os
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,6 +32,7 @@ from app.exceptions.handlers import register_exception_handlers
 from app.observability.middleware import observability_middleware
 from app.safety.auth import require_auth
 from app.services.health_monitor_service import health_monitor_service
+from app.services.ollama_service import ollama_service
 from app.services.organizer_service import organizer_service
 from app.services.telegram_service import telegram_service
 
@@ -57,6 +59,8 @@ async def default_lifespan(app: FastAPI):
     organizer_service.start_daemon()
     if settings.ENABLE_TELEGRAM:
         telegram_service.start_daemon()
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        ollama_service.warmup_active_model_async()
     yield
     if settings.ENABLE_TELEGRAM:
         telegram_service.stop_daemon()

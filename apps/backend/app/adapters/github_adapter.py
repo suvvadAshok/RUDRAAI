@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -25,6 +26,33 @@ from app.workers.execution_broker import WorkerJobEnvelope, execution_broker
 OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 GITHUB_CAPABILITY_SPECS: list[dict[str, Any]] = [
+    {
+        "id": "github.get_user",
+        "name": "GitHub Authenticated Profile",
+        "description": "Reads the connected GitHub user profile, repository counts, and active OAuth/PAT scopes.",
+        "risk_tier": CapabilityRiskTier.T0,
+        "effects": [CapabilityEffect.READ],
+        "scopes": ["github:user:read"],
+        "input_schema": {"type": "object", "properties": {}},
+        "triggers": ["github profile", "github status", "github account", "git access"],
+    },
+    {
+        "id": "github.list_repos",
+        "name": "GitHub List Repositories",
+        "description": "Lists repositories for the connected GitHub account and optionally identifies empty or single-file repositories.",
+        "risk_tier": CapabilityRiskTier.T0,
+        "effects": [CapabilityEffect.READ],
+        "scopes": ["github:repo:read"],
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "filter_mode": {"type": "string"},
+                "limit": {"type": "integer"},
+                "check_single_file": {"type": "boolean"},
+            },
+        },
+        "triggers": ["github repos", "list repositories", "empty repos", "single file repos"],
+    },
     {
         "id": "github.get_repo",
         "name": "GitHub Repository Metadata",
@@ -93,14 +121,44 @@ class GitHubConnectorAdapter:
     def set_api_base(self, api_base: str) -> None:
         self._api_base = api_base.rstrip("/")
 
-    def _headers(self, credential_handle: str | None) -> dict[str, str]:
+    @staticmethod
+    def resolve_active_handle(account_id: str | None = None) -> str | None:
+        """Returns the newest active (non-revoked, non-expired) GitHub credential handle from the vault."""
+        refs = credential_vault.list_references(provider="github")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        active: list[dict[str, Any]] = []
+        for ref in refs:
+            if ref.get("revoked"):
+                continue
+            exp_raw = ref.get("expires_at")
+            if exp_raw:
+                try:
+                    exp_dt = datetime.fromisoformat(str(exp_raw).replace("Z", "+00:00")).replace(tzinfo=None)
+                    if exp_dt < now:
+                        continue
+                except Exception:
+                    pass
+            active.append(ref)
+        if not active:
+            return None
+        if account_id:
+            for ref in active:
+                if ref.get("account_id") == account_id:
+                    return str(ref["handle"])
+        return str(active[0]["handle"])
+
+    def has_connection(self, account_id: str | None = None) -> bool:
+        return bool(self.resolve_active_handle(account_id=account_id) or os.environ.get("GITHUB_TOKEN", "").strip())
+
+    def _headers(self, credential_handle: str | None, *, auto_resolve: bool = True) -> dict[str, str]:
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "RudraGitHubConnector/1.0",
         }
         token = ""
-        if credential_handle:
-            sec = credential_vault.resolve_secret(credential_handle, expected_provider="github")
+        handle = credential_handle or (self.resolve_active_handle() if auto_resolve else None)
+        if handle:
+            sec = credential_vault.resolve_secret(handle, expected_provider="github")
             token = str(sec.get("access_token") or sec.get("pat") or "").strip()
         elif os.environ.get("GITHUB_TOKEN"):
             token = os.environ["GITHUB_TOKEN"].strip()
@@ -115,14 +173,182 @@ class GitHubConnectorAdapter:
             raise ValueError(f"Invalid repository '{repo}'. Expected '<owner>/<repo>'.")
         return clean
 
+    @staticmethod
+    def _raise_for_github_status(resp: httpx.Response) -> None:
+        if resp.status_code == 401:
+            raise PermissionError(
+                "GitHub rejected the linked token (401 Unauthorized). Please generate a fresh GitHub Personal Access Token (PAT) and re-link it in Capability Hub -> GitHub -> Link Token."
+            )
+        if resp.status_code == 403:
+            remaining = resp.headers.get("X-RateLimit-Remaining")
+            if remaining == "0":
+                raise PermissionError("GitHub API rate limit reached (403). Please retry in a few minutes.")
+            raise PermissionError(
+                "GitHub denied access (403 Forbidden). Make sure your linked token has `read:user` and `repo` (or `public_repo`) permissions."
+            )
+        resp.raise_for_status()
+
+    def _fetch_authenticated_repos(self, headers: dict[str, str], timeout: float, max_pages: int = 3) -> list[dict[str, Any]]:
+        if "Authorization" not in headers:
+            raise PermissionError(
+                "GitHub is not connected yet. Link a GitHub token in Capability Hub -> Connected Platforms -> GitHub."
+            )
+        all_repos: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            r = httpx.get(
+                f"{self._api_base}/user/repos",
+                headers=headers,
+                params={
+                    "per_page": 100,
+                    "page": page,
+                    "sort": "updated",
+                    "direction": "desc",
+                    "affiliation": "owner,collaborator,organization_member",
+                },
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            self._raise_for_github_status(r)
+            batch = r.json()
+            if not isinstance(batch, list) or not batch:
+                break
+            all_repos.extend(batch)
+            if len(batch) < 100:
+                break
+        return all_repos
+
+    def _inspect_root_contents(self, full_name: str, headers: dict[str, str], timeout: float) -> tuple[str, list[str]]:
+        """Returns (state, filenames) where state is 'empty' | 'single_file' | 'multi' | 'unknown'."""
+        try:
+            r = httpx.get(
+                f"{self._api_base}/repos/{full_name}/contents",
+                headers=headers,
+                timeout=min(timeout, 6.0),
+                follow_redirects=False,
+            )
+            if r.status_code == 404:
+                # GitHub returns 404 with {"message": "This repository is empty."} for empty repos
+                return "empty", []
+            if r.status_code != 200:
+                return "unknown", []
+            items = r.json()
+            if not isinstance(items, list):
+                return "unknown", []
+            if len(items) == 0:
+                return "empty", []
+            names = [str(it.get("name") or "") for it in items[:10]]
+            if len(items) == 1 and str(items[0].get("type") or "") == "file":
+                return "single_file", names
+            return "multi", names
+        except Exception:
+            return "unknown", []
+
     def dispatch(self, capability_id: str, arguments: dict[str, Any], envelope: WorkerJobEnvelope) -> dict[str, Any]:
-        repo = self._validate_repo(str(arguments.get("repo") or ""))
         headers = self._headers(envelope.credential_handle)
-        timeout = min(envelope.timeout_seconds, 15.0)
+        timeout = min(envelope.timeout_seconds, 20.0)
+
+        if capability_id == "github.get_user":
+            if "Authorization" not in headers:
+                raise PermissionError(
+                    "GitHub is not connected yet. Link a GitHub token in Capability Hub -> Connected Platforms -> GitHub."
+                )
+            r = httpx.get(f"{self._api_base}/user", headers=headers, timeout=timeout, follow_redirects=False)
+            self._raise_for_github_status(r)
+            d = r.json()
+            raw_scopes = str(r.headers.get("X-OAuth-Scopes") or "").strip()
+            scopes = [s.strip() for s in raw_scopes.split(",") if s.strip()] if raw_scopes else []
+            return {
+                "connected": True,
+                "login": str(d.get("login") or ""),
+                "name": str(d.get("name") or ""),
+                "html_url": str(d.get("html_url") or ""),
+                "public_repos": int(d.get("public_repos") or 0),
+                "private_repos": int(d.get("total_private_repos") or d.get("owned_private_repos") or 0),
+                "followers": int(d.get("followers") or 0),
+                "following": int(d.get("following") or 0),
+                "token_scopes": scopes,
+            }
+
+        if capability_id == "github.list_repos":
+            filter_mode = str(arguments.get("filter_mode") or "all").strip().lower()
+            limit = max(1, min(int(arguments.get("limit") or 50), 100))
+            check_single_file = bool(arguments.get("check_single_file")) or filter_mode in ("single_file", "empty_or_single")
+
+            raw_repos = self._fetch_authenticated_repos(headers, timeout=timeout)
+            normalized: list[dict[str, Any]] = []
+            for d in raw_repos:
+                size_kb = int(d.get("size") or 0)
+                normalized.append(
+                    {
+                        "full_name": str(d.get("full_name") or ""),
+                        "name": str(d.get("name") or ""),
+                        "private": bool(d.get("private", False)),
+                        "fork": bool(d.get("fork", False)),
+                        "archived": bool(d.get("archived", False)),
+                        "size_kb": size_kb,
+                        "is_empty": size_kb == 0,
+                        "is_single_file": False,
+                        "root_files": [],
+                        "default_branch": str(d.get("default_branch") or "main"),
+                        "language": str(d.get("language") or ""),
+                        "stars": int(d.get("stargazers_count") or 0),
+                        "open_issues": int(d.get("open_issues_count") or 0),
+                        "updated_at": str(d.get("updated_at") or ""),
+                        "pushed_at": str(d.get("pushed_at") or ""),
+                        "html_url": str(d.get("html_url") or ""),
+                        "description": str(d.get("description") or "")[:200],
+                    }
+                )
+
+            if check_single_file:
+                # Check root contents for small non-empty repos (capped at 25 API calls for speed & rate limits)
+                candidates = [rp for rp in normalized if not rp["is_empty"] and rp["size_kb"] <= 512]
+                for rp in candidates[:25]:
+                    state, names = self._inspect_root_contents(rp["full_name"], headers, timeout)
+                    rp["root_files"] = names
+                    if state == "empty":
+                        rp["is_empty"] = True
+                    elif state == "single_file":
+                        rp["is_single_file"] = True
+
+            empty_repos = [rp for rp in normalized if rp["is_empty"]]
+            single_file_repos = [rp for rp in normalized if rp["is_single_file"]]
+            public_count = sum(1 for rp in normalized if not rp["private"])
+            private_count = sum(1 for rp in normalized if rp["private"])
+
+            if filter_mode == "empty":
+                filtered = empty_repos
+            elif filter_mode == "single_file":
+                filtered = single_file_repos
+            elif filter_mode == "empty_or_single":
+                filtered = empty_repos + single_file_repos
+            elif filter_mode == "public":
+                filtered = [rp for rp in normalized if not rp["private"]]
+            elif filter_mode == "private":
+                filtered = [rp for rp in normalized if rp["private"]]
+            elif filter_mode == "forks":
+                filtered = [rp for rp in normalized if rp["fork"]]
+            else:
+                filtered = normalized
+
+            return {
+                "total_repos": len(normalized),
+                "public_count": public_count,
+                "private_count": private_count,
+                "empty_count": len(empty_repos),
+                "single_file_count": len(single_file_repos),
+                "filter_mode": filter_mode,
+                "checked_single_file": check_single_file,
+                "empty_repos": empty_repos[:limit],
+                "single_file_repos": single_file_repos[:limit],
+                "repos": filtered[:limit],
+            }
+
+        repo = self._validate_repo(str(arguments.get("repo") or ""))
 
         if capability_id == "github.get_repo":
             r = httpx.get(f"{self._api_base}/repos/{repo}", headers=headers, timeout=timeout, follow_redirects=False)
-            r.raise_for_status()
+            self._raise_for_github_status(r)
             d = r.json()
             return {
                 "full_name": d.get("full_name", repo),
@@ -131,6 +357,8 @@ class GitHubConnectorAdapter:
                 "stars": int(d.get("stargazers_count") or 0),
                 "open_issues": int(d.get("open_issues_count") or 0),
                 "private": bool(d.get("private", False)),
+                "size_kb": int(d.get("size") or 0),
+                "is_empty": int(d.get("size") or 0) == 0,
                 "html_url": d.get("html_url", ""),
             }
 
@@ -146,7 +374,7 @@ class GitHubConnectorAdapter:
                 timeout=timeout,
                 follow_redirects=False,
             )
-            r.raise_for_status()
+            self._raise_for_github_status(r)
             issues = [
                 {
                     "number": it.get("number"),
@@ -171,7 +399,7 @@ class GitHubConnectorAdapter:
                 timeout=timeout,
                 follow_redirects=False,
             )
-            r.raise_for_status()
+            self._raise_for_github_status(r)
             prs = [
                 {
                     "number": pr.get("number"),
@@ -195,7 +423,7 @@ class GitHubConnectorAdapter:
                 timeout=timeout,
                 follow_redirects=False,
             )
-            r.raise_for_status()
+            self._raise_for_github_status(r)
             d = r.json()
             return {
                 "created": True,
@@ -218,6 +446,7 @@ class GitHubConnectorAdapter:
     ) -> ToolResult:
         spec = next((s for s in GITHUB_CAPABILITY_SPECS if s["id"] == capability_id), None)
         scopes = list(spec["scopes"]) if spec else ["github:repo:read"]
+        resolved_handle = credential_handle or self.resolve_active_handle(account_id=account_id)
         return execution_broker.invoke(
             WorkerJobEnvelope(
                 capability_id=capability_id,
@@ -225,7 +454,7 @@ class GitHubConnectorAdapter:
                 actor=actor,
                 account_id=account_id,
                 granted_scopes=scopes,
-                credential_handle=credential_handle,
+                credential_handle=resolved_handle,
                 approval_id=approval_id,
             )
         )

@@ -14,6 +14,7 @@ from app.core.timezone import now_ist
 
 LAPTOP_REMOTE_TOOLS = frozenset({
     "get_system_status",
+    "diagnose_laptop_performance",
     "get_network_status",
     "open_application",
     "close_application",

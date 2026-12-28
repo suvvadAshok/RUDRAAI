@@ -118,6 +118,21 @@ OAUTH_PROVIDERS: dict[str, OAuthProviderConfig] = {
         },
         allowed_hosts=("graph.facebook.com", "www.facebook.com"),
     ),
+    "vercel": OAuthProviderConfig(
+        provider_id="vercel",
+        display_name="Vercel",
+        authorize_url="https://vercel.com/integrations/new",
+        token_url="https://api.vercel.com/v2/oauth/access_token",
+        revoke_url="",
+        client_id_env="VERCEL_OAUTH_CLIENT_ID",
+        client_secret_env="VERCEL_OAUTH_CLIENT_SECRET",
+        default_scopes=["projects:read", "deployments:write"],
+        scope_explanations={
+            "projects:read": "List your Vercel projects, deployments, and environment variable keys.",
+            "deployments:write": "Create/link projects and trigger deployments ONLY after your explicit confirmation.",
+        },
+        allowed_hosts=("api.vercel.com", "vercel.com"),
+    ),
 }
 
 

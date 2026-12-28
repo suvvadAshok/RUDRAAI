@@ -14,6 +14,8 @@ import app.tools.trader_tools
 import app.tools.phone_tools
 import app.tools.devpilot_tools
 import app.tools.computer_use_tools
+import app.tools.github_tools
+import app.tools.vercel_tools
 
 __all__ = [
     "BaseTool",

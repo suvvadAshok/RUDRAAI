@@ -1,3 +1,6 @@
+import os
+import threading
+
 import ollama
 
 from app.core.config import settings
@@ -11,7 +14,8 @@ from app.exceptions.custom_exceptions import (
 
 class OllamaService:
     def __init__(self):
-        self.client = ollama.Client(host=settings.OLLAMA_HOST, timeout=45.0)
+        self.client = ollama.Client(host=settings.OLLAMA_HOST, timeout=settings.OLLAMA_TIMEOUT_SECONDS)
+        self._warmup_started = False
 
     def is_connected(self) -> bool:
         try:
@@ -92,11 +96,36 @@ class OllamaService:
         except Exception as e:
             logger.debug(f"Model unload skipped for '{model_name}': {e}")
 
+    def warmup_active_model_async(self) -> None:
+        """Pre-loads the active local text model in a background thread so first chat replies are fast."""
+        if self._warmup_started or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        self._warmup_started = True
+
+        def _warm() -> None:
+            try:
+                if not self.is_connected():
+                    return
+                model = self.get_active_model()
+                logger.info(
+                    f"Pre-warming local Ollama text model '{model}' in background (keep_alive={settings.OLLAMA_TEXT_KEEP_ALIVE})."
+                )
+                self.client.chat(
+                    model=model,
+                    messages=[{"role": "user", "content": "ok"}],
+                    options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 1},
+                    keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
+                    **self.extra_chat_kwargs(model),
+                )
+                logger.info(f"Local Ollama text model '{model}' is warm and ready.")
+            except Exception as exc:
+                logger.debug(f"Background Ollama warmup skipped: {exc}")
+
+        threading.Thread(target=_warm, name="ollama-warmup", daemon=True).start()
+
     @staticmethod
     def extra_chat_kwargs(model_name: str) -> dict:
         """Disables slow hidden thinking tokens on Qwen3 models by default for fast interactive replies."""
-        import os
-
         if "qwen3" in (model_name or "").lower() and os.environ.get("OLLAMA_THINK_MODE", "").strip().lower() != "true":
             return {"think": False}
         return {}
@@ -139,6 +168,8 @@ class OllamaService:
         self,
         messages: list[dict],
         image_path: str | None = None,
+        image_paths: list[str] | None = None,
+        num_predict: int = 650,
     ) -> dict:
         vision_model = self.get_vision_model()
         text_model = self.get_active_model()
@@ -147,7 +178,20 @@ class OllamaService:
         if vision_model != text_model:
             self.unload_model(text_model)
 
-        logger.info(f"Analyzing image with vision model '{vision_model}' (num_ctx={settings.OLLAMA_NUM_CTX}, keep_alive={settings.OLLAMA_VISION_KEEP_ALIVE}).")
+        all_paths: list[str] = []
+        if image_path:
+            all_paths.append(image_path)
+        if image_paths:
+            for p in image_paths:
+                if p and p not in all_paths:
+                    all_paths.append(p)
+
+        vision_ctx = max(int(settings.OLLAMA_NUM_CTX), int(settings.OLLAMA_VISION_NUM_CTX))
+        vision_timeout = max(float(settings.OLLAMA_TIMEOUT_SECONDS), float(settings.OLLAMA_VISION_TIMEOUT_SECONDS))
+        logger.info(
+            f"Analyzing {max(1, len(all_paths))} image(s) with vision model '{vision_model}' "
+            f"(num_ctx={vision_ctx}, keep_alive={settings.OLLAMA_VISION_KEEP_ALIVE}, timeout={vision_timeout}s)."
+        )
 
         # Format messages for vision model
         formatted_messages = []
@@ -157,23 +201,25 @@ class OllamaService:
                 "content": msg.get("content", ""),
             }
             if "images" in msg:
-                item["images"] = msg["images"]
+                item["images"] = list(msg["images"])
             formatted_messages.append(item)
 
-        # Attach image to latest user message if provided
-        if image_path and formatted_messages:
+        # Attach image(s) to latest user message if provided
+        if all_paths and formatted_messages:
             if "images" not in formatted_messages[-1]:
                 formatted_messages[-1]["images"] = []
-            if image_path not in formatted_messages[-1]["images"]:
-                formatted_messages[-1]["images"].append(image_path)
+            for p in all_paths:
+                if p not in formatted_messages[-1]["images"]:
+                    formatted_messages[-1]["images"].append(p)
 
         try:
-            response = self.client.chat(
+            vision_client = ollama.Client(host=settings.OLLAMA_HOST, timeout=vision_timeout)
+            response = vision_client.chat(
                 model=vision_model,
                 messages=formatted_messages,
                 options={
-                    "num_ctx": settings.OLLAMA_NUM_CTX,
-                    "num_predict": 400,
+                    "num_ctx": vision_ctx,
+                    "num_predict": num_predict,
                 },
                 keep_alive=settings.OLLAMA_VISION_KEEP_ALIVE,
             )
@@ -185,7 +231,7 @@ class OllamaService:
 
         except Exception as e:
             logger.exception("Failed to generate vision response from Ollama.")
-            raise OllamaConnectionError() from e
+            raise OllamaConnectionError(str(e)) from e
 
 
 ollama_service = OllamaService()

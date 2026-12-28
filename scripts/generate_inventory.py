@@ -180,6 +180,7 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
 TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     # System / Desktop
     "get_system_status": {"data": "System", "side_effects": "Read-only", "scope": "system:read", "risk": "R0"},
+    "diagnose_laptop_performance": {"data": "System", "side_effects": "Read-only CPU/RAM/Disk & Top Process Diagnostics", "scope": "system:read", "risk": "R0"},
     "get_network_status": {"data": "System/Network", "side_effects": "Read-only Wi-Fi, IPv4 & Tailscale Status", "scope": "system:read", "risk": "R0"},
     "get_health_status": {"data": "Personal", "side_effects": "Read-only", "scope": "wellness:read", "risk": "R0"},
     "list_running_applications": {"data": "System", "side_effects": "Read-only", "scope": "apps:read", "risk": "R0"},
@@ -265,6 +266,26 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "computer_use_click_target": {"data": "System/Desktop", "side_effects": "Clicks Verified Accessible/Validated Target", "scope": "computer_use:input", "risk": "R2"},
     "computer_use_type_text": {"data": "System/Desktop", "side_effects": "Types Bounded Text into Verified Accessible Target", "scope": "computer_use:input", "risk": "R2"},
     "computer_use_scroll": {"data": "System/Desktop", "side_effects": "Scrolls Freshly Observed Active Desktop View", "scope": "computer_use:input", "risk": "R2"},
+    # Connected GitHub read-only tools
+    "github_account_status": {"data": "External/GitHub", "side_effects": "Read-only Connected GitHub Profile & Scope Check via Vault", "scope": "github:read", "risk": "R0"},
+    "github_list_repositories": {"data": "External/GitHub", "side_effects": "Read-only Connected GitHub Repository Listing & Empty/Single-File Scan", "scope": "github:read", "risk": "R0"},
+    "github_get_repository": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Metadata via Official REST API", "scope": "github:read", "risk": "R0"},
+    "github_list_issues": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Issues Listing", "scope": "github:read", "risk": "R0"},
+    "github_list_pull_requests": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Pull Requests Listing", "scope": "github:read", "risk": "R0"},
+    "github_discover_repo_skills": {"data": "External/GitHub", "side_effects": "Read-only Static Discovery of SKILL.md Files in a GitHub Repo", "scope": "github:read", "risk": "R0"},
+    "github_search_skill_repos": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Search for Agent Skills", "scope": "github:read", "risk": "R0"},
+    "quarantine_github_skill": {"data": "External/Skills", "side_effects": "Static Fetch & Security Scan into Isolated Quarantine (Zero Execution)", "scope": "skills:import", "risk": "R1"},
+    "confirm_and_install_skill": {"data": "Local/Skills", "side_effects": "Explicitly Confirmed SHA-Pinned Skill Install & Enable", "scope": "skills:approve", "risk": "R2"},
+    "list_skills_status": {"data": "Local/Skills", "side_effects": "Read-only List of Installed & Pending Quarantined Skills", "scope": "skills:read", "risk": "R0"},
+    "reject_quarantined_skill": {"data": "Local/Skills", "side_effects": "Removes Uninstalled Quarantined Skill Import", "scope": "skills:admin", "risk": "R1"},
+    # Connected Vercel deployment connector tools
+    "vercel_account_status": {"data": "External/Vercel", "side_effects": "Read-only Connected Vercel Account Verification via Vault", "scope": "vercel:read", "risk": "R0"},
+    "vercel_list_projects": {"data": "External/Vercel", "side_effects": "Read-only Connected Vercel Projects Listing", "scope": "vercel:read", "risk": "R0"},
+    "vercel_list_deployments": {"data": "External/Vercel", "side_effects": "Read-only Connected Vercel Deployments & URLs Listing", "scope": "vercel:read", "risk": "R0"},
+    "vercel_list_env_vars": {"data": "External/Vercel", "side_effects": "Read-only Vercel Env Var Key Names (Never Secret Values)", "scope": "vercel:read", "risk": "R0"},
+    "vercel_create_project": {"data": "External/Vercel", "side_effects": "Approval-Gated Vercel Project Creation & GitHub Repo Linking", "scope": "vercel:write", "risk": "R2"},
+    "vercel_trigger_deploy": {"data": "External/Vercel", "side_effects": "Approval-Gated Vercel Production/Preview Deployment Trigger", "scope": "vercel:write", "risk": "R2"},
+    "vercel_confirm_action": {"data": "External/Vercel", "side_effects": "Executes Explicitly Confirmed Hash-Bound Vercel Write/Deploy Action", "scope": "vercel:approve", "risk": "R2"},
 }
 
 

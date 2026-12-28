@@ -57,6 +57,7 @@ class VaultStoreRequest(BaseModel):
 
 class SkillQuarantineRequest(BaseModel):
     source: str = Field(..., min_length=3, max_length=512)
+    subpath: str = ""
     skill_id_override: str = ""
     version_override: str = ""
 
@@ -195,6 +196,7 @@ def quarantine_skill(body: SkillQuarantineRequest, request: Request) -> dict[str
     try:
         return skill_store.quarantine_from_source(
             body.source,
+            subpath=body.subpath,
             skill_id_override=body.skill_id_override,
             version_override=body.version_override,
             caller_id=_caller(request),

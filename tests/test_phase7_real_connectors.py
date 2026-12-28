@@ -352,3 +352,430 @@ def test_job_search_agent_verified_profile_explainable_scoring_scam_detection_an
     assert wk.status_code == 200
     assert len(wk.json()["entries"]) == 7
     assert all(e["status"] == "awaiting_approval" for e in wk.json()["entries"])
+
+
+def test_github_agent_chat_routing_and_empty_single_file_repos():
+    from app.services.agent_service import agent_service
+
+    register_all_phase7_connectors()
+
+    class MockGitHubUserReposHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any, extra_headers: dict[str, str] | None = None) -> None:
+            raw = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_live_chat_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            if self.path == "/user":
+                self._send(
+                    200,
+                    {
+                        "login": "suvvadAshok",
+                        "name": "Ashok",
+                        "html_url": "https://github.com/suvvadAshok",
+                        "public_repos": 3,
+                        "total_private_repos": 1,
+                        "followers": 10,
+                        "following": 5,
+                    },
+                    {"X-OAuth-Scopes": "read:user, public_repo"},
+                )
+            elif self.path.startswith("/user/repos"):
+                self._send(
+                    200,
+                    [
+                        {
+                            "full_name": "suvvadAshok/empty-sandbox",
+                            "name": "empty-sandbox",
+                            "private": False,
+                            "fork": False,
+                            "archived": False,
+                            "size": 0,
+                            "default_branch": "main",
+                            "language": None,
+                            "stargazers_count": 0,
+                            "open_issues_count": 0,
+                            "html_url": "https://github.com/suvvadAshok/empty-sandbox",
+                        },
+                        {
+                            "full_name": "suvvadAshok/readme-only",
+                            "name": "readme-only",
+                            "private": False,
+                            "fork": False,
+                            "archived": False,
+                            "size": 4,
+                            "default_branch": "main",
+                            "language": None,
+                            "stargazers_count": 1,
+                            "open_issues_count": 0,
+                            "html_url": "https://github.com/suvvadAshok/readme-only",
+                        },
+                        {
+                            "full_name": "suvvadAshok/RUDRAAI",
+                            "name": "RUDRAAI",
+                            "private": True,
+                            "fork": False,
+                            "archived": False,
+                            "size": 1200,
+                            "default_branch": "main",
+                            "language": "Python",
+                            "stargazers_count": 12,
+                            "open_issues_count": 2,
+                            "html_url": "https://github.com/suvvadAshok/RUDRAAI",
+                        },
+                    ],
+                )
+            elif self.path == "/repos/suvvadAshok/readme-only/contents":
+                self._send(200, [{"name": "README.md", "type": "file"}])
+            else:
+                self._send(404, {"message": "Not Found"})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockGitHubUserReposHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    gh_handle = credential_vault.store_secret(
+        provider="github",
+        account_id="default",
+        secret_payload={"access_token": "gh_live_chat_tok"},
+        scopes=["read:user", "public_repo"],
+    )["handle"]
+    try:
+        github_adapter.set_api_base(base)
+
+        # 1. Tenglish GitHub access check (exact phrasing from user screenshot)
+        res_access = agent_service._try_fast_intent_route("git access anthaa vundi kadaa....", "jarvis")
+        assert res_access is not None
+        reply_access, tools_access = res_access
+        assert "@suvvadAshok" in reply_access
+        assert "GitHub is connected and active" in reply_access
+        assert tools_access[0]["tool"] == "github_account_status"
+
+        # 2. Tenglish empty + single-file repo check (exact phrasing from user screenshot)
+        res_empty_single = agent_service._try_fast_intent_route("empty repositors emainaa vunnayaa, single file", "jarvis")
+        assert res_empty_single is not None
+        reply_es, tools_es = res_empty_single
+        assert "suvvadAshok/empty-sandbox" in reply_es
+        assert "suvvadAshok/readme-only" in reply_es
+        assert "README.md" in reply_es
+        assert tools_es[0]["tool"] == "github_list_repositories"
+
+        # 3. General repo list query
+        res_list = agent_service._try_fast_intent_route("show my github repos", "jarvis")
+        assert res_list is not None
+        assert "RUDRAAI" in res_list[0]
+        assert "GitHub Repositories Scanned: 3" in res_list[0]
+
+        # 4. Guardrails: browser open & tab commands are NOT hijacked by GitHub API router
+        assert agent_service._try_github_fast_route("open github", "open github", "jarvis") is None
+        assert agent_service._try_github_fast_route("close the github tab", "close the github tab", "jarvis") is None
+        assert agent_service._try_github_fast_route("git status", "git status", "jarvis") is None
+    finally:
+        credential_vault.revoke_handle(gh_handle)
+        github_adapter.set_api_base("https://api.github.com")
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_github_skill_discovery_quarantine_and_user_confirmation_in_chat(tmp_path, monkeypatch):
+    import base64
+
+    from app.services.agent_service import agent_service
+    from app.skills import store as store_mod
+    from app.skills.loader import find_matching_installed_skills
+    from app.skills.store import ManagedSkillStore
+
+    isolated_store = ManagedSkillStore(store_root=tmp_path / "cap_store")
+    monkeypatch.setattr(store_mod, "skill_store", isolated_store)
+
+    pdf_skill_md = (
+        "---\n"
+        "name: PDF Helper\n"
+        "description: Extract and summarize PDF tables cleanly.\n"
+        "version: 1.0.0\n"
+        "triggers: [pdf, summarize pdf]\n"
+        "---\n"
+        "# PDF Helper\nAlways extract tables with column alignment intact.\n"
+    )
+    sql_skill_md = (
+        "---\n"
+        "name: SQL Reviewer\n"
+        "description: Review SQL queries for index usage.\n"
+        "version: 1.0.0\n"
+        "triggers: [sql review]\n"
+        "---\n"
+        "# SQL Reviewer\nCheck missing indexes and full table scans.\n"
+    )
+    mit_lic = "MIT License\nPermission is hereby granted, free of charge."
+
+    def _b64(txt: str) -> str:
+        return base64.b64encode(txt.encode("utf-8")).decode("ascii")
+
+    class MockSkillRepoHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            # Verify connected GitHub token from encrypted vault is sent automatically!
+            if self.headers.get("Authorization") != "Bearer gh_skill_import_tok":
+                self._send(401, {"message": "Unauthorized"})
+                return
+            if self.path == "/repos/acme/agent-skills":
+                self._send(
+                    200,
+                    {
+                        "full_name": "acme/agent-skills",
+                        "default_branch": "main",
+                        "private": True,
+                        "stargazers_count": 42,
+                        "description": "Curated agent skills",
+                        "license": {"spdx_id": "MIT"},
+                    },
+                )
+            elif self.path == "/repos/acme/agent-skills/commits/main":
+                self._send(200, {"sha": "abc123def4567890abc123def4567890abc123de"})
+            elif self.path.startswith("/repos/acme/agent-skills/git/trees/"):
+                self._send(
+                    200,
+                    {
+                        "tree": [
+                            {"path": "LICENSE", "type": "blob"},
+                            {"path": "skills/pdf/SKILL.md", "type": "blob"},
+                            {"path": "skills/sql/SKILL.md", "type": "blob"},
+                        ]
+                    },
+                )
+            elif self.path.startswith("/repos/acme/agent-skills/contents/LICENSE"):
+                self._send(200, {"content": _b64(mit_lic)})
+            elif self.path.startswith("/repos/acme/agent-skills/contents/skills/pdf/SKILL.md"):
+                self._send(200, {"content": _b64(pdf_skill_md)})
+            elif self.path.startswith("/repos/acme/agent-skills/contents/skills/sql/SKILL.md"):
+                self._send(200, {"content": _b64(sql_skill_md)})
+            else:
+                self._send(404, {"message": self.path})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockSkillRepoHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    gh_handle = credential_vault.store_secret(
+        provider="github",
+        account_id="default",
+        secret_payload={"access_token": "gh_skill_import_tok"},
+        scopes=["read:user", "repo"],
+    )["handle"]
+    try:
+        github_adapter.set_api_base(base)
+
+        # 1. Discover skills inside another (even private!) GitHub repository
+        disc_route = agent_service._try_fast_intent_route("get skills from https://github.com/acme/agent-skills", "jarvis")
+        assert disc_route is not None
+        disc_reply, _ = disc_route
+        assert "Found 2 Skills in `acme/agent-skills`" in disc_reply
+        assert "PDF Helper" in disc_reply
+        assert "SQL Reviewer" in disc_reply
+
+        # 2. Quarantine a specific skill by short name ('pdf' -> 'skills/pdf') — NOT installed until user confirms!
+        q_route = agent_service._try_fast_intent_route("get skill pdf from acme/agent-skills", "jarvis")
+        assert q_route is not None
+        q_reply, q_tools = q_route
+        assert "Skill Quarantined for Your Review" in q_reply
+        assert "Waiting for your confirmation" in q_reply
+        import_id = q_tools[0]["result"]
+        assert import_id.startswith("q_")
+
+        # Unconfirmed skill must NOT be active yet
+        assert find_matching_installed_skills("please summarize pdf report") == []
+
+        # 3. User explicitly confirms installation in chat
+        conf_route = agent_service._try_fast_intent_route(f"confirm skill {import_id}", "jarvis")
+        assert conf_route is not None
+        conf_reply, _ = conf_route
+        assert "Skill Confirmed, Pinned & Enabled" in conf_reply
+        assert "skill.pdf_helper" in conf_reply
+
+        # 4. Now the approved skill is progressively matched and loaded for matching user prompts!
+        matched = find_matching_installed_skills("please summarize pdf report")
+        assert len(matched) == 1
+        assert matched[0]["skill_id"] == "skill.pdf_helper"
+        assert "column alignment intact" in matched[0]["instructions"]
+    finally:
+        credential_vault.revoke_handle(gh_handle)
+        github_adapter.set_api_base("https://api.github.com")
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_vercel_connector_vault_projects_deployments_and_confirmed_deploy(phase7_client):
+    from app.adapters.vercel_adapter import vercel_adapter
+    from app.services.agent_service import agent_service
+
+    client, headers = phase7_client
+
+    # 1. Vercel appears in /api/v2/oauth/providers for Capability Hub UI
+    prov_resp = client.get("/api/v2/oauth/providers", headers=headers)
+    assert prov_resp.status_code == 200
+    provs = {p["provider"]: p for p in prov_resp.json()["providers"]}
+    assert "vercel" in provs
+
+    class MockVercelHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != "Bearer vcl_test_secret_tok":
+                self._send(401, {"error": {"message": "Invalid token"}})
+                return
+            if self.path == "/v2/user":
+                self._send(200, {"user": {"id": "usr_1", "username": "ashok-dev", "email": "ashok@example.com"}})
+            elif self.path.startswith("/v9/projects/my-portfolio/env"):
+                self._send(
+                    200,
+                    {
+                        "envs": [
+                            {"key": "API_SECRET", "value": "SUPER_SECRET_NEVER_RETURN", "type": "encrypted", "target": ["production"]},
+                        ]
+                    },
+                )
+            elif self.path.startswith("/v9/projects/my-portfolio"):
+                self._send(
+                    200,
+                    {
+                        "id": "prj_123",
+                        "name": "my-portfolio",
+                        "link": {"type": "github", "org": "suvvadAshok", "repo": "my-portfolio", "productionBranch": "main"},
+                    },
+                )
+            elif self.path.startswith("/v9/projects"):
+                self._send(
+                    200,
+                    {
+                        "projects": [
+                            {
+                                "id": "prj_123",
+                                "name": "my-portfolio",
+                                "framework": "nextjs",
+                                "link": {"org": "suvvadAshok", "repo": "my-portfolio"},
+                                "latestDeployments": [{"url": "my-portfolio.vercel.app", "readyState": "READY"}],
+                            }
+                        ]
+                    },
+                )
+            elif self.path.startswith("/v6/deployments"):
+                self._send(
+                    200,
+                    {
+                        "deployments": [
+                            {
+                                "uid": "dpl_1",
+                                "name": "my-portfolio",
+                                "url": "my-portfolio-abc.vercel.app",
+                                "readyState": "READY",
+                                "target": "production",
+                                "meta": {"githubCommitMessage": "feat: hero section"},
+                            }
+                        ]
+                    },
+                )
+            else:
+                self._send(404, {"error": {"message": self.path}})
+
+        def do_POST(self) -> None:
+            if self.headers.get("Authorization") != "Bearer vcl_test_secret_tok":
+                self._send(401, {"error": {"message": "Invalid token"}})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path.startswith("/v10/projects"):
+                self._send(200, {"id": "prj_new_1", "name": body["name"], "framework": body.get("framework", "")})
+            elif self.path.startswith("/v13/deployments"):
+                self._send(
+                    200,
+                    {
+                        "id": "dpl_new_99",
+                        "url": "my-portfolio-live.vercel.app",
+                        "readyState": "BUILDING",
+                        "inspectorUrl": "https://vercel.com/ashok-dev/my-portfolio/dpl_new_99",
+                    },
+                )
+            else:
+                self._send(404, {"error": {"message": self.path}})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockVercelHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    vcl_handle = credential_vault.store_secret(
+        provider="vercel",
+        account_id="default",
+        secret_payload={"access_token": "vcl_test_secret_tok"},
+        scopes=["projects:read", "deployments:write"],
+    )["handle"]
+    try:
+        vercel_adapter.set_api_base(base)
+
+        # 2. Account check, project list, deployment list, env keys (never leaks secret value!)
+        r_status = agent_service._try_fast_intent_route("is vercel connected?", "jarvis")
+        assert r_status is not None and "@ashok-dev" in r_status[0]
+
+        r_projs = agent_service._try_fast_intent_route("list my vercel projects", "jarvis")
+        assert r_projs is not None and "my-portfolio" in r_projs[0]
+
+        r_deps = agent_service._try_fast_intent_route("vercel deployments", "jarvis")
+        assert r_deps is not None and "my-portfolio-abc.vercel.app" in r_deps[0]
+
+        r_env = agent_service._try_fast_intent_route("vercel env vars for my-portfolio", "jarvis")
+        assert r_env is not None and "API_SECRET" in r_env[0]
+        assert "SUPER_SECRET_NEVER_RETURN" not in r_env[0]
+
+        # 3. Confirmation-gated project setup & deployment flow
+        r_setup = agent_service._try_fast_intent_route("setup vercel for suvvadAshok/new-web-app", "jarvis")
+        assert r_setup is not None and "Confirmation" in r_setup[0] and "cap_apr_" in r_setup[0]
+
+        r_conf_setup = agent_service._try_fast_intent_route("confirm vercel", "jarvis")
+        assert r_conf_setup is not None and "Vercel Project Created & Linked" in r_conf_setup[0]
+
+        r_deploy = agent_service._try_fast_intent_route("deploy my-portfolio on vercel", "jarvis")
+        assert r_deploy is not None and "Ready for Confirmation" in r_deploy[0]
+
+        r_conf_deploy = agent_service._try_fast_intent_route("confirm vercel", "jarvis")
+        assert r_conf_deploy is not None and "Vercel Deployment Triggered" in r_conf_deploy[0]
+        assert "https://my-portfolio-live.vercel.app" in r_conf_deploy[0]
+
+        # 4. Guardrail: 'open vercel' is NOT hijacked by Vercel API route
+        assert agent_service._try_vercel_fast_route("open vercel", "open vercel", "jarvis") is None
+    finally:
+        credential_vault.revoke_handle(vcl_handle)
+        vercel_adapter.set_api_base("https://api.vercel.com")
+        srv.shutdown()
+        srv.server_close()
