@@ -22,6 +22,7 @@ from app.capabilities.schemas import (
     TrustState,
 )
 from app.capabilities.vault import credential_vault
+from app.observability.redaction import redact_secrets
 from app.workers.execution_broker import WorkerJobEnvelope, execution_broker
 
 OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -67,6 +68,24 @@ VERCEL_CAPABILITY_SPECS: list[dict[str, Any]] = [
             },
         },
         "triggers": ["vercel deployments", "deployment status"],
+    },
+    {
+        "id": "vercel.get_deployment_logs",
+        "name": "Vercel Get Deployment Error & Build Logs",
+        "description": "Fetches detailed status, error code/message, and recent build log lines for a Vercel deployment (defaults to the latest failed deployment of a project).",
+        "risk_tier": CapabilityRiskTier.T0,
+        "effects": [CapabilityEffect.READ],
+        "scopes": ["vercel:deployments:read"],
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string"},
+                "deployment_id": {"type": "string"},
+                "limit": {"type": "integer"},
+                "team_id": {"type": "string"},
+            },
+        },
+        "triggers": ["vercel deployment error", "vercel build logs", "why did vercel fail"],
     },
     {
         "id": "vercel.list_env_vars",
@@ -368,6 +387,146 @@ class VercelConnectorAdapter:
                     }
                 )
             return {"project": proj_name, "count": len(deployments), "deployments": deployments}
+
+        if capability_id == "vercel.get_deployment_logs":
+            proj_name = str(arguments.get("project") or "").strip()
+            dep_id = str(arguments.get("deployment_id") or "").strip()
+            limit = max(10, min(int(arguments.get("limit") or 80), 200))
+
+            chosen_summary: dict[str, Any] = {}
+            if not dep_id:
+                params_list: dict[str, Any] = {**base_params, "limit": 10}
+                if proj_name:
+                    proj_meta = self._resolve_project_detail(proj_name, headers, team_id, timeout)
+                    if proj_meta and proj_meta.get("id"):
+                        params_list["projectId"] = str(proj_meta["id"])
+                    else:
+                        params_list["app"] = proj_name
+                r_list = httpx.get(
+                    f"{self._api_base}/v6/deployments",
+                    headers=headers,
+                    params=params_list,
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+                self._raise_for_vercel_status(r_list)
+                raw_deps = r_list.json().get("deployments") or []
+                if not raw_deps:
+                    scope = f" for project '{proj_name}'" if proj_name else ""
+                    raise ValueError(f"No Vercel deployments found{scope}.")
+                failed = [
+                    d for d in raw_deps
+                    if str(d.get("readyState") or d.get("state") or "").upper() in ("ERROR", "FAILED", "CANCELED")
+                ]
+                chosen_summary = failed[0] if failed else raw_deps[0]
+                dep_id = str(chosen_summary.get("uid") or chosen_summary.get("id") or "").strip()
+                if not dep_id:
+                    raise ValueError("Latest Vercel deployment did not include a deployment ID.")
+
+            # 1. Fetch deployment detail for errorCode / errorMessage / metadata
+            detail_obj: dict[str, Any] = dict(chosen_summary)
+            r_det = httpx.get(
+                f"{self._api_base}/v13/deployments/{dep_id}",
+                headers=headers,
+                params=base_params,
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            if r_det.status_code == 200:
+                try:
+                    det_json = r_det.json()
+                    if isinstance(det_json, dict):
+                        detail_obj.update(det_json)
+                except Exception:
+                    pass
+            elif r_det.status_code in (401, 403):
+                self._raise_for_vercel_status(r_det)
+
+            # 2. Fetch deployment build events/logs (v3 primary, v2 fallback)
+            raw_events: list[dict[str, Any]] = []
+            events_params = {**base_params, "builds": "1", "direction": "backward", "limit": limit}
+            for ev_path in (f"/v3/deployments/{dep_id}/events", f"/v2/deployments/{dep_id}/events"):
+                r_ev = httpx.get(
+                    f"{self._api_base}{ev_path}",
+                    headers=headers,
+                    params=events_params,
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+                if r_ev.status_code in (401, 403):
+                    self._raise_for_vercel_status(r_ev)
+                if r_ev.status_code != 200:
+                    continue
+                try:
+                    parsed = r_ev.json()
+                    if isinstance(parsed, list):
+                        raw_events = [item for item in parsed if isinstance(item, dict)]
+                    elif isinstance(parsed, dict) and isinstance(parsed.get("events"), list):
+                        raw_events = [item for item in parsed["events"] if isinstance(item, dict)]
+                except Exception:
+                    # Handle NDJSON streaming responses gracefully
+                    import json as _json
+
+                    for raw_line in r_ev.text.splitlines():
+                        raw_line = raw_line.strip()
+                        if not raw_line:
+                            continue
+                        try:
+                            obj = _json.loads(raw_line)
+                            if isinstance(obj, dict):
+                                raw_events.append(obj)
+                        except Exception:
+                            pass
+                if raw_events:
+                    break
+
+            # Sort chronologically if timestamps exist (direction=backward returns newest-first)
+            if raw_events and any(isinstance(ev.get("created") or ev.get("date"), (int, float)) for ev in raw_events):
+                raw_events.sort(key=lambda ev: float(ev.get("created") or ev.get("date") or 0))
+
+            log_lines: list[str] = []
+            error_lines: list[str] = []
+            err_pattern = re.compile(
+                r"\b(error|failed|err!|exception|traceback|syntaxerror|typeerror|referenceerror|module\s+not\s+found|cannot\s+find|not\s+found|exited\s+with|command\s+\".*\"\s+exited|invalid|enoent)\b",
+                re.IGNORECASE,
+            )
+            for ev in raw_events:
+                payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                text_val = str(ev.get("text") or payload.get("text") or ev.get("message") or "").strip()
+                if not text_val:
+                    continue
+                ev_type = str(ev.get("type") or "").lower()
+                for subline in text_val.splitlines():
+                    cleaned = redact_secrets(subline.strip())
+                    if not cleaned:
+                        continue
+                    clipped = cleaned[:300]
+                    log_lines.append(clipped)
+                    if ev_type in ("stderr", "error", "fatal") or err_pattern.search(clipped):
+                        error_lines.append(clipped)
+
+            u_val = str(detail_obj.get("url") or "")
+            full_url = f"https://{u_val}" if u_val and not u_val.startswith("http") else u_val
+            meta = detail_obj.get("meta") if isinstance(detail_obj.get("meta"), dict) else {}
+            error_obj = detail_obj.get("error") if isinstance(detail_obj.get("error"), dict) else {}
+            err_code = str(detail_obj.get("errorCode") or error_obj.get("code") or "")
+            err_message = redact_secrets(str(detail_obj.get("errorMessage") or error_obj.get("message") or ""))
+
+            return {
+                "deployment_id": dep_id,
+                "project": str(detail_obj.get("name") or proj_name or ""),
+                "state": str(detail_obj.get("readyState") or detail_obj.get("state") or ""),
+                "target": str(detail_obj.get("target") or "production"),
+                "url": full_url,
+                "inspector_url": str(detail_obj.get("inspectorUrl") or ""),
+                "commit_message": str(meta.get("githubCommitMessage") or "")[:120],
+                "branch": str(meta.get("githubCommitRef") or ""),
+                "error_code": err_code,
+                "error_message": err_message,
+                "error_lines": error_lines[-20:],
+                "log_tail": log_lines[-25:],
+                "total_log_lines": len(log_lines),
+            }
 
         if capability_id == "vercel.list_env_vars":
             project = str(arguments.get("project") or "").strip()

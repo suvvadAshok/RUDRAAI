@@ -89,6 +89,7 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "find_large_files": ToolPolicySpec(RiskTier.R0, "files:read", 20),
     "list_directory": ToolPolicySpec(RiskTier.R0, "files:read", 15),
     "read_file_content": ToolPolicySpec(RiskTier.R2, "files:read", 15),
+    "write_file_content": ToolPolicySpec(RiskTier.R2, "files:write", 15),
     "download_file": ToolPolicySpec(RiskTier.R2, "files:read", 20),
     "upload_file": ToolPolicySpec(RiskTier.R2, "files:write", 20),
     "open_folder": ToolPolicySpec(RiskTier.R1, "files:open", 10),
@@ -161,6 +162,7 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "vercel_account_status": ToolPolicySpec(RiskTier.R0, "vercel:read", 15),
     "vercel_list_projects": ToolPolicySpec(RiskTier.R0, "vercel:read", 20),
     "vercel_list_deployments": ToolPolicySpec(RiskTier.R0, "vercel:read", 20),
+    "vercel_get_deployment_logs": ToolPolicySpec(RiskTier.R0, "vercel:read", 25),
     "vercel_list_env_vars": ToolPolicySpec(RiskTier.R0, "vercel:read", 15),
     "vercel_create_project": ToolPolicySpec(RiskTier.R2, "vercel:write", 20),
     "vercel_trigger_deploy": ToolPolicySpec(RiskTier.R2, "vercel:write", 25),
@@ -342,8 +344,13 @@ class SafetyPolicyEngine:
             return PolicyDecision(allowed=True, risk_tier=RiskTier.R0, scope=spec.permission_scope, reason=reason)
 
         # 4. Filesystem path boundary & sensitive-file protection
-        if tool_name in ("read_file_content", "download_file"):
-            ok, _, reason = validate_filesystem_path(str(args.get("file_path", "")))
+        if tool_name in ("read_file_content", "download_file", "write_file_content"):
+            raw_fp = str(args.get("file_path", ""))
+            if tool_name in ("read_file_content", "write_file_content"):
+                from app.tools.file_tools import _resolve_approved_path
+
+                raw_fp = _resolve_approved_path(raw_fp, for_write=(tool_name == "write_file_content"))
+            ok, _, reason = validate_filesystem_path(raw_fp)
             if not ok:
                 return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
         elif tool_name == "upload_file":
@@ -353,7 +360,10 @@ class SafetyPolicyEngine:
         elif tool_name == "list_directory":
             dir_path = str(args.get("dir_path", "") or "").strip()
             if dir_path:
-                ok, _, reason = validate_filesystem_path(dir_path)
+                from app.tools.file_tools import _resolve_approved_path
+
+                resolved_dir = _resolve_approved_path(dir_path, for_write=False)
+                ok, _, reason = validate_filesystem_path(resolved_dir)
                 if not ok:
                     return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
         elif tool_name in ("search_files", "find_large_files"):

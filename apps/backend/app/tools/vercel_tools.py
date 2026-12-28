@@ -80,6 +80,37 @@ def vercel_list_deployments(project: str = "", limit: int = 10, team_id: str = "
 
 
 @tool_registry.register(
+    name="vercel_get_deployment_logs",
+    description=(
+        "Fetches the actual error code, error message, and build log lines for a Vercel deployment "
+        "(defaults to the latest failed deployment of the specified project)."
+    ),
+)
+def vercel_get_deployment_logs(
+    project: str = "",
+    deployment_id: str = "",
+    limit: int = 80,
+    team_id: str = "",
+) -> dict[str, Any]:
+    _ensure_vercel_registered()
+    if not vercel_adapter.has_connection():
+        return _not_connected_payload()
+    args: dict[str, Any] = {"limit": limit}
+    if project:
+        args["project"] = project
+    if deployment_id:
+        args["deployment_id"] = deployment_id
+    if team_id:
+        args["team_id"] = team_id
+    res = vercel_adapter.invoke("vercel.get_deployment_logs", args, actor="agent")
+    if not res.success:
+        return {"status": "error", "message": res.error or "Could not fetch Vercel deployment logs."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
     name="vercel_list_env_vars",
     description="Lists environment variable key names and target environments for a Vercel project (never exposes secret values).",
 )
