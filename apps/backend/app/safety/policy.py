@@ -154,6 +154,14 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "confirm_and_install_skill": ToolPolicySpec(RiskTier.R2, "skills:approve", 20),
     "list_skills_status": ToolPolicySpec(RiskTier.R0, "skills:read", 10),
     "reject_quarantined_skill": ToolPolicySpec(RiskTier.R1, "skills:admin", 10),
+    # Connected Vercel deployment connector tools (vault-backed + exact-content approval for writes)
+    "vercel_account_status": ToolPolicySpec(RiskTier.R0, "vercel:read", 15),
+    "vercel_list_projects": ToolPolicySpec(RiskTier.R0, "vercel:read", 20),
+    "vercel_list_deployments": ToolPolicySpec(RiskTier.R0, "vercel:read", 20),
+    "vercel_list_env_vars": ToolPolicySpec(RiskTier.R0, "vercel:read", 15),
+    "vercel_create_project": ToolPolicySpec(RiskTier.R2, "vercel:write", 20),
+    "vercel_trigger_deploy": ToolPolicySpec(RiskTier.R2, "vercel:write", 25),
+    "vercel_confirm_action": ToolPolicySpec(RiskTier.R2, "vercel:approve", 25),
 }
 
 

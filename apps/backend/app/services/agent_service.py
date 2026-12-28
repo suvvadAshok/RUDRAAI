@@ -279,6 +279,17 @@ class AgentService:
                 "reject_quarantined_skill",
             ])
 
+        if any(k in msg for k in ["vercel", "deploy", "deployment", "deployments", "redeploy"]):
+            selected.update([
+                "vercel_account_status",
+                "vercel_list_projects",
+                "vercel_list_deployments",
+                "vercel_list_env_vars",
+                "vercel_create_project",
+                "vercel_trigger_deploy",
+                "vercel_confirm_action",
+            ])
+
         if any(k in msg for k in ["alarm", "wake", "schedule", "agenda", "plan", "task", "todo", "meeting"]):
             selected.update(["set_alarm", "list_alarms", "delete_alarm", "add_schedule_item", "get_today_schedule", "complete_schedule_item"])
 
@@ -573,6 +584,183 @@ class AgentService:
 
         return None
 
+    def _try_vercel_fast_route(self, msg: str, lower: str, persona: str) -> tuple[str, list[dict]] | None:
+        """Fast deterministic router for connected Vercel projects, deployments & confirmed deploys."""
+        if re.match(r"^(?:please\s+)?(?:open|launch|start|close|kill|run)\s+", lower):
+            return None
+        if re.search(r"\b(?:chrome|edge|browser)\s+tabs?\b|\btabs?\b", lower):
+            return None
+
+        # 1. Confirm or reject pending Vercel action (exact-content approval)
+        m_v_conf = re.search(
+            r"\b(confirm|approve|reject|cancel)\s+(?:the\s+)?(?:vercel|deploy|deployment)(?:\s+(?:action|deploy|project))?(?:\s+(cap_apr_[a-f0-9]{6,16}))?\b",
+            lower,
+        )
+        m_v_conf_id = re.search(r"\b(confirm|approve|reject|cancel)\b.*?\b(cap_apr_[a-f0-9]{6,16})\b", lower)
+        if m_v_conf or m_v_conf_id:
+            verb = (m_v_conf.group(1) if m_v_conf else m_v_conf_id.group(1)).lower()
+            aid = (m_v_conf.group(2) if (m_v_conf and m_v_conf.group(2)) else (m_v_conf_id.group(2) if m_v_conf_id else "")) or ""
+            approve = verb in ("confirm", "approve")
+            res = tool_registry.execute_tool("vercel_confirm_action", {"approval_id": aid, "approve": approve})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **Vercel Confirmation:** {data.get('message') or res.get('error') or 'No pending Vercel action found.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled Vercel action `{data.get('approval_id', aid)}`** ({data.get('summary', '')}). Nothing was changed on Vercel.", [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
+            cap_id = data.get("capability_id", "")
+            if cap_id == "vercel.create_project":
+                repo_note = f"\n• **Linked GitHub Repo:** `{data['github_repo']}`" if data.get("github_repo") else ""
+                reply = (
+                    f"▲ **Vercel Project Created & Linked!**\n"
+                    f"• **Project:** `{data.get('name', '')}` (`{data.get('id', '')}`){repo_note}\n\n"
+                    f"You can now deploy it anytime by saying: `deploy {data.get('name', '')} on vercel`."
+                )
+                return reply, [{"tool": "vercel_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": f"created {data.get('name', '')}"}]
+            if cap_id == "vercel.trigger_deploy":
+                insp = f"\n• **Inspector:** {data['inspector_url']}" if data.get("inspector_url") else ""
+                reply = (
+                    f"🚀 **Vercel Deployment Triggered!**\n"
+                    f"• **Project:** `{data.get('project', '')}` ({data.get('target', 'production')})\n"
+                    f"• **State:** `{data.get('state', 'QUEUED')}`\n"
+                    f"• **URL:** {data.get('url', '')}{insp}"
+                )
+                return reply, [{"tool": "vercel_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": data.get("url", "triggered")}]
+            return f"✅ **Vercel action completed** (`{cap_id}`).", [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": "completed"}]
+
+        if "vercel" not in lower:
+            return None
+
+        m_owner_repo = re.search(r"\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b", msg)
+
+        # 2. Setup / Create & link a GitHub repo as a Vercel project (confirmation-gated)
+        if any(k in lower for k in ("setup", "set up", "create", "link", "connect repo", "add project", "new project")):
+            gh_repo = m_owner_repo.group(1) if m_owner_repo else ""
+            proj_name = ""
+            if gh_repo:
+                proj_name = gh_repo.split("/", 1)[1].lower()
+            else:
+                m_pn = re.search(r"\b(?:project|app|called|named|for)\s+([A-Za-z0-9._-]{2,80})\b", msg, re.IGNORECASE)
+                if m_pn and m_pn.group(1).lower() not in ("vercel", "on", "to", "in", "my"):
+                    proj_name = m_pn.group(1).lower()
+            if proj_name:
+                args_cp: dict[str, Any] = {"name": proj_name}
+                if gh_repo:
+                    args_cp["github_repo"] = gh_repo
+                res = tool_registry.execute_tool("vercel_create_project", args_cp)
+                data = _result_dict(res)
+                if data.get("status") == "approval_required" and data.get("approval_id"):
+                    aid = data["approval_id"]
+                    return (
+                        f"▲ **Vercel Project Setup Ready for Confirmation (`{aid}`)**\n"
+                        f"• **Action:** {data.get('summary', '')}\n\n"
+                        f"Reply **`confirm vercel {aid}`** (or **`confirm vercel`**) to create & link it on Vercel, or **`cancel vercel {aid}`** to abort."
+                    ), [{"tool": "vercel_create_project", "arguments": args_cp, "result": f"approval_required:{aid}"}]
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not propose Vercel project setup.'}", []
+
+        # 3. Deploy / Redeploy a project or GitHub repo to Vercel (confirmation-gated)
+        if any(k in lower for k in ("deploy", "redeploy", "ship", "publish")) and not any(k in lower for k in ("deployments", "deployment status", "list deploy", "show deploy", "recent deploy", "check deploy")):
+            target = "preview" if "preview" in lower else "production"
+            m_branch = re.search(r"\bbranch\s+([A-Za-z0-9._/\-]{1,80})\b", msg, re.IGNORECASE)
+            ref = m_branch.group(1) if m_branch else ""
+            gh_repo = m_owner_repo.group(1) if m_owner_repo else ""
+            proj_name = gh_repo.split("/", 1)[1].lower() if gh_repo else ""
+            if not proj_name:
+                m_dp = re.search(r"\b(?:(?:re)?deploy|ship|publish)\s+([A-Za-z0-9._-]{2,80})\b", msg, re.IGNORECASE)
+                if m_dp and m_dp.group(1).lower() not in ("to", "on", "in", "vercel", "my", "this", "it"):
+                    proj_name = m_dp.group(1)
+            if proj_name:
+                args_dp: dict[str, Any] = {"project": proj_name, "target": target}
+                if gh_repo:
+                    args_dp["github_repo"] = gh_repo
+                if ref:
+                    args_dp["ref"] = ref
+                res = tool_registry.execute_tool("vercel_trigger_deploy", args_dp)
+                data = _result_dict(res)
+                if data.get("status") == "approval_required" and data.get("approval_id"):
+                    aid = data["approval_id"]
+                    return (
+                        f"🚀 **Vercel Deployment Ready for Confirmation (`{aid}`)**\n"
+                        f"• **Action:** {data.get('summary', '')}\n\n"
+                        f"Reply **`confirm vercel {aid}`** (or **`confirm vercel`**) to start deploying on Vercel, or **`cancel vercel {aid}`** to cancel."
+                    ), [{"tool": "vercel_trigger_deploy", "arguments": args_dp, "result": f"approval_required:{aid}"}]
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not propose Vercel deployment.'}", []
+
+        # 4. List environment variable keys for a Vercel project
+        if any(k in lower for k in ("env", "environment variable", "env var")):
+            m_env_p = re.search(r"\b(?:for|in|of|on)\s+([A-Za-z0-9._-]{2,80})\b", msg, re.IGNORECASE)
+            proj = m_env_p.group(1) if (m_env_p and m_env_p.group(1).lower() != "vercel") else ""
+            if proj:
+                res = tool_registry.execute_tool("vercel_list_env_vars", {"project": proj})
+                data = _result_dict(res)
+                if res.get("success") and data.get("status") == "success":
+                    envs = data.get("env_vars") or []
+                    if not envs:
+                        return f"▲ Project **`{proj}`** has **0 environment variables** configured on Vercel.", [{"tool": "vercel_list_env_vars", "arguments": {"project": proj}, "result": "0 envs"}]
+                    lines = [f"- `{e['key']}` ({', '.join(e.get('target') or [])} · `{e.get('type', 'encrypted')}`)" for e in envs[:30]]
+                    return f"▲ **Vercel Env Vars for `{proj}` ({len(envs)} keys, values hidden):**\n" + "\n".join(lines), [{"tool": "vercel_list_env_vars", "arguments": {"project": proj}, "result": f"{len(envs)} keys"}]
+                return f"⚠️ {data.get('message') or res.get('error') or f'Could not fetch env vars for {proj}.'}", []
+
+        # 5. List recent Vercel deployments
+        if any(k in lower for k in ("deployment", "deployments", "deploy status", "latest deploy", "recent deploy")):
+            m_dp_p = re.search(r"\b(?:for|of|in)\s+([A-Za-z0-9._-]{2,80})\b", msg, re.IGNORECASE)
+            proj = m_dp_p.group(1) if (m_dp_p and m_dp_p.group(1).lower() != "vercel") else ""
+            res = tool_registry.execute_tool("vercel_list_deployments", {"project": proj, "limit": 10})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                deps = data.get("deployments") or []
+                if not deps:
+                    scope = f" for `{proj}`" if proj else ""
+                    return f"▲ No recent Vercel deployments found{scope}.", [{"tool": "vercel_list_deployments", "arguments": {"project": proj}, "result": "0 deployments"}]
+                lines = [
+                    f"{i}. **{d['name']}** (`{d['state']}` · `{d['target']}`) — {d['url']}"
+                    + (f" · _{d['commit_message']}_" if d.get("commit_message") else "")
+                    for i, d in enumerate(deps[:10], start=1)
+                ]
+                return f"▲ **Recent Vercel Deployments ({len(deps)}):**\n\n" + "\n".join(lines), [{"tool": "vercel_list_deployments", "arguments": {"project": proj}, "result": f"{len(deps)} deployments"}]
+            return f"⚠️ {data.get('message') or res.get('error') or 'Could not list Vercel deployments.'}", []
+
+        # 6. List Vercel projects
+        if any(k in lower for k in ("project", "projects", "apps", "sites")):
+            res = tool_registry.execute_tool("vercel_list_projects", {"limit": 25})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                projs = data.get("projects") or []
+                if not projs:
+                    return "▲ **Vercel Projects:** None yet. Link a GitHub repo anytime with `setup vercel for <owner>/<repo>`.", [{"tool": "vercel_list_projects", "arguments": {}, "result": "0 projects"}]
+                lines = []
+                for i, p in enumerate(projs[:20], start=1):
+                    fw = f" · {p['framework']}" if p.get("framework") else ""
+                    repo_s = f" · GitHub `{p['git_repo']}`" if p.get("git_repo") else ""
+                    url_s = f"\n   {p['latest_url']} (`{p['latest_state']}`)" if p.get("latest_url") else ""
+                    lines.append(f"{i}. **{p['name']}**{fw}{repo_s}{url_s}")
+                return f"▲ **Vercel Projects ({len(projs)}):**\n\n" + "\n".join(lines), [{"tool": "vercel_list_projects", "arguments": {}, "result": f"{len(projs)} projects"}]
+            return f"⚠️ {data.get('message') or res.get('error') or 'Could not list Vercel projects.'}", []
+
+        # 7. Vercel account & connection status check
+        access_signals = (
+            "access", "connected", "connect", "status", "account", "profile", "check",
+            "my vercel", "vundi", "undi", "unda", "vundaa", "kada", "kadaa", "cheppu", "chupinchu",
+        )
+        if any(s in lower for s in access_signals):
+            res = tool_registry.execute_tool("vercel_account_status", {})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                uname = data.get("username") or data.get("name") or "connected"
+                email = f" ({data['email']})" if data.get("email") else ""
+                reply = (
+                    f"▲ **Yes! Vercel is connected and active.**\n"
+                    f"• **Account:** `@{uname}`{email}\n\n"
+                    f"You can ask me:\n"
+                    f"- `list my vercel projects`\n"
+                    f"- `vercel deployments`\n"
+                    f"- `setup vercel for <owner>/<repo>` *(confirmation-gated)*\n"
+                    f"- `deploy <project-or-owner/repo> on vercel` *(confirmation-gated)*"
+                )
+                return reply, [{"tool": "vercel_account_status", "arguments": {}, "result": f"Connected as @{uname}"}]
+            return f"⚠️ **Vercel Access Check:** {data.get('message') or res.get('error') or 'Vercel is not connected yet.'}", []
+
+        return None
+
     def _try_github_fast_route(self, msg: str, lower: str, persona: str) -> tuple[str, list[dict]] | None:
         """Fast deterministic GitHub router (supports English & Telugu-English queries via the encrypted Vault)."""
         if re.match(r"^(?:please\s+)?(?:open|launch|start|close|kill|run)\s+", lower):
@@ -755,7 +943,12 @@ class AgentService:
         if skill_route is not None:
             return skill_route
 
-        # 0a. Connected GitHub account, repositories, empty/single-file repos, issues & PRs
+        # 0a. Connected Vercel projects, deployments & confirmation-gated deploys
+        vercel_route = self._try_vercel_fast_route(msg, lower, persona)
+        if vercel_route is not None:
+            return vercel_route
+
+        # 0b. Connected GitHub account, repositories, empty/single-file repos, issues & PRs
         gh_route = self._try_github_fast_route(msg, lower, persona)
         if gh_route is not None:
             return gh_route
@@ -1358,6 +1551,7 @@ class AgentService:
                 "google": "https://www.google.com",
                 "gmail": "https://mail.google.com",
                 "github": "https://github.com",
+                "vercel": "https://vercel.com",
                 "chatgpt": "https://chatgpt.com",
                 "linkedin": "https://www.linkedin.com",
                 "netflix": "https://www.netflix.com",
@@ -1461,11 +1655,18 @@ class AgentService:
         connected_platforms_note = ""
         try:
             from app.adapters.github_adapter import github_adapter
+            from app.adapters.vercel_adapter import vercel_adapter
 
+            connected_list: list[str] = []
             if github_adapter.has_connection():
+                connected_list.append("GitHub (use github_* and skill import tools)")
+            if vercel_adapter.has_connection():
+                connected_list.append("Vercel (use vercel_* tools for projects, deployments, and confirmed deploys)")
+            if connected_list:
                 connected_platforms_note = (
-                    "\n[CONNECTED PLATFORMS: GitHub is CONNECTED via encrypted local vault. "
-                    "Use the github_* and skill import tools for GitHub repos and importing/confirming skills from other repositories — never claim you lack GitHub access.]"
+                    "\n[CONNECTED PLATFORMS via encrypted local vault: "
+                    + "; ".join(connected_list)
+                    + " — never claim you lack access to these connected platforms.]"
                 )
         except Exception:
             pass

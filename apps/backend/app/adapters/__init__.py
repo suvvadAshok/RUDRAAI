@@ -5,16 +5,18 @@ from app.adapters.gmail_adapter import gmail_adapter, register_gmail_capabilitie
 from app.adapters.job_search_adapter import job_search_adapter, register_job_search_capabilities
 from app.adapters.oauth_service import oauth_pkce_service
 from app.adapters.social_adapters import register_social_capabilities, social_adapter
+from app.adapters.vercel_adapter import register_vercel_capabilities, vercel_adapter
 from app.adapters.vidora_adapter import register_vidora_capabilities, vidora_adapter
 from app.adapters.whatsapp_adapter import register_whatsapp_capabilities, whatsapp_adapter
 
 
 def register_all_phase7_connectors(*, caller_id: str = "system") -> int:
-    """Idempotently registers Vidora + all 7 Phase 7 official connectors into CapabilityCatalog & ExecutionBroker."""
+    """Idempotently registers Vidora + all official connectors into CapabilityCatalog & ExecutionBroker."""
     total = 0
     for fn in (
         register_vidora_capabilities,
         register_github_capabilities,
+        register_vercel_capabilities,
         register_gmail_capabilities,
         register_calendar_capabilities,
         register_social_capabilities,
@@ -37,9 +39,11 @@ __all__ = [
     "register_gmail_capabilities",
     "register_job_search_capabilities",
     "register_social_capabilities",
+    "register_vercel_capabilities",
     "register_vidora_capabilities",
     "register_whatsapp_capabilities",
     "social_adapter",
+    "vercel_adapter",
     "vidora_adapter",
     "whatsapp_adapter",
 ]

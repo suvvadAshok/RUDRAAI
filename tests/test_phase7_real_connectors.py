@@ -624,3 +624,157 @@ def test_github_skill_discovery_quarantine_and_user_confirmation_in_chat(tmp_pat
         github_adapter.set_api_base("https://api.github.com")
         srv.shutdown()
         srv.server_close()
+
+
+def test_vercel_connector_vault_projects_deployments_and_confirmed_deploy(phase7_client):
+    from app.adapters.vercel_adapter import vercel_adapter
+    from app.services.agent_service import agent_service
+
+    client, headers = phase7_client
+
+    # 1. Vercel appears in /api/v2/oauth/providers for Capability Hub UI
+    prov_resp = client.get("/api/v2/oauth/providers", headers=headers)
+    assert prov_resp.status_code == 200
+    provs = {p["provider"]: p for p in prov_resp.json()["providers"]}
+    assert "vercel" in provs
+
+    class MockVercelHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != "Bearer vcl_test_secret_tok":
+                self._send(401, {"error": {"message": "Invalid token"}})
+                return
+            if self.path == "/v2/user":
+                self._send(200, {"user": {"id": "usr_1", "username": "ashok-dev", "email": "ashok@example.com"}})
+            elif self.path.startswith("/v9/projects/my-portfolio/env"):
+                self._send(
+                    200,
+                    {
+                        "envs": [
+                            {"key": "API_SECRET", "value": "SUPER_SECRET_NEVER_RETURN", "type": "encrypted", "target": ["production"]},
+                        ]
+                    },
+                )
+            elif self.path.startswith("/v9/projects/my-portfolio"):
+                self._send(
+                    200,
+                    {
+                        "id": "prj_123",
+                        "name": "my-portfolio",
+                        "link": {"type": "github", "org": "suvvadAshok", "repo": "my-portfolio", "productionBranch": "main"},
+                    },
+                )
+            elif self.path.startswith("/v9/projects"):
+                self._send(
+                    200,
+                    {
+                        "projects": [
+                            {
+                                "id": "prj_123",
+                                "name": "my-portfolio",
+                                "framework": "nextjs",
+                                "link": {"org": "suvvadAshok", "repo": "my-portfolio"},
+                                "latestDeployments": [{"url": "my-portfolio.vercel.app", "readyState": "READY"}],
+                            }
+                        ]
+                    },
+                )
+            elif self.path.startswith("/v6/deployments"):
+                self._send(
+                    200,
+                    {
+                        "deployments": [
+                            {
+                                "uid": "dpl_1",
+                                "name": "my-portfolio",
+                                "url": "my-portfolio-abc.vercel.app",
+                                "readyState": "READY",
+                                "target": "production",
+                                "meta": {"githubCommitMessage": "feat: hero section"},
+                            }
+                        ]
+                    },
+                )
+            else:
+                self._send(404, {"error": {"message": self.path}})
+
+        def do_POST(self) -> None:
+            if self.headers.get("Authorization") != "Bearer vcl_test_secret_tok":
+                self._send(401, {"error": {"message": "Invalid token"}})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path.startswith("/v10/projects"):
+                self._send(200, {"id": "prj_new_1", "name": body["name"], "framework": body.get("framework", "")})
+            elif self.path.startswith("/v13/deployments"):
+                self._send(
+                    200,
+                    {
+                        "id": "dpl_new_99",
+                        "url": "my-portfolio-live.vercel.app",
+                        "readyState": "BUILDING",
+                        "inspectorUrl": "https://vercel.com/ashok-dev/my-portfolio/dpl_new_99",
+                    },
+                )
+            else:
+                self._send(404, {"error": {"message": self.path}})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockVercelHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    vcl_handle = credential_vault.store_secret(
+        provider="vercel",
+        account_id="default",
+        secret_payload={"access_token": "vcl_test_secret_tok"},
+        scopes=["projects:read", "deployments:write"],
+    )["handle"]
+    try:
+        vercel_adapter.set_api_base(base)
+
+        # 2. Account check, project list, deployment list, env keys (never leaks secret value!)
+        r_status = agent_service._try_fast_intent_route("is vercel connected?", "jarvis")
+        assert r_status is not None and "@ashok-dev" in r_status[0]
+
+        r_projs = agent_service._try_fast_intent_route("list my vercel projects", "jarvis")
+        assert r_projs is not None and "my-portfolio" in r_projs[0]
+
+        r_deps = agent_service._try_fast_intent_route("vercel deployments", "jarvis")
+        assert r_deps is not None and "my-portfolio-abc.vercel.app" in r_deps[0]
+
+        r_env = agent_service._try_fast_intent_route("vercel env vars for my-portfolio", "jarvis")
+        assert r_env is not None and "API_SECRET" in r_env[0]
+        assert "SUPER_SECRET_NEVER_RETURN" not in r_env[0]
+
+        # 3. Confirmation-gated project setup & deployment flow
+        r_setup = agent_service._try_fast_intent_route("setup vercel for suvvadAshok/new-web-app", "jarvis")
+        assert r_setup is not None and "Confirmation" in r_setup[0] and "cap_apr_" in r_setup[0]
+
+        r_conf_setup = agent_service._try_fast_intent_route("confirm vercel", "jarvis")
+        assert r_conf_setup is not None and "Vercel Project Created & Linked" in r_conf_setup[0]
+
+        r_deploy = agent_service._try_fast_intent_route("deploy my-portfolio on vercel", "jarvis")
+        assert r_deploy is not None and "Ready for Confirmation" in r_deploy[0]
+
+        r_conf_deploy = agent_service._try_fast_intent_route("confirm vercel", "jarvis")
+        assert r_conf_deploy is not None and "Vercel Deployment Triggered" in r_conf_deploy[0]
+        assert "https://my-portfolio-live.vercel.app" in r_conf_deploy[0]
+
+        # 4. Guardrail: 'open vercel' is NOT hijacked by Vercel API route
+        assert agent_service._try_vercel_fast_route("open vercel", "open vercel", "jarvis") is None
+    finally:
+        credential_vault.revoke_handle(vcl_handle)
+        vercel_adapter.set_api_base("https://api.vercel.com")
+        srv.shutdown()
+        srv.server_close()

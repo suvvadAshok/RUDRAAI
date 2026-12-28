@@ -5,7 +5,7 @@
 
 ## Summary
 - **HTTP Endpoints:** 138 total (`R0`: 63, `R1`: 33, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 86 total (`R0`: 37, `R1`: 25, `R2`: 19, `R3`: 5)
+- **Registered Tools:** 93 total (`R0`: 41, `R1`: 25, `R2`: 22, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -244,5 +244,12 @@
 | `switch_to_window` | System/Desktop | Restores & Focuses Visible Window | `apps:focus` | **R1** |
 | `track_congress_pelosi_trades` | External/Market | House Clerk Read | `trader:read` | **R0** |
 | `upload_file` | Personal/Files | Bounded Non-Executable File Upload within Approved Roots | `files:write` | **R2** |
+| `vercel_account_status` | External/Vercel | Read-only Connected Vercel Account Verification via Vault | `vercel:read` | **R0** |
+| `vercel_confirm_action` | External/Vercel | Executes Explicitly Confirmed Hash-Bound Vercel Write/Deploy Action | `vercel:approve` | **R2** |
+| `vercel_create_project` | External/Vercel | Approval-Gated Vercel Project Creation & GitHub Repo Linking | `vercel:write` | **R2** |
+| `vercel_list_deployments` | External/Vercel | Read-only Connected Vercel Deployments & URLs Listing | `vercel:read` | **R0** |
+| `vercel_list_env_vars` | External/Vercel | Read-only Vercel Env Var Key Names (Never Secret Values) | `vercel:read` | **R0** |
+| `vercel_list_projects` | External/Vercel | Read-only Connected Vercel Projects Listing | `vercel:read` | **R0** |
+| `vercel_trigger_deploy` | External/Vercel | Approval-Gated Vercel Production/Preview Deployment Trigger | `vercel:write` | **R2** |
 | `verify_project_health` | System/Project | Localhost-Only HTTP Health Probe | `computer_use:health` | **R0** |
 | `write_or_edit_code_file` | Workspace/Code | Modifies Workspace Files | `devpilot:write` | **R2** |

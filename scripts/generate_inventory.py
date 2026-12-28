@@ -278,6 +278,14 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "confirm_and_install_skill": {"data": "Local/Skills", "side_effects": "Explicitly Confirmed SHA-Pinned Skill Install & Enable", "scope": "skills:approve", "risk": "R2"},
     "list_skills_status": {"data": "Local/Skills", "side_effects": "Read-only List of Installed & Pending Quarantined Skills", "scope": "skills:read", "risk": "R0"},
     "reject_quarantined_skill": {"data": "Local/Skills", "side_effects": "Removes Uninstalled Quarantined Skill Import", "scope": "skills:admin", "risk": "R1"},
+    # Connected Vercel deployment connector tools
+    "vercel_account_status": {"data": "External/Vercel", "side_effects": "Read-only Connected Vercel Account Verification via Vault", "scope": "vercel:read", "risk": "R0"},
+    "vercel_list_projects": {"data": "External/Vercel", "side_effects": "Read-only Connected Vercel Projects Listing", "scope": "vercel:read", "risk": "R0"},
+    "vercel_list_deployments": {"data": "External/Vercel", "side_effects": "Read-only Connected Vercel Deployments & URLs Listing", "scope": "vercel:read", "risk": "R0"},
+    "vercel_list_env_vars": {"data": "External/Vercel", "side_effects": "Read-only Vercel Env Var Key Names (Never Secret Values)", "scope": "vercel:read", "risk": "R0"},
+    "vercel_create_project": {"data": "External/Vercel", "side_effects": "Approval-Gated Vercel Project Creation & GitHub Repo Linking", "scope": "vercel:write", "risk": "R2"},
+    "vercel_trigger_deploy": {"data": "External/Vercel", "side_effects": "Approval-Gated Vercel Production/Preview Deployment Trigger", "scope": "vercel:write", "risk": "R2"},
+    "vercel_confirm_action": {"data": "External/Vercel", "side_effects": "Executes Explicitly Confirmed Hash-Bound Vercel Write/Deploy Action", "scope": "vercel:approve", "risk": "R2"},
 }
 
 
