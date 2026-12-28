@@ -148,6 +148,12 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "github_get_repository": ToolPolicySpec(RiskTier.R0, "github:read", 15),
     "github_list_issues": ToolPolicySpec(RiskTier.R0, "github:read", 15),
     "github_list_pull_requests": ToolPolicySpec(RiskTier.R0, "github:read", 15),
+    "github_discover_repo_skills": ToolPolicySpec(RiskTier.R0, "github:read", 25),
+    "github_search_skill_repos": ToolPolicySpec(RiskTier.R0, "github:read", 20),
+    "quarantine_github_skill": ToolPolicySpec(RiskTier.R1, "skills:import", 30),
+    "confirm_and_install_skill": ToolPolicySpec(RiskTier.R2, "skills:approve", 20),
+    "list_skills_status": ToolPolicySpec(RiskTier.R0, "skills:read", 10),
+    "reject_quarantined_skill": ToolPolicySpec(RiskTier.R1, "skills:admin", 10),
 }
 
 

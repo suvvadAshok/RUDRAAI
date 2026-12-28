@@ -487,3 +487,140 @@ def test_github_agent_chat_routing_and_empty_single_file_repos():
         github_adapter.set_api_base("https://api.github.com")
         srv.shutdown()
         srv.server_close()
+
+
+def test_github_skill_discovery_quarantine_and_user_confirmation_in_chat(tmp_path, monkeypatch):
+    import base64
+    from app.services.agent_service import agent_service
+    from app.skills import store as store_mod
+    from app.skills.loader import find_matching_installed_skills
+    from app.skills.store import ManagedSkillStore
+
+    isolated_store = ManagedSkillStore(store_root=tmp_path / "cap_store")
+    monkeypatch.setattr(store_mod, "skill_store", isolated_store)
+
+    pdf_skill_md = (
+        "---\n"
+        "name: PDF Helper\n"
+        "description: Extract and summarize PDF tables cleanly.\n"
+        "version: 1.0.0\n"
+        "triggers: [pdf, summarize pdf]\n"
+        "---\n"
+        "# PDF Helper\nAlways extract tables with column alignment intact.\n"
+    )
+    sql_skill_md = (
+        "---\n"
+        "name: SQL Reviewer\n"
+        "description: Review SQL queries for index usage.\n"
+        "version: 1.0.0\n"
+        "triggers: [sql review]\n"
+        "---\n"
+        "# SQL Reviewer\nCheck missing indexes and full table scans.\n"
+    )
+    mit_lic = "MIT License\nPermission is hereby granted, free of charge."
+
+    def _b64(txt: str) -> str:
+        return base64.b64encode(txt.encode("utf-8")).decode("ascii")
+
+    class MockSkillRepoHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            # Verify connected GitHub token from encrypted vault is sent automatically!
+            if self.headers.get("Authorization") != "Bearer gh_skill_import_tok":
+                self._send(401, {"message": "Unauthorized"})
+                return
+            if self.path == "/repos/acme/agent-skills":
+                self._send(
+                    200,
+                    {
+                        "full_name": "acme/agent-skills",
+                        "default_branch": "main",
+                        "private": True,
+                        "stargazers_count": 42,
+                        "description": "Curated agent skills",
+                        "license": {"spdx_id": "MIT"},
+                    },
+                )
+            elif self.path == "/repos/acme/agent-skills/commits/main":
+                self._send(200, {"sha": "abc123def4567890abc123def4567890abc123de"})
+            elif self.path.startswith("/repos/acme/agent-skills/git/trees/"):
+                self._send(
+                    200,
+                    {
+                        "tree": [
+                            {"path": "LICENSE", "type": "blob"},
+                            {"path": "skills/pdf/SKILL.md", "type": "blob"},
+                            {"path": "skills/sql/SKILL.md", "type": "blob"},
+                        ]
+                    },
+                )
+            elif self.path.startswith("/repos/acme/agent-skills/contents/LICENSE"):
+                self._send(200, {"content": _b64(mit_lic)})
+            elif self.path.startswith("/repos/acme/agent-skills/contents/skills/pdf/SKILL.md"):
+                self._send(200, {"content": _b64(pdf_skill_md)})
+            elif self.path.startswith("/repos/acme/agent-skills/contents/skills/sql/SKILL.md"):
+                self._send(200, {"content": _b64(sql_skill_md)})
+            else:
+                self._send(404, {"message": self.path})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockSkillRepoHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    gh_handle = credential_vault.store_secret(
+        provider="github",
+        account_id="default",
+        secret_payload={"access_token": "gh_skill_import_tok"},
+        scopes=["read:user", "repo"],
+    )["handle"]
+    try:
+        github_adapter.set_api_base(base)
+
+        # 1. Discover skills inside another (even private!) GitHub repository
+        disc_route = agent_service._try_fast_intent_route("get skills from https://github.com/acme/agent-skills", "jarvis")
+        assert disc_route is not None
+        disc_reply, _ = disc_route
+        assert "Found 2 Skills in `acme/agent-skills`" in disc_reply
+        assert "PDF Helper" in disc_reply
+        assert "SQL Reviewer" in disc_reply
+
+        # 2. Quarantine a specific skill by short name ('pdf' -> 'skills/pdf') — NOT installed until user confirms!
+        q_route = agent_service._try_fast_intent_route("get skill pdf from acme/agent-skills", "jarvis")
+        assert q_route is not None
+        q_reply, q_tools = q_route
+        assert "Skill Quarantined for Your Review" in q_reply
+        assert "Waiting for your confirmation" in q_reply
+        import_id = q_tools[0]["result"]
+        assert import_id.startswith("q_")
+
+        # Unconfirmed skill must NOT be active yet
+        assert find_matching_installed_skills("please summarize pdf report") == []
+
+        # 3. User explicitly confirms installation in chat
+        conf_route = agent_service._try_fast_intent_route(f"confirm skill {import_id}", "jarvis")
+        assert conf_route is not None
+        conf_reply, _ = conf_route
+        assert "Skill Confirmed, Pinned & Enabled" in conf_reply
+        assert "skill.pdf_helper" in conf_reply
+
+        # 4. Now the approved skill is progressively matched and loaded for matching user prompts!
+        matched = find_matching_installed_skills("please summarize pdf report")
+        assert len(matched) == 1
+        assert matched[0]["skill_id"] == "skill.pdf_helper"
+        assert "column alignment intact" in matched[0]["instructions"]
+    finally:
+        credential_vault.revoke_handle(gh_handle)
+        github_adapter.set_api_base("https://api.github.com")
+        srv.shutdown()
+        srv.server_close()

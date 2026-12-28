@@ -50,13 +50,14 @@ class ManagedSkillStore:
         self,
         source: str,
         *,
+        subpath: str = "",
         skill_id_override: str = "",
         version_override: str = "",
         caller_id: str = "api",
     ) -> dict[str, Any]:
         """Inspects source statically and copies files into isolated quarantine (never auto-executes scripts)."""
         self._ensure_dirs()
-        report = inspect_skill_source(source)
+        report = inspect_skill_source(source, subpath=subpath)
         import_id = f"q_{uuid.uuid4().hex[:12]}"
         q_bundle = self.quarantine_dir / import_id
         q_files_dir = q_bundle / "files"
@@ -64,10 +65,11 @@ class ManagedSkillStore:
 
         src_path = Path(source.strip())
         if src_path.exists() and src_path.is_dir():
-            for child in sorted(src_path.rglob("*")):
+            root_copy = (src_path / subpath).resolve() if subpath else src_path.resolve()
+            for child in sorted(root_copy.rglob("*")):
                 if child.is_dir() or any(p in (".git", "__pycache__", "node_modules", ".venv") for p in child.parts):
                     continue
-                rel = child.relative_to(src_path)
+                rel = child.relative_to(root_copy)
                 dest = q_files_dir / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(child, dest)
@@ -84,6 +86,14 @@ class ManagedSkillStore:
             source_url=str(report.get("source_url") or source),
             commit_sha=str(report.get("commit_sha") or ""),
         )
+        # Preserve GitHub API license & description metadata if repo had a license recognized via GitHub API
+        if q_report.get("license") == "UNKNOWN" and report.get("license") and report.get("license") != "UNKNOWN":
+            q_report["license"] = str(report["license"])
+            q_report["license_ok"] = bool(report.get("license_ok", False))
+        if report.get("subpath"):
+            q_report["subpath"] = str(report["subpath"])
+        if report.get("discovered_skills"):
+            q_report["discovered_skills"] = list(report["discovered_skills"])
         skill_id = skill_id_override.strip().lower() or f"skill.{_slugify(q_report['skill_name'])}"
         version = version_override.strip() or str(q_report.get("version") or "1.0.0")
         if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+", version):
@@ -288,6 +298,74 @@ class ManagedSkillStore:
             summary=f"Rolled back '{skill_id}' to pinned version '{target_version}'.",
         )
         return {"status": "rolled_back", "skill_id": skill_id, "active_version": restored.version}
+
+    def list_pending_quarantines(self) -> list[dict[str, Any]]:
+        """Lists quarantined skill imports currently waiting for explicit user confirmation."""
+        pending: list[dict[str, Any]] = []
+        if not self.quarantine_dir.exists():
+            return pending
+        items = sorted(self.quarantine_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+        for q_dir in items:
+            review_file = q_dir / "review.json"
+            if not review_file.exists():
+                continue
+            try:
+                meta = json.loads(review_file.read_text(encoding="utf-8"))
+                skill_id = str(meta.get("skill_id") or "")
+                version = str(meta.get("version") or "1.0.0")
+                mf = capability_catalog.get(skill_id, version=version)
+                if mf is not None and mf.status == CapabilityStatus.ENABLED and mf.trust_state == TrustState.APPROVED:
+                    continue
+                rep = meta.get("report") or {}
+                pending.append(
+                    {
+                        "import_id": str(meta.get("import_id") or q_dir.name),
+                        "skill_id": skill_id,
+                        "skill_name": str(rep.get("skill_name") or skill_id),
+                        "version": version,
+                        "source_url": str(rep.get("source_url") or ""),
+                        "subpath": str(rep.get("subpath") or ""),
+                        "license": str(rep.get("license") or "UNKNOWN"),
+                        "license_ok": bool(rep.get("license_ok", False)),
+                        "risk_level": str(rep.get("risk_level") or "low"),
+                        "security_findings": list(rep.get("security_findings") or []),
+                        "files_count": int(rep.get("files_count") or 0),
+                    }
+                )
+            except Exception:
+                continue
+        return pending
+
+    def reject_quarantine(self, import_id: str, *, caller_id: str = "user") -> dict[str, Any]:
+        """Discards a pending quarantined skill import without installing it."""
+        q_bundle = self.quarantine_dir / import_id
+        if not q_bundle.exists():
+            raise FileNotFoundError(f"Quarantine import '{import_id}' not found.")
+        review_file = q_bundle / "review.json"
+        skill_id = import_id
+        version = None
+        if review_file.exists():
+            try:
+                meta = json.loads(review_file.read_text(encoding="utf-8"))
+                skill_id = str(meta.get("skill_id") or import_id)
+                version = str(meta.get("version") or "") or None
+            except Exception:
+                pass
+        shutil.rmtree(q_bundle, ignore_errors=True)
+        if skill_id.startswith("skill."):
+            try:
+                capability_catalog.revoke(skill_id, version=version, caller_id=caller_id)
+            except Exception:
+                pass
+        audit_service.record_event(
+            tool_name=f"skill.reject:{skill_id}",
+            risk_tier="R1",
+            scope="skills:admin",
+            decision="rejected",
+            caller_id=caller_id,
+            summary=f"Rejected and removed quarantined skill import '{import_id}' ({skill_id}).",
+        )
+        return {"status": "rejected", "import_id": import_id, "skill_id": skill_id}
 
 
 skill_store = ManagedSkillStore()

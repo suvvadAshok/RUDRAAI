@@ -272,6 +272,12 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "github_get_repository": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Metadata via Official REST API", "scope": "github:read", "risk": "R0"},
     "github_list_issues": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Issues Listing", "scope": "github:read", "risk": "R0"},
     "github_list_pull_requests": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Pull Requests Listing", "scope": "github:read", "risk": "R0"},
+    "github_discover_repo_skills": {"data": "External/GitHub", "side_effects": "Read-only Static Discovery of SKILL.md Files in a GitHub Repo", "scope": "github:read", "risk": "R0"},
+    "github_search_skill_repos": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Search for Agent Skills", "scope": "github:read", "risk": "R0"},
+    "quarantine_github_skill": {"data": "External/Skills", "side_effects": "Static Fetch & Security Scan into Isolated Quarantine (Zero Execution)", "scope": "skills:import", "risk": "R1"},
+    "confirm_and_install_skill": {"data": "Local/Skills", "side_effects": "Explicitly Confirmed SHA-Pinned Skill Install & Enable", "scope": "skills:approve", "risk": "R2"},
+    "list_skills_status": {"data": "Local/Skills", "side_effects": "Read-only List of Installed & Pending Quarantined Skills", "scope": "skills:read", "risk": "R0"},
+    "reject_quarantined_skill": {"data": "Local/Skills", "side_effects": "Removes Uninstalled Quarantined Skill Import", "scope": "skills:admin", "risk": "R1"},
 }
 
 

@@ -44,6 +44,10 @@ def load_skill_instructions(skill_id: str, *, version: str | None = None) -> dic
 
     installed_path = Path(str(mf.metadata.get("installed_path") or ""))
     skill_md = installed_path / "SKILL.md"
+    if not skill_md.exists() and installed_path.exists():
+        matches = [p for p in sorted(installed_path.rglob("*")) if p.is_file() and p.name.lower() == "skill.md"]
+        if matches:
+            skill_md = matches[0]
     if not skill_md.exists():
         raise FileNotFoundError(f"SKILL.md missing for installed skill '{mf.id}@{mf.version}'.")
 
@@ -57,6 +61,49 @@ def load_skill_instructions(skill_id: str, *, version: str | None = None) -> dic
         "frontmatter": frontmatter,
         "instructions": body[:16000],
     }
+
+
+def find_matching_installed_skills(user_message: str, *, limit: int = 2) -> list[dict[str, Any]]:
+    """
+    Progressively finds approved & enabled skills whose name or triggers match the user's message
+    and loads their bounded SKILL.md guidance (never loads quarantined/unapproved skills).
+    """
+    from app.capabilities.schemas import CapabilityKind
+
+    lower = (user_message or "").lower()
+    if not lower.strip():
+        return []
+
+    installed = capability_catalog.list_capabilities(kind=CapabilityKind.SKILL, status=CapabilityStatus.ENABLED)
+    scored: list[tuple[int, Any]] = []
+    for mf in installed:
+        if mf.trust_state != TrustState.APPROVED:
+            continue
+        score = 0
+        name_low = (mf.name or "").strip().lower()
+        short_id = mf.id.removeprefix("skill.").replace("_", " ").replace("-", " ").strip().lower()
+        if name_low and len(name_low) >= 3 and name_low in lower:
+            score += 5
+        if short_id and len(short_id) >= 3 and short_id in lower:
+            score += 4
+        for trig in mf.triggers or []:
+            t_low = str(trig or "").strip().lower()
+            if t_low and len(t_low) >= 3 and t_low in lower:
+                score += 3
+        if score > 0:
+            scored.append((score, mf))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    results: list[dict[str, Any]] = []
+    for _score, mf in scored[: max(1, limit)]:
+        try:
+            loaded = load_skill_instructions(mf.id, version=mf.version)
+            loaded["name"] = mf.name
+            loaded["description"] = mf.description
+            results.append(loaded)
+        except Exception:
+            continue
+    return results
 
 
 def validate_fact_preservation(original_draft: str, rewritten_draft: str) -> dict[str, Any]:

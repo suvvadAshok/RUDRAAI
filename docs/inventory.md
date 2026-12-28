@@ -5,7 +5,7 @@
 
 ## Summary
 - **HTTP Endpoints:** 138 total (`R0`: 63, `R1`: 33, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 80 total (`R0`: 34, `R1`: 23, `R2`: 18, `R3`: 5)
+- **Registered Tools:** 86 total (`R0`: 37, `R1`: 25, `R2`: 19, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -174,6 +174,7 @@
 | `computer_use_click_target` | System/Desktop | Clicks Verified Accessible/Validated Target | `computer_use:input` | **R2** |
 | `computer_use_scroll` | System/Desktop | Scrolls Freshly Observed Active Desktop View | `computer_use:input` | **R2** |
 | `computer_use_type_text` | System/Desktop | Types Bounded Text into Verified Accessible Target | `computer_use:input` | **R2** |
+| `confirm_and_install_skill` | Local/Skills | Explicitly Confirmed SHA-Pinned Skill Install & Enable | `skills:approve` | **R2** |
 | `control_android_phone` | Personal/Device | Remote Android Action | `phone:control` | **R2** |
 | `copycat_superinvestor_13f` | External/Market | SEC EDGAR Read | `trader:read` | **R0** |
 | `delete_alarm` | Personal | DB Delete | `organizer:write` | **R1** |
@@ -198,10 +199,12 @@
 | `get_today_schedule` | Personal | Read-only | `organizer:read` | **R0** |
 | `get_user_profile` | Personal | Read-only | `memory:read` | **R0** |
 | `github_account_status` | External/GitHub | Read-only Connected GitHub Profile & Scope Check via Vault | `github:read` | **R0** |
+| `github_discover_repo_skills` | External/GitHub | Read-only Static Discovery of SKILL.md Files in a GitHub Repo | `github:read` | **R0** |
 | `github_get_repository` | External/GitHub | Read-only GitHub Repository Metadata via Official REST API | `github:read` | **R0** |
 | `github_list_issues` | External/GitHub | Read-only GitHub Repository Issues Listing | `github:read` | **R0** |
 | `github_list_pull_requests` | External/GitHub | Read-only GitHub Repository Pull Requests Listing | `github:read` | **R0** |
 | `github_list_repositories` | External/GitHub | Read-only Connected GitHub Repository Listing & Empty/Single-File Scan | `github:read` | **R0** |
+| `github_search_skill_repos` | External/GitHub | Read-only GitHub Repository Search for Agent Skills | `github:read` | **R0** |
 | `inspect_web_page` | External | Read-only Domain-Checked Page Inspection & Prompt-Injection Scan | `browser:read` | **R0** |
 | `learn_topic_with_buddy` | Personal | DB Write + LLM | `organizer:write` | **R1** |
 | `list_alarms` | Personal | Read-only | `organizer:read` | **R0** |
@@ -209,6 +212,7 @@
 | `list_ideas` | Personal | Read-only | `organizer:read` | **R0** |
 | `list_open_windows` | Personal/Desktop | Read-only Redacted Visible Window List | `apps:read` | **R0** |
 | `list_running_applications` | System | Read-only | `apps:read` | **R0** |
+| `list_skills_status` | Local/Skills | Read-only List of Installed & Pending Quarantined Skills | `skills:read` | **R0** |
 | `lock_laptop` | System | Locks Desktop Session | `system:lock` | **R2** |
 | `manage_window` | System/Desktop | Minimizes, Maximizes, Restores, or Snaps Window | `apps:window` | **R1** |
 | `media_control` | System | Sends Media Key | `system:settings` | **R1** |
@@ -219,9 +223,11 @@
 | `open_url` | External | Opens Domain-Checked Browser Tab | `browser:open` | **R1** |
 | `play_youtube_video` | External | HTTP Search + Opens Browser | `browser:open` | **R1** |
 | `press_hotkey` | System | Injects Keyboard Input | `desktop:input` | **R2** |
+| `quarantine_github_skill` | External/Skills | Static Fetch & Security Scan into Isolated Quarantine (Zero Execution) | `skills:import` | **R1** |
 | `queue_night_shift_task` | Personal | Queues Background LLM Job | `organizer:write` | **R1** |
 | `read_file_content` | Personal/Files | Reads File Content (Must Scope Roots) | `files:read` | **R2** |
 | `recall_memory` | Personal | Read-only | `memory:read` | **R0** |
+| `reject_quarantined_skill` | Local/Skills | Removes Uninstalled Quarantined Skill Import | `skills:admin` | **R1** |
 | `remember_fact` | Personal | DB + ChromaDB Write | `memory:write` | **R1** |
 | `run_command` | System/Secrets | PowerShell Execution (Replace w/ Allowlist) | `shell:execute` | **R3** |
 | `save_and_organize_idea` | Personal | DB Write + LLM | `organizer:write` | **R1** |
