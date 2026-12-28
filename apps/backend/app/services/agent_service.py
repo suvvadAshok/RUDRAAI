@@ -541,7 +541,7 @@ class AgentService:
                 if wants_all:
                     cards: list[str] = []
                     tools_log: list[dict] = []
-                    for sk in skills[:8]:
+                    for sk in skills[:20]:
                         q_res = tool_registry.execute_tool("quarantine_github_skill", {"source": source, "subpath": sk["subpath"]})
                         q_data = _result_dict(q_res)
                         if q_res.get("success") and q_data.get("status") == "quarantined":
@@ -562,7 +562,7 @@ class AgentService:
                 # Present discovered multi-skill menu so user picks which to quarantine & confirm
                 s_lines = [
                     f"{i}. **{sk['name']}** (`{sk['subpath'] or 'root'}`) — {sk['description'][:140] or 'SKILL.md'}\n   → Say: `get skill {sk['subpath'] or sk['name']} from {repo_name}`"
-                    for i, sk in enumerate(skills[:15], start=1)
+                    for i, sk in enumerate(skills[:25], start=1)
                 ]
                 reply = (
                     f"📦 **Found {len(skills)} Skills in `{repo_name}`** (License: `{disc.get('license', 'UNKNOWN')}` · ⭐ {disc.get('stars', 0)})\n\n"

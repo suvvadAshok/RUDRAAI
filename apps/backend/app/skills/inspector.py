@@ -35,7 +35,7 @@ SUSPICIOUS_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
 
 
 def parse_skill_frontmatter(markdown_text: str) -> tuple[dict[str, Any], str]:
-    """Parses optional YAML-style frontmatter (`--- ... ---`) from a SKILL.md document."""
+    """Parses optional YAML-style frontmatter (`--- ... ---`), including multi-line block scalars (`>`, `>-`, `|`, `|-`)."""
     text = markdown_text or ""
     if not text.startswith("---"):
         return {}, text
@@ -43,21 +43,61 @@ def parse_skill_frontmatter(markdown_text: str) -> tuple[dict[str, Any], str]:
     if len(parts) < 3:
         return {}, text
 
-    raw_meta = parts[1].strip()
+    raw_meta = parts[1].strip("\r\n")
     body = parts[2].strip()
     meta: dict[str, Any] = {}
-    for line in raw_meta.splitlines():
+    lines = raw_meta.splitlines()
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or ":" not in stripped:
+            idx += 1
             continue
         k, v = stripped.split(":", 1)
         key = k.strip().lower()
-        val = v.strip().strip('"').strip("'")
+        val = v.strip()
+
+        # Handle multi-line YAML block scalars (>, >-, |, |-)
+        if val in (">", ">-", "|", "|-"):
+            block_lines: list[str] = []
+            idx += 1
+            while idx < len(lines):
+                nxt = lines[idx]
+                if nxt.startswith((" ", "\t")) or not nxt.strip():
+                    if nxt.strip():
+                        block_lines.append(nxt.strip())
+                    idx += 1
+                else:
+                    break
+            joiner = "\n" if val.startswith("|") else " "
+            meta[key] = joiner.join(block_lines).strip()
+            continue
+
+        # Handle YAML block list (key:\n  - item1\n  - item2)
+        if val == "":
+            list_items: list[str] = []
+            idx += 1
+            while idx < len(lines):
+                nxt = lines[idx]
+                nxt_s = nxt.strip()
+                if nxt.startswith((" ", "\t")) and nxt_s.startswith("- "):
+                    list_items.append(nxt_s[2:].strip().strip('"').strip("'"))
+                    idx += 1
+                elif nxt.startswith((" ", "\t")) or not nxt_s:
+                    idx += 1
+                else:
+                    break
+            meta[key] = list_items if list_items else ""
+            continue
+
+        val = val.strip('"').strip("'")
         if val.startswith("[") and val.endswith("]"):
             items = [item.strip().strip('"').strip("'") for item in val[1:-1].split(",") if item.strip()]
             meta[key] = items
         else:
             meta[key] = val
+        idx += 1
     return meta, body
 
 
