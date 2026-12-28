@@ -1002,7 +1002,17 @@ def test_github_bare_confirm_exists_check_and_secret_filtered_folder_push(monkey
         r_chk = agent_service._try_fast_intent_route("Sorry, first confirm me that makeacall-mcp reposiroty created or not?", "jarvis")
         assert r_chk is not None and "does not exist on GitHub yet" in r_chk[0]
 
-        # 2. Exact phrasing from user transcript routes to local folder push (NOT create_repo!)
+        # 2. Exact short command ('push desktop/makeacall-mcp to makeacall-mcp') routes cleanly without 'github'/'repo' keyword!
+        desktop_root = sandbox_root / "Desktop"
+        desktop_proj = desktop_root / "makeacall-mcp"
+        shutil.copytree(proj_dir, desktop_proj)
+        monkeypatch.setenv("RUDRA_APPROVED_ROOTS", f"{sandbox_root};{desktop_root}")
+        r_short_push = agent_service._try_fast_intent_route("push desktop/makeacall-mcp to makeacall-mcp", "jarvis")
+        assert r_short_push is not None
+        assert "GitHub Code Push Ready for Confirmation" in r_short_push[0]
+        assert "to GitHub repo 'makeacall-mcp'" in r_short_push[0]
+
+        # 3. Exact phrasing from user transcript routes to local folder push (NOT create_repo!)
         r_push = agent_service._try_fast_intent_route(
             f"I want to add the code {proj_dir} to the new repository makeacall-mcp",
             "jarvis",
@@ -1011,7 +1021,7 @@ def test_github_bare_confirm_exists_check_and_secret_filtered_folder_push(monkey
         assert "GitHub Code Push Ready for Confirmation" in r_push[0]
         assert ".env" in r_push[0]  # Shown under Auto-Skipped (Secrets/Deps)
 
-        # 3. Bare 'confirm' (exact user reply!) executes the pending GitHub push deterministically!
+        # 4. Bare 'confirm' (exact user reply!) executes the pending GitHub push deterministically!
         r_conf = agent_service._try_fast_intent_route("confirm", "jarvis")
         assert r_conf is not None
         assert "Code Pushed to GitHub" in r_conf[0]

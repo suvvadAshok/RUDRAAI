@@ -261,10 +261,10 @@ class AgentService:
         if any(k in msg for k in ["news", "headline", "current affair", "happening", "breaking"]):
             selected.update(["get_latest_news", "analyze_news_and_market_impact", "search_web"])
 
-        if any(k in msg for k in ["code", "build", "create", "deploy", "test", "script", "project", "fix", "push"]):
+        if any(k in msg for k in ["code", "build", "create", "deploy", "test", "script", "project", "fix"]):
             selected.update(["build_test_and_deploy_code", "write_or_edit_code_file", "deploy_workspace_to_cloud"])
 
-        if any(k in msg for k in ["github", "git", "repo", "repos", "repository", "repositories", "repositor", "pull request", "issue", "issues", "skill", "skills"]):
+        if any(k in msg for k in ["github", "git", "repo", "repos", "repository", "repositories", "repositor", "pull request", "issue", "issues", "skill", "skills", "push", "upload"]):
             selected.update([
                 "github_account_status",
                 "github_list_repositories",
@@ -886,9 +886,19 @@ class AgentService:
             return self._format_github_confirmed_reply(data, aid)
 
         # 0a. Push / upload / add local folder code to a GitHub repository (confirmation-gated, skips .env/secrets)
+        has_local_folder_hint = bool(
+            re.search(r"\b(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+|[A-Za-z]:\\[^\s\"']+", msg, re.IGNORECASE)
+        )
         wants_push_code = (
             any(k in lower for k in ("push", "upload", "add the code", "add code", "put the code", "sync code", "commit"))
-            and (has_repo_word or has_github_word or "main branch" in lower or "branch" in lower)
+            and (
+                has_repo_word
+                or has_github_word
+                or has_local_folder_hint
+                or "main branch" in lower
+                or "branch" in lower
+                or bool(re.search(r"\b(?:push|upload)\s+\S+\s+to\s+\S+", lower))
+            )
             and not any(k in lower for k in ("vercel", "what is", "how to"))
         )
         if wants_push_code:
@@ -897,8 +907,32 @@ class AgentService:
             if branch.lower() in ("the", "a", "my", "to", "new"):
                 branch = "main"
 
-            # Extract target repo name (prefer explicit 'repo(sitory) <name>' or 'of <name> repo' before generic 'to <name>')
-            target_repo = m_owner_repo.group(1) if m_owner_repo else ""
+            # Extract local folder hint first so 'desktop/foo' is never mistaken for GitHub 'owner/repo'
+            folder_hint = ""
+            m_path = re.search(r"([A-Za-z]:\\[^\s\"']+|(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+)", msg, re.IGNORECASE)
+            if m_path:
+                folder_hint = m_path.group(1).strip().rstrip(".,;)")
+            else:
+                m_in_loc = re.search(
+                    r"\b(?:code|folder|project|dir|directory)\s+([A-Za-z0-9][A-Za-z0-9._-]{1,99})\s+(?:in|on|from)\s+(?:my\s+)?(desktop|documents|downloads)\b",
+                    msg,
+                    re.IGNORECASE,
+                )
+                if m_in_loc:
+                    folder_hint = f"{m_in_loc.group(2)}/{m_in_loc.group(1)}"
+                else:
+                    m_from_f = re.search(r"\bfrom\s+(?:my\s+)?([A-Za-z0-9._\-/\\]{2,120})\b", msg, re.IGNORECASE)
+                    if m_from_f and m_from_f.group(1).lower() not in ("github", "git"):
+                        folder_hint = m_from_f.group(1).strip()
+
+            # Extract target repo name (ignore local folder prefixes like desktop/..., documents/..., downloads/...)
+            target_repo = ""
+            for m_cand in re.finditer(r"\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b", msg):
+                slug = m_cand.group(1)
+                if slug.split("/", 1)[0].lower() not in ("desktop", "documents", "downloads", "pictures", "music", "videos"):
+                    target_repo = slug
+                    break
+
             skip_repo_words = {
                 "main", "master", "branch", "github", "git", "the", "new", "my", "a", "this",
                 "repo", "repository", "cloud", "add", "push", "upload", "put", "create", "commit",
@@ -916,24 +950,6 @@ class AgentService:
                         if cand.lower() not in skip_repo_words:
                             target_repo = cand
                             break
-
-            # Extract local folder hint (e.g., "code makeacall-mcp in desktop", "desktop/makeacall-mcp", or fallback to repo name)
-            folder_hint = ""
-            m_path = re.search(r"([A-Za-z]:\\[^\s\"']+|(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+)", msg, re.IGNORECASE)
-            if m_path:
-                folder_hint = m_path.group(1).strip().rstrip(".,;)")
-            else:
-                m_in_loc = re.search(
-                    r"\b(?:code|folder|project|dir|directory)\s+([A-Za-z0-9][A-Za-z0-9._-]{1,99})\s+(?:in|on|from)\s+(?:my\s+)?(desktop|documents|downloads)\b",
-                    msg,
-                    re.IGNORECASE,
-                )
-                if m_in_loc:
-                    folder_hint = f"{m_in_loc.group(2)}/{m_in_loc.group(1)}"
-                else:
-                    m_from_f = re.search(r"\bfrom\s+(?:my\s+)?([A-Za-z0-9._\-/\\]{2,120})\b", msg, re.IGNORECASE)
-                    if m_from_f and m_from_f.group(1).lower() not in ("github", "git"):
-                        folder_hint = m_from_f.group(1).strip()
 
             if not folder_hint and target_repo:
                 folder_hint = target_repo.split("/", 1)[-1]
