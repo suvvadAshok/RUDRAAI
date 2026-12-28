@@ -5,7 +5,7 @@
 
 ## Summary
 - **HTTP Endpoints:** 142 total (`R0`: 66, `R1`: 34, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 95 total (`R0`: 41, `R1`: 25, `R2`: 24, `R3`: 5)
+- **Registered Tools:** 96 total (`R0`: 41, `R1`: 25, `R2`: 25, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -210,6 +210,7 @@
 | `github_list_issues` | External/GitHub | Read-only GitHub Repository Issues Listing | `github:read` | **R0** |
 | `github_list_pull_requests` | External/GitHub | Read-only GitHub Repository Pull Requests Listing | `github:read` | **R0** |
 | `github_list_repositories` | External/GitHub | Read-only Connected GitHub Repository Listing & Empty/Single-File Scan | `github:read` | **R0** |
+| `github_push_local_folder` | External/GitHub | Approval-Gated Secret-Filtered Local Folder Push to GitHub via REST API | `github:write` | **R2** |
 | `github_search_skill_repos` | External/GitHub | Read-only GitHub Repository Search for Agent Skills | `github:read` | **R0** |
 | `inspect_web_page` | External | Read-only Domain-Checked Page Inspection & Prompt-Injection Scan | `browser:read` | **R0** |
 | `learn_topic_with_buddy` | Personal | DB Write + LLM | `organizer:write` | **R1** |

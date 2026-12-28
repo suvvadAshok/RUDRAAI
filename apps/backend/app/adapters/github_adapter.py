@@ -1,10 +1,12 @@
 """Official GitHub REST API Connector Adapter (Phase 7 — Order #1: Read-First + Approval-Gated Issue Creation)."""
 from __future__ import annotations
 
+import base64
 import os
 import re
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -130,7 +132,135 @@ GITHUB_CAPABILITY_SPECS: list[dict[str, Any]] = [
         },
         "triggers": ["create github repo", "create new repository"],
     },
+    {
+        "id": "github.push_local_folder",
+        "name": "GitHub Push Local Folder",
+        "description": "Pushes safe source files from an approved local folder to a GitHub repository via REST API (T2 external write: skips .env/secrets/node_modules, explicit confirmation required).",
+        "risk_tier": CapabilityRiskTier.T2,
+        "effects": [CapabilityEffect.WRITE],
+        "scopes": ["github:repo:write"],
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "folder_path": {"type": "string", "maxLength": 400},
+                "repo": {"type": "string", "maxLength": 140},
+                "branch": {"type": "string", "maxLength": 80},
+                "commit_message": {"type": "string", "maxLength": 240},
+                "create_if_missing": {"type": "boolean"},
+                "private": {"type": "boolean"},
+            },
+            "required": ["folder_path", "repo"],
+        },
+        "triggers": ["push code to github", "upload folder to github"],
+    },
 ]
+
+_PUSH_SKIP_DIRS = frozenset({
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".next",
+    ".turbo",
+    "coverage",
+    "data",
+    ".cache",
+})
+_PUSH_SAFE_ENV_NAMES = frozenset({".env.example", ".env.sample", ".env.template"})
+_PUSH_SKIP_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx", ".db", ".sqlite", ".sqlite3", ".pyc")
+
+
+def resolve_local_project_folder(folder_hint: str) -> Path:
+    """Resolves a local folder name/path within approved roots (Desktop, OneDrive Desktop, Documents, Downloads, Workspace)."""
+    from app.safety.policy import get_approved_roots, validate_filesystem_path
+
+    raw = (folder_hint or "").strip().strip('"').strip("'")
+    if not raw:
+        raise ValueError("Folder path or name is required.")
+
+    candidates: list[Path] = []
+    p_direct = Path(raw).expanduser()
+    if p_direct.is_absolute():
+        candidates.append(p_direct)
+    else:
+        norm = raw.replace("\\", "/").strip("/")
+        lower_norm = norm.lower()
+        roots = get_approved_roots()
+        # Handle prefixes like "desktop/makeacall-mcp" or "documents/my-app"
+        for prefix in ("desktop/", "documents/", "downloads/"):
+            if lower_norm.startswith(prefix):
+                sub = norm[len(prefix) :]
+                target_name = prefix.rstrip("/")
+                for rt in roots:
+                    if rt.name.lower() == target_name:
+                        candidates.append(rt / sub)
+        for rt in roots:
+            candidates.append(rt / norm)
+
+    for cand in candidates:
+        if cand.exists() and cand.is_dir():
+            ok, resolved, reason = validate_filesystem_path(str(cand))
+            if not ok or resolved is None:
+                raise PermissionError(reason)
+            return resolved
+
+    raise FileNotFoundError(f"Could not find local folder '{folder_hint}' inside your approved folders (Desktop, Documents, Downloads, workspace).")
+
+
+def scan_folder_for_github_push(
+    folder: Path,
+    *,
+    max_files: int = 120,
+    max_file_bytes: int = 1024 * 1024,
+    max_total_bytes: int = 5 * 1024 * 1024,
+) -> tuple[list[tuple[str, Path]], list[str], int]:
+    """Scans a local folder and collects safe source files while strictly excluding secrets, .env, DBs, and build/deps."""
+    safe_files: list[tuple[str, Path]] = []
+    skipped: list[str] = []
+    total_bytes = 0
+
+    for root_str, dirnames, filenames in os.walk(folder):
+        root_p = Path(root_str)
+        # Prune ignored directories in-place so we never walk node_modules/.git/.venv
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d.lower() in _PUSH_SKIP_DIRS:
+                skipped.append(f"{d}/")
+            else:
+                kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
+        for fname in sorted(filenames):
+            fpath = root_p / fname
+            rel = fpath.relative_to(folder).as_posix()
+            low = fname.lower()
+            if (low == ".env" or low.startswith(".env.")) and low not in _PUSH_SAFE_ENV_NAMES:
+                skipped.append(rel)
+                continue
+            if low.endswith(_PUSH_SKIP_SUFFIXES):
+                skipped.append(rel)
+                continue
+            if any(tok in low for tok in ("secret", "credential", "password", "id_rsa", "id_ed25519")):
+                skipped.append(rel)
+                continue
+            try:
+                size = fpath.stat().st_size
+            except OSError:
+                continue
+            if size > max_file_bytes:
+                skipped.append(f"{rel} (>1MB)")
+                continue
+            if len(safe_files) >= max_files or (total_bytes + size) > max_total_bytes:
+                skipped.append(f"{rel} (limit)")
+                continue
+            safe_files.append((rel, fpath))
+            total_bytes += size
+
+    return safe_files, skipped, total_bytes
 
 
 class GitHubConnectorAdapter:
@@ -433,6 +563,150 @@ class GitHubConnectorAdapter:
                 "clone_url": str(d.get("clone_url") or ""),
             }
 
+        if capability_id == "github.push_local_folder":
+            if "Authorization" not in headers:
+                raise PermissionError("Pushing to GitHub requires an authenticated credential handle from the vault.")
+            folder = resolve_local_project_folder(str(arguments.get("folder_path") or ""))
+            safe_files, skipped, _total_bytes = scan_folder_for_github_push(folder)
+            if not safe_files:
+                raise ValueError(f"No safe source files found in '{folder}' to push.")
+
+            raw_repo = str(arguments.get("repo") or "").strip().strip("/")
+            if "/" in raw_repo:
+                full_repo = self._validate_repo(raw_repo)
+                repo_short = full_repo.split("/", 1)[1]
+            else:
+                clean_short = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_repo).strip(".-")
+                if not clean_short or not REPO_NAME_RE.match(clean_short):
+                    raise ValueError(f"Invalid GitHub repository name '{raw_repo}'.")
+                u_resp = httpx.get(f"{self._api_base}/user", headers=headers, timeout=timeout, follow_redirects=False)
+                self._raise_for_github_status(u_resp)
+                login = str(u_resp.json().get("login") or "").strip()
+                if not login:
+                    raise RuntimeError("Could not determine authenticated GitHub username.")
+                full_repo = f"{login}/{clean_short}"
+                repo_short = clean_short
+
+            branch = str(arguments.get("branch") or "main").strip() or "main"
+            commit_msg = str(arguments.get("commit_message") or f"Add {folder.name} source code via RUDRA").strip()[:240]
+            create_if_missing = bool(arguments.get("create_if_missing", True))
+            private = bool(arguments.get("private", False))
+
+            repo_created = False
+            check_r = httpx.get(f"{self._api_base}/repos/{full_repo}", headers=headers, timeout=timeout, follow_redirects=False)
+            if check_r.status_code == 404:
+                if not create_if_missing:
+                    raise FileNotFoundError(f"GitHub repository '{full_repo}' does not exist yet.")
+                cr = httpx.post(
+                    f"{self._api_base}/user/repos",
+                    headers=headers,
+                    json={"name": repo_short, "private": private, "auto_init": True},
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+                self._raise_for_github_status(cr)
+                repo_meta = cr.json()
+                full_repo = str(repo_meta.get("full_name") or full_repo)
+                branch = str(arguments.get("branch") or repo_meta.get("default_branch") or "main").strip() or "main"
+                repo_created = True
+            else:
+                self._raise_for_github_status(check_r)
+                repo_meta = check_r.json()
+                if not arguments.get("branch") and repo_meta.get("default_branch"):
+                    branch = str(repo_meta["default_branch"])
+
+            ref_r = httpx.get(
+                f"{self._api_base}/repos/{full_repo}/git/ref/heads/{branch}",
+                headers=headers,
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            if ref_r.status_code in (404, 409):
+                # Empty repository: bootstrap branch with first file via Contents API
+                first_rel, first_path = safe_files[0]
+                init_b64 = base64.b64encode(first_path.read_bytes()).decode("ascii")
+                init_r = httpx.put(
+                    f"{self._api_base}/repos/{full_repo}/contents/{first_rel}",
+                    headers=headers,
+                    json={"message": f"Initial commit ({first_rel})", "content": init_b64, "branch": branch},
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+                self._raise_for_github_status(init_r)
+                ref_r = httpx.get(
+                    f"{self._api_base}/repos/{full_repo}/git/ref/heads/{branch}",
+                    headers=headers,
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+            self._raise_for_github_status(ref_r)
+            parent_sha = str(ref_r.json()["object"]["sha"])
+
+            parent_commit_r = httpx.get(
+                f"{self._api_base}/repos/{full_repo}/git/commits/{parent_sha}",
+                headers=headers,
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            self._raise_for_github_status(parent_commit_r)
+            base_tree_sha = str(parent_commit_r.json()["tree"]["sha"])
+
+            tree_entries: list[dict[str, str]] = []
+            for rel, fpath in safe_files:
+                b64_content = base64.b64encode(fpath.read_bytes()).decode("ascii")
+                blob_r = httpx.post(
+                    f"{self._api_base}/repos/{full_repo}/git/blobs",
+                    headers=headers,
+                    json={"content": b64_content, "encoding": "base64"},
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+                self._raise_for_github_status(blob_r)
+                blob_sha = str(blob_r.json()["sha"])
+                tree_entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob_sha})
+
+            tree_r = httpx.post(
+                f"{self._api_base}/repos/{full_repo}/git/trees",
+                headers=headers,
+                json={"base_tree": base_tree_sha, "tree": tree_entries},
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            self._raise_for_github_status(tree_r)
+            new_tree_sha = str(tree_r.json()["sha"])
+
+            commit_r = httpx.post(
+                f"{self._api_base}/repos/{full_repo}/git/commits",
+                headers=headers,
+                json={"message": commit_msg, "tree": new_tree_sha, "parents": [parent_sha]},
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            self._raise_for_github_status(commit_r)
+            new_commit_sha = str(commit_r.json()["sha"])
+
+            upd_r = httpx.patch(
+                f"{self._api_base}/repos/{full_repo}/git/refs/heads/{branch}",
+                headers=headers,
+                json={"sha": new_commit_sha, "force": False},
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            self._raise_for_github_status(upd_r)
+
+            return {
+                "pushed": True,
+                "provider_object_id": new_commit_sha,
+                "full_name": full_repo,
+                "branch": branch,
+                "commit_sha": new_commit_sha,
+                "repo_created": repo_created,
+                "files_pushed": len(safe_files),
+                "skipped_count": len(skipped),
+                "skipped_preview": skipped[:10],
+                "html_url": f"https://github.com/{full_repo}",
+            }
+
         repo = self._validate_repo(str(arguments.get("repo") or ""))
 
         if capability_id == "github.get_repo":
@@ -545,6 +819,7 @@ class GitHubConnectorAdapter:
                 granted_scopes=scopes,
                 credential_handle=resolved_handle,
                 approval_id=approval_id,
+                timeout_seconds=55.0 if capability_id == "github.push_local_folder" else 20.0,
             )
         )
 

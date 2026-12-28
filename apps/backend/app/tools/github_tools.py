@@ -322,3 +322,76 @@ def github_confirm_action(approval_id: str = "", approve: bool = True) -> dict[s
     data["capability_id"] = pending["capability_id"]
     data["approval_id"] = aid
     return data
+
+
+@tool_registry.register(
+    name="github_push_local_folder",
+    description=(
+        "Scans an approved local folder (e.g. Desktop/my-project), strictly skips .env/secrets/node_modules/dist/db files, "
+        "and proposes pushing the clean source files to a GitHub repository (creates repo if missing). "
+        "Requires explicit user confirmation via github_confirm_action before uploading."
+    ),
+)
+def github_push_local_folder(
+    folder_path: str,
+    repo: str,
+    branch: str = "main",
+    commit_message: str = "",
+    create_if_missing: bool = True,
+    private: bool = False,
+) -> dict[str, Any]:
+    from app.adapters.github_adapter import resolve_local_project_folder, scan_folder_for_github_push
+
+    _ensure_github_registered()
+    if not github_adapter.has_connection():
+        return {
+            "status": "not_connected",
+            "connected": False,
+            "message": "GitHub is not connected yet. Open Capability Hub -> Connected Platforms -> GitHub -> Link Token.",
+        }
+    try:
+        resolved = resolve_local_project_folder(folder_path)
+        safe_files, skipped, total_bytes = scan_folder_for_github_push(resolved)
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
+
+    if not safe_files:
+        return {"status": "error", "message": f"No safe source files found in '{resolved}' to push."}
+
+    args: dict[str, Any] = {
+        "folder_path": str(resolved),
+        "repo": repo.strip(),
+        "branch": (branch or "main").strip(),
+        "commit_message": (commit_message or f"Add {resolved.name} source code via RUDRA").strip(),
+        "create_if_missing": bool(create_if_missing),
+        "private": bool(private),
+    }
+    res = github_adapter.invoke("github.push_local_folder", args, actor="agent")
+    if res.status == "approval_required" and res.approval_id:
+        kb = max(1, round(total_bytes / 1024))
+        summary = (
+            f"Push {len(safe_files)} safe source files ({kb} KB) from '{resolved.name}' "
+            f"to GitHub repo '{args['repo']}' (branch `{args['branch']}`)"
+        )
+        github_adapter.record_pending_action(
+            res.approval_id,
+            capability_id="github.push_local_folder",
+            arguments=args,
+            summary=summary,
+        )
+        return {
+            "status": "approval_required",
+            "approval_id": res.approval_id,
+            "summary": summary,
+            "folder_path": str(resolved),
+            "files_count": len(safe_files),
+            "files_preview": [rel for rel, _ in safe_files[:12]],
+            "skipped_preview": skipped[:10],
+            "total_kb": kb,
+            "arguments": args,
+        }
+    if not res.success:
+        return {"status": "error", "message": res.error or "Could not push folder to GitHub."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data

@@ -272,6 +272,7 @@ class AgentService:
                 "github_list_issues",
                 "github_list_pull_requests",
                 "github_create_repository",
+                "github_push_local_folder",
                 "github_confirm_action",
                 "github_discover_repo_skills",
                 "github_search_skill_repos",
@@ -772,6 +773,81 @@ class AgentService:
 
         return None
 
+    @staticmethod
+    def _format_github_confirmed_reply(data: dict[str, Any], aid: str) -> tuple[str, list[dict]]:
+        cap_id = data.get("capability_id", "")
+        if cap_id == "github.push_local_folder":
+            created_note = " *(created repository & pushed)*" if data.get("repo_created") else ""
+            skipped_list = data.get("skipped_preview") or []
+            skip_note = (
+                f"\n• **Safely Skipped ({data.get('skipped_count', len(skipped_list))}):** `{', '.join(skipped_list[:8])}`"
+                if skipped_list
+                else ""
+            )
+            reply = (
+                f"🚀 **Code Pushed to GitHub!**{created_note}\n"
+                f"• **Repo:** `{data.get('full_name', '')}` (branch `{data.get('branch', 'main')}`)\n"
+                f"• **Files Uploaded:** {data.get('files_pushed', 0)} safe source files\n"
+                f"• **Commit:** `{str(data.get('commit_sha', ''))[:10]}`"
+                f"{skip_note}\n"
+                f"• **URL:** {data.get('html_url', '')}"
+            )
+            return reply, [{"tool": "github_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": f"pushed {data.get('files_pushed', 0)} files"}]
+
+        vis = "Private" if data.get("private") else "Public"
+        return (
+            f"🐙 **GitHub Repository Created!**\n"
+            f"• **Repo:** `{data.get('full_name', '')}` ({vis})\n"
+            f"• **Default Branch:** `{data.get('default_branch', 'main')}`\n"
+            f"• **URL:** {data.get('html_url', '')}"
+        ), [{"tool": "github_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": data.get("full_name", "created")}]
+
+    def _try_pending_confirmation_route(self, lower: str) -> tuple[str, list[dict]] | None:
+        """Handles bare 'confirm' / 'yes' / 'approve' / 'cancel' when a GitHub, Vercel, or Skill approval is pending."""
+        clean = re.sub(r"[.!?,]+$", "", lower).strip()
+        is_yes = clean in {
+            "confirm", "confirmed", "yes", "yes confirm", "yes please", "ok confirm", "okay confirm",
+            "approve", "approved", "approve it", "confirm it", "proceed", "go ahead", "do it",
+            "i approve", "i approved", "i confirm", "i confirmed", "i approved to deploy run it",
+        }
+        is_no = clean in {"cancel", "cancel it", "reject", "reject it", "abort", "no", "nope", "stop"}
+        if not (is_yes or is_no):
+            return None
+
+        from app.adapters.github_adapter import github_adapter
+        from app.adapters.vercel_adapter import vercel_adapter
+
+        gh_pending = github_adapter.get_pending_action()
+        if gh_pending is not None:
+            aid = str(gh_pending["approval_id"])
+            res = tool_registry.execute_tool("github_confirm_action", {"approval_id": aid, "approve": is_yes})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **GitHub Action Failed:** {data.get('message') or res.get('error') or 'Could not execute GitHub action.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled GitHub action `{aid}`** ({data.get('summary', '')}).", [{"tool": "github_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
+            return self._format_github_confirmed_reply(data, aid)
+
+        vcl_pending = vercel_adapter.get_pending_action()
+        if vcl_pending is not None:
+            aid = str(vcl_pending["approval_id"])
+            res = tool_registry.execute_tool("vercel_confirm_action", {"approval_id": aid, "approve": is_yes})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **Vercel Action Failed:** {data.get('message') or res.get('error') or 'Could not execute Vercel action.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled Vercel action `{aid}`** ({data.get('summary', '')}).", [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
+            if data.get("capability_id") == "vercel.trigger_deploy":
+                return (
+                    f"🚀 **Vercel Deployment Triggered!**\n"
+                    f"• **Project:** `{data.get('project', '')}` ({data.get('target', 'production')})\n"
+                    f"• **State:** `{data.get('state', 'QUEUED')}`\n"
+                    f"• **URL:** {data.get('url', '')}"
+                ), [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": data.get("url", "triggered")}]
+            return f"▲ **Vercel Project Created & Linked!** (`{data.get('name', '')}`)", [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": "created"}]
+
+        return None
+
     def _try_github_fast_route(self, msg: str, lower: str, persona: str) -> tuple[str, list[dict]] | None:
         """Fast deterministic GitHub router (supports English & Telugu-English queries via the encrypted Vault)."""
         if re.match(r"^(?:please\s+)?(?:open|launch|start|close|kill|run)\s+", lower):
@@ -807,13 +883,122 @@ class AgentService:
                 return f"⚠️ **GitHub Confirmation:** {data.get('message') or res.get('error') or 'No pending GitHub action found.'}", []
             if data.get("status") == "rejected":
                 return f"🗑️ **Cancelled GitHub action `{data.get('approval_id', aid)}`** ({data.get('summary', '')}). Nothing was created.", [{"tool": "github_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
-            vis = "Private" if data.get("private") else "Public"
+            return self._format_github_confirmed_reply(data, aid)
+
+        # 0a. Push / upload / add local folder code to a GitHub repository (confirmation-gated, skips .env/secrets)
+        wants_push_code = (
+            any(k in lower for k in ("push", "upload", "add the code", "add code", "put the code", "sync code", "commit"))
+            and (has_repo_word or has_github_word or "main branch" in lower or "branch" in lower)
+            and not any(k in lower for k in ("vercel", "what is", "how to"))
+        )
+        if wants_push_code:
+            m_branch = re.search(r"\b(?:to\s+)?([A-Za-z0-9._/\-]{1,40})\s+branch\b|\bbranch\s+([A-Za-z0-9._/\-]{1,40})\b", msg, re.IGNORECASE)
+            branch = ((m_branch.group(1) or m_branch.group(2)) if m_branch else "main").strip()
+            if branch.lower() in ("the", "a", "my", "to", "new"):
+                branch = "main"
+
+            # Extract target repo name (prefer explicit 'repo(sitory) <name>' or 'of <name> repo' before generic 'to <name>')
+            target_repo = m_owner_repo.group(1) if m_owner_repo else ""
+            skip_repo_words = {
+                "main", "master", "branch", "github", "git", "the", "new", "my", "a", "this",
+                "repo", "repository", "cloud", "add", "push", "upload", "put", "create", "commit",
+                "deploy", "sync", "code", "folder", "project", "desktop", "documents", "downloads",
+            }
+            if not target_repo:
+                for pat in (
+                    r"\b(?:new\s+)?repos?[a-z]*\s+(?:called\s+|named\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\b",
+                    r"\bof\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\s+repos?[a-z]*\b",
+                    r"\bto\s+(?:the\s+)?(?:new\s+)?(?:github\s+)?(?:repo(?:sitory)?\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\b",
+                ):
+                    m_tr = re.search(pat, msg, re.IGNORECASE)
+                    if m_tr:
+                        cand = m_tr.group(1).strip()
+                        if cand.lower() not in skip_repo_words:
+                            target_repo = cand
+                            break
+
+            # Extract local folder hint (e.g., "code makeacall-mcp in desktop", "desktop/makeacall-mcp", or fallback to repo name)
+            folder_hint = ""
+            m_path = re.search(r"([A-Za-z]:\\[^\s\"']+|(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+)", msg, re.IGNORECASE)
+            if m_path:
+                folder_hint = m_path.group(1).strip().rstrip(".,;)")
+            else:
+                m_in_loc = re.search(
+                    r"\b(?:code|folder|project|dir|directory)\s+([A-Za-z0-9][A-Za-z0-9._-]{1,99})\s+(?:in|on|from)\s+(?:my\s+)?(desktop|documents|downloads)\b",
+                    msg,
+                    re.IGNORECASE,
+                )
+                if m_in_loc:
+                    folder_hint = f"{m_in_loc.group(2)}/{m_in_loc.group(1)}"
+                else:
+                    m_from_f = re.search(r"\bfrom\s+(?:my\s+)?([A-Za-z0-9._\-/\\]{2,120})\b", msg, re.IGNORECASE)
+                    if m_from_f and m_from_f.group(1).lower() not in ("github", "git"):
+                        folder_hint = m_from_f.group(1).strip()
+
+            if not folder_hint and target_repo:
+                folder_hint = target_repo.split("/", 1)[-1]
+
+            if target_repo and folder_hint:
+                wants_private = "private" in lower
+                res = tool_registry.execute_tool(
+                    "github_push_local_folder",
+                    {
+                        "folder_path": folder_hint,
+                        "repo": target_repo,
+                        "branch": branch,
+                        "create_if_missing": True,
+                        "private": wants_private,
+                    },
+                )
+                data = _result_dict(res)
+                if data.get("status") == "approval_required" and data.get("approval_id"):
+                    aid = data["approval_id"]
+                    f_prev = ", ".join(f"`{p}`" for p in (data.get("files_preview") or [])[:8])
+                    s_prev = ", ".join(f"`{p}`" for p in (data.get("skipped_preview") or [])[:8])
+                    skip_line = f"\n• **Auto-Skipped (Secrets/Deps):** {s_prev}" if s_prev else ""
+                    return (
+                        f"🚀 **GitHub Code Push Ready for Confirmation (`{aid}`)**\n"
+                        f"• **Action:** {data.get('summary', '')}\n"
+                        f"• **Local Folder:** `{data.get('folder_path', folder_hint)}`\n"
+                        f"• **Files Preview ({data.get('files_count', 0)} total):** {f_prev}"
+                        f"{skip_line}\n\n"
+                        f"Reply **`confirm`** (or **`confirm github {aid}`**) to push these files to GitHub, or **`cancel`** to abort."
+                    ), [{"tool": "github_push_local_folder", "arguments": {"folder_path": folder_hint, "repo": target_repo, "branch": branch}, "result": f"approval_required:{aid}"}]
+                return f"⚠️ **GitHub Push:** {data.get('message') or res.get('error') or 'Could not prepare local folder push.'}", []
+
             return (
-                f"🐙 **GitHub Repository Created!**\n"
-                f"• **Repo:** `{data.get('full_name', '')}` ({vis})\n"
-                f"• **Default Branch:** `{data.get('default_branch', 'main')}`\n"
-                f"• **URL:** {data.get('html_url', '')}"
-            ), [{"tool": "github_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": data.get("full_name", "created")}]
+                "🚀 Tell me which local folder (on Desktop/Documents/Downloads) and target GitHub repo you want to push, e.g.:\n"
+                "- `push desktop/makeacall-mcp to makeacall-mcp`"
+            ), []
+
+        # 0ab. Check whether a specific repository was created / exists on GitHub
+        m_exists = re.search(
+            r"\b(?:is|whether|check|confirm(?:\s+me)?\s+that|does)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99}(?:/[A-Za-z0-9._-]{1,99})?)\s+repos?[a-z]*\s+(?:is\s+)?(?:created|exists?|available|there)\b",
+            msg,
+            re.IGNORECASE,
+        )
+        if m_exists:
+            cand_repo = m_exists.group(1).strip()
+            if "/" not in cand_repo:
+                st = tool_registry.execute_tool("github_account_status", {})
+                sdata = _result_dict(st)
+                login = str(sdata.get("login") or "").strip()
+                if login:
+                    cand_repo = f"{login}/{cand_repo}"
+            if "/" in cand_repo:
+                r_chk = tool_registry.execute_tool("github_get_repository", {"repo": cand_repo})
+                cdata = _result_dict(r_chk)
+                if r_chk.get("success") and cdata.get("status") == "success":
+                    vis = "Private" if cdata.get("private") else "Public"
+                    return (
+                        f"✅ **Yes — `{cdata.get('full_name', cand_repo)}` exists on GitHub!**\n"
+                        f"• **Visibility:** {vis} | **Default Branch:** `{cdata.get('default_branch', 'main')}` | **Size:** {cdata.get('size_kb', 0)} KB\n"
+                        f"• **URL:** {cdata.get('html_url', '')}"
+                    ), [{"tool": "github_get_repository", "arguments": {"repo": cand_repo}, "result": "exists"}]
+                return (
+                    f"❌ **No — `{cand_repo}` does not exist on GitHub yet.**\n"
+                    f"Say `create a new repo called {cand_repo.split('/', 1)[-1]}` or `push desktop/{cand_repo.split('/', 1)[-1]} to {cand_repo.split('/', 1)[-1]}` and then reply **`confirm`**."
+                ), [{"tool": "github_get_repository", "arguments": {"repo": cand_repo}, "result": "not_found"}]
 
         # 0b. Capability question & creation flow for creating a new GitHub repository
         asks_create_repo = has_repo_word and any(
@@ -1067,7 +1252,12 @@ class AgentService:
         msg = user_message.strip()
         lower = msg.lower()
 
-        # 0. Skill discovery, quarantine & user-confirmed install from GitHub repos
+        # 0. Bare 'confirm' / 'cancel' when a GitHub or Vercel confirmation is pending (prevents LLM hallucination!)
+        pending_route = self._try_pending_confirmation_route(lower)
+        if pending_route is not None:
+            return pending_route
+
+        # 0a. Skill discovery, quarantine & user-confirmed install from GitHub repos
         skill_route = self._try_skill_fast_route(msg, lower, persona)
         if skill_route is not None:
             return skill_route

@@ -277,6 +277,7 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "github_list_issues": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Issues Listing", "scope": "github:read", "risk": "R0"},
     "github_list_pull_requests": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Pull Requests Listing", "scope": "github:read", "risk": "R0"},
     "github_create_repository": {"data": "External/GitHub", "side_effects": "Approval-Gated GitHub Repository Creation via Official REST API", "scope": "github:write", "risk": "R2"},
+    "github_push_local_folder": {"data": "External/GitHub", "side_effects": "Approval-Gated Secret-Filtered Local Folder Push to GitHub via REST API", "scope": "github:write", "risk": "R2"},
     "github_confirm_action": {"data": "External/GitHub", "side_effects": "Executes Explicitly Confirmed Hash-Bound GitHub Write Action", "scope": "github:approve", "risk": "R2"},
     "github_discover_repo_skills": {"data": "External/GitHub", "side_effects": "Read-only Static Discovery of SKILL.md Files in a GitHub Repo", "scope": "github:read", "risk": "R0"},
     "github_search_skill_repos": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Search for Agent Skills", "scope": "github:read", "risk": "R0"},
