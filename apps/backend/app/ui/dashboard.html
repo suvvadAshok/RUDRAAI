@@ -1552,12 +1552,14 @@
           card.style.flexDirection = "column";
           card.style.alignItems = "stretch";
           const conn = p.connected;
+          const acctCount = (p.accounts || []).length;
+          const latestHandle = acctCount ? p.accounts[0].handle : "";
           card.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <strong>${escapeHtml(p.display_name)}</strong>
               <span class="badge ${conn ? 'ok' : 'warn'}">${conn ? 'CONNECTED' : 'READY'}</span>
             </div>
-            <div style="font-size:11px;color:var(--muted);margin-top:4px;">Scopes: ${escapeHtml((p.default_scopes || []).join(', '))}</div>
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">Scopes: ${escapeHtml((p.default_scopes || []).join(', '))}${latestHandle ? ` • Active: <code>${escapeHtml(latestHandle)}</code>` : ''}</div>
             <div style="display:flex;gap:6px;margin-top:8px;">
               <button class="mini-btn" data-oauth-start="${escapeHtml(p.provider)}">OAuth Connect</button>
               <button class="mini-btn" data-vault-tok="${escapeHtml(p.provider)}">Link Token</button>
@@ -1574,11 +1576,17 @@
           card.querySelector("[data-vault-tok]").addEventListener("click", async () => {
             const tok = prompt(`Paste scoped access token / PAT for ${p.display_name} (stored encrypted in local Vault — never logged):`);
             if (!tok || !tok.trim()) return;
-            await fetch("/api/v2/vault/store", {
+            const resp = await fetch("/api/v2/vault/store", {
               method: "POST",
               headers: authHeaders(),
               body: JSON.stringify({ provider: p.provider, account_id: "default", secret_payload: { access_token: tok.trim() }, scopes: p.default_scopes }),
             });
+            const saved = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+              alert(`Could not save ${p.display_name} token (${resp.status}): ${saved.detail || "Check Local API Token in sidebar."}`);
+              return;
+            }
+            alert(`Saved new encrypted ${p.display_name} token (${saved.handle || "vault"}). It is now active!`);
             loadOAuthProviders();
           });
           box.appendChild(card);

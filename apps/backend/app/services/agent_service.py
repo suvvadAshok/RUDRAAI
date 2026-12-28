@@ -1250,13 +1250,27 @@ class AgentService:
                 pub_c = data.get("public_repos", 0)
                 priv_c = data.get("private_repos", 0)
                 scopes = data.get("token_scopes") or []
-                scope_str = ", ".join(f"`{s}`" for s in scopes) if scopes else "Fine-grained / scoped token"
+                token_kind = str(data.get("token_kind") or "")
+                handle_id = str(data.get("active_handle") or "")
+                if scopes:
+                    scope_str = ", ".join(f"`{s}`" for s in scopes)
+                elif token_kind == "fine_grained_pat":
+                    scope_str = "Fine-Grained PAT (`github_pat_...` — cannot create new personal repos via API; requires `All repositories` + `Contents: Read and write` to push)"
+                else:
+                    scope_str = "Scoped token"
+                full_note = (
+                    "Full read/write & repo creation enabled (`repo` scope)."
+                    if "repo" in scopes
+                    else "Not full access yet — for full access (create repos + push code), link a **Classic PAT (`ghp_...`)** with `repo` scope in Capability Hub → GitHub → Link Token."
+                )
+                handle_line = f" (`{handle_id}`)" if handle_id else ""
                 reply = (
-                    f"🐙 **Yes! GitHub is connected and active.**\n"
+                    f"🐙 **GitHub is connected and active**{handle_line}\n"
                     f"• **Account:** `@{login}` ({data.get('html_url', '')})\n"
                     f"• **Repositories:** {pub_c} public, {priv_c} private\n"
-                    f"• **Active Scopes:** {scope_str}\n\n"
-                    f"You can ask me to **list your repos**, check for **empty or single-file repos**, or inspect **issues / PRs** for any `owner/repo`."
+                    f"• **Active Scopes:** {scope_str}\n"
+                    f"• **Access Level:** {full_note}\n\n"
+                    f"You can ask me to **list your repos**, check for **empty or single-file repos**, **push a Desktop folder**, or inspect **issues / PRs** for any `owner/repo`."
                 )
                 return reply, [{"tool": "github_account_status", "arguments": {}, "result": f"Connected as @{login}"}]
             return f"⚠️ **GitHub Access Check:** {data.get('message') or res.get('error') or 'GitHub is not connected yet.'}", []

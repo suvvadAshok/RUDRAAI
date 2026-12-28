@@ -367,8 +367,32 @@ class GitHubConnectorAdapter:
             remaining = resp.headers.get("X-RateLimit-Remaining")
             if remaining == "0":
                 raise PermissionError("GitHub API rate limit reached (403). Please retry in a few minutes.")
+            gh_msg = ""
+            try:
+                body = resp.json()
+                if isinstance(body, dict):
+                    gh_msg = str(body.get("message") or "").strip()
+            except Exception:
+                pass
+            req_url = str(resp.request.url) if resp.request else ""
+            req_method = str(resp.request.method).upper() if resp.request else ""
+            accepted_perms = str(resp.headers.get("X-Accepted-GitHub-Permissions") or "").strip()
+            if req_method == "POST" and req_url.rstrip("/").endswith("/user/repos") and "personal access token" in gh_msg.lower():
+                raise PermissionError(
+                    "GitHub blocked creating a new personal repository with a Fine-Grained PAT (403: "
+                    f"'{gh_msg}'). GitHub's API only allows creating new personal repos with a **Classic PAT (`ghp_...`)** "
+                    "that has `repo` (or `public_repo`) scope — OR create the empty repo once at https://github.com/new "
+                    "and then run `push desktop/<folder> to <repo>` again (Fine-Grained PATs can push to existing repos with **Contents: Read and write**)."
+                )
+            extra_parts = []
+            if gh_msg:
+                extra_parts.append(f"GitHub says: '{gh_msg}'")
+            if accepted_perms:
+                extra_parts.append(f"Required permission: `{accepted_perms}`")
+            detail_str = (" — " + " | ".join(extra_parts)) if extra_parts else ""
             raise PermissionError(
-                "GitHub denied access (403 Forbidden). Make sure your linked token has `read:user` and `repo` (or `public_repo`) permissions."
+                f"GitHub denied access (403 Forbidden){detail_str}. "
+                "For creating new repos use a Classic PAT (`ghp_...`) with `repo` scope; for pushing to an existing repo with a Fine-Grained PAT enable `Contents: Read and write`."
             )
         resp.raise_for_status()
 
@@ -441,6 +465,13 @@ class GitHubConnectorAdapter:
             d = r.json()
             raw_scopes = str(r.headers.get("X-OAuth-Scopes") or "").strip()
             scopes = [s.strip() for s in raw_scopes.split(",") if s.strip()] if raw_scopes else []
+            auth_val = str(headers.get("Authorization") or "")
+            raw_tok = auth_val.removeprefix("Bearer ").strip()
+            token_kind = (
+                "fine_grained_pat"
+                if raw_tok.startswith("github_pat_")
+                else ("classic_pat" if raw_tok.startswith("ghp_") else "oauth_or_other")
+            )
             return {
                 "connected": True,
                 "login": str(d.get("login") or ""),
@@ -451,6 +482,8 @@ class GitHubConnectorAdapter:
                 "followers": int(d.get("followers") or 0),
                 "following": int(d.get("following") or 0),
                 "token_scopes": scopes,
+                "token_kind": token_kind,
+                "active_handle": envelope.credential_handle or "",
             }
 
         if capability_id == "github.list_repos":
