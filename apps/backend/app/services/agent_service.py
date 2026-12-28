@@ -882,7 +882,7 @@ class AgentService:
         # 1b. Deployment error / build logs inspection (works both directly and on follow-ups like "what is that error?")
         asks_error_diag = self._has_any_word(
             lower,
-            ("error", "issue", "fail", "failed", "failing", "logs", "log", "traceback", "broken", "why", "cause", "reason"),
+            ("error", "issue", "problem", "bug", "crash", "fail", "failed", "failing", "logs", "log", "traceback", "broken", "why", "cause", "reason"),
         )
         asks_local_edit = self._has_any_word(
             lower,
@@ -952,7 +952,15 @@ class AgentService:
                 return f"⚠️ {data.get('message') or res.get('error') or 'Could not propose Vercel project setup.'}", []
 
         # 3. Deploy / Redeploy a project or GitHub repo to Vercel (confirmation-gated)
-        if any(k in lower for k in ("deploy", "redeploy", "ship", "publish")) and not any(k in lower for k in ("deployments", "deployment status", "list deploy", "show deploy", "recent deploy", "check deploy")):
+        # Never trigger on descriptive/diagnostic phrases like "while deploy ...", "when deploying ...", "check vercel ..."
+        is_descriptive_deploy_ref = bool(
+            re.search(r"\b(?:while|during|when|after|before|from|about|check)\s+(?:re)?deploy(?:ing|ment)?\b", lower)
+        )
+        if (
+            self._has_any_word(lower, ("deploy", "redeploy", "ship", "publish"))
+            and not is_descriptive_deploy_ref
+            and not any(k in lower for k in ("deployments", "deployment status", "list deploy", "show deploy", "recent deploy", "check deploy", "check vercel"))
+        ):
             target = "preview" if "preview" in lower else "production"
             m_branch = re.search(r"\bbranch\s+([A-Za-z0-9._/\-]{1,80})\b", msg, re.IGNORECASE)
             ref = m_branch.group(1) if m_branch else ""

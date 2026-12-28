@@ -171,6 +171,15 @@ def test_vercel_deployment_logs_tool_and_smart_routing(monkeypatch):
             assert "ghp_abcdefghijklmnopqrstuvwxyz123456" not in reply_err
             assert tools_err[0]["tool"] == "vercel_get_deployment_logs"
 
+            # 1b. Exact phrasing with "while deploy makeacall-mcp" must diagnose logs, NEVER propose vercel_trigger_deploy
+            route_while = agent_service._try_fast_intent_route(
+                "can you check vercel, got deployment error while deploy makeacall-mcp",
+                "jarvis",
+            )
+            assert route_while is not None
+            assert route_while[1][0]["tool"] == "vercel_get_deployment_logs"
+            assert "Cannot find module './missing-handler'" in route_while[0]
+
             # 2. Follow-up "what is that error?" uses thread_ctx to fetch real Vercel build logs
             thread_ctx = {
                 "active_project": "makeacall-mcp",
