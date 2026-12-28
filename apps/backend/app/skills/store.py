@@ -1,6 +1,7 @@
 """Managed quarantine & pinned skill store with approval gate, version diff, and rollback (Sprint 3 / S3.4-S3.7)."""
 from __future__ import annotations
 
+import contextlib
 import difflib
 import json
 import re
@@ -345,18 +346,14 @@ class ManagedSkillStore:
         skill_id = import_id
         version = None
         if review_file.exists():
-            try:
+            with contextlib.suppress(Exception):
                 meta = json.loads(review_file.read_text(encoding="utf-8"))
                 skill_id = str(meta.get("skill_id") or import_id)
                 version = str(meta.get("version") or "") or None
-            except Exception:
-                pass
         shutil.rmtree(q_bundle, ignore_errors=True)
         if skill_id.startswith("skill."):
-            try:
+            with contextlib.suppress(Exception):
                 capability_catalog.revoke(skill_id, version=version, caller_id=caller_id)
-            except Exception:
-                pass
         audit_service.record_event(
             tool_name=f"skill.reject:{skill_id}",
             risk_tier="R1",

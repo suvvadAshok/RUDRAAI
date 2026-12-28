@@ -491,6 +491,7 @@ def test_github_agent_chat_routing_and_empty_single_file_repos():
 
 def test_github_skill_discovery_quarantine_and_user_confirmation_in_chat(tmp_path, monkeypatch):
     import base64
+
     from app.services.agent_service import agent_service
     from app.skills import store as store_mod
     from app.skills.loader import find_matching_installed_skills

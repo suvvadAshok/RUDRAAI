@@ -390,7 +390,7 @@ class AgentService:
                 st = tool_registry.execute_tool("list_skills_status", {})
                 pending = _result_dict(st).get("pending") or []
                 if not pending:
-                    return "ℹ️ There are no pending quarantined skills waiting for confirmation.", []
+                    return "🧩 There are no pending quarantined skills waiting for confirmation.", []
                 installed_lines: list[str] = []
                 failed_lines: list[str] = []
                 tools_log: list[dict] = []
@@ -418,7 +418,7 @@ class AgentService:
                 st = tool_registry.execute_tool("list_skills_status", {})
                 pending = _result_dict(st).get("pending") or []
                 if not pending:
-                    return "ℹ️ There are no quarantined skills waiting for confirmation. Share a GitHub repo (e.g. `get skills from owner/repo`) first.", []
+                    return "🧩 There are no quarantined skills waiting for confirmation. Share a GitHub repo (e.g. `get skills from owner/repo`) first.", []
                 target_iid = pending[0]["import_id"]
 
             res = tool_registry.execute_tool(
