@@ -180,6 +180,7 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
 TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     # System / Desktop
     "get_system_status": {"data": "System", "side_effects": "Read-only", "scope": "system:read", "risk": "R0"},
+    "diagnose_laptop_performance": {"data": "System", "side_effects": "Read-only CPU/RAM/Disk & Top Process Diagnostics", "scope": "system:read", "risk": "R0"},
     "get_network_status": {"data": "System/Network", "side_effects": "Read-only Wi-Fi, IPv4 & Tailscale Status", "scope": "system:read", "risk": "R0"},
     "get_health_status": {"data": "Personal", "side_effects": "Read-only", "scope": "wellness:read", "risk": "R0"},
     "list_running_applications": {"data": "System", "side_effects": "Read-only", "scope": "apps:read", "risk": "R0"},
@@ -265,6 +266,12 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "computer_use_click_target": {"data": "System/Desktop", "side_effects": "Clicks Verified Accessible/Validated Target", "scope": "computer_use:input", "risk": "R2"},
     "computer_use_type_text": {"data": "System/Desktop", "side_effects": "Types Bounded Text into Verified Accessible Target", "scope": "computer_use:input", "risk": "R2"},
     "computer_use_scroll": {"data": "System/Desktop", "side_effects": "Scrolls Freshly Observed Active Desktop View", "scope": "computer_use:input", "risk": "R2"},
+    # Connected GitHub read-only tools
+    "github_account_status": {"data": "External/GitHub", "side_effects": "Read-only Connected GitHub Profile & Scope Check via Vault", "scope": "github:read", "risk": "R0"},
+    "github_list_repositories": {"data": "External/GitHub", "side_effects": "Read-only Connected GitHub Repository Listing & Empty/Single-File Scan", "scope": "github:read", "risk": "R0"},
+    "github_get_repository": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Metadata via Official REST API", "scope": "github:read", "risk": "R0"},
+    "github_list_issues": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Issues Listing", "scope": "github:read", "risk": "R0"},
+    "github_list_pull_requests": {"data": "External/GitHub", "side_effects": "Read-only GitHub Repository Pull Requests Listing", "scope": "github:read", "risk": "R0"},
 }
 
 

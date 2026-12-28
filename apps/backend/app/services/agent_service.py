@@ -261,8 +261,17 @@ class AgentService:
         if any(k in msg for k in ["news", "headline", "current affair", "happening", "breaking"]):
             selected.update(["get_latest_news", "analyze_news_and_market_impact", "search_web"])
 
-        if any(k in msg for k in ["code", "build", "create", "deploy", "test", "script", "project", "fix", "git", "github", "push"]):
+        if any(k in msg for k in ["code", "build", "create", "deploy", "test", "script", "project", "fix", "push"]):
             selected.update(["build_test_and_deploy_code", "write_or_edit_code_file", "deploy_workspace_to_cloud"])
+
+        if any(k in msg for k in ["github", "git", "repo", "repos", "repository", "repositories", "repositor", "pull request", "issue", "issues"]):
+            selected.update([
+                "github_account_status",
+                "github_list_repositories",
+                "github_get_repository",
+                "github_list_issues",
+                "github_list_pull_requests",
+            ])
 
         if any(k in msg for k in ["alarm", "wake", "schedule", "agenda", "plan", "task", "todo", "meeting"]):
             selected.update(["set_alarm", "list_alarms", "delete_alarm", "add_schedule_item", "get_today_schedule", "complete_schedule_item"])
@@ -301,10 +310,187 @@ class AgentService:
 
         return [by_name[name] for name in selected if name in by_name]
 
+    def _try_github_fast_route(self, msg: str, lower: str, persona: str) -> tuple[str, list[dict]] | None:
+        """Fast deterministic GitHub router (supports English & Telugu-English queries via the encrypted Vault)."""
+        if re.match(r"^(?:please\s+)?(?:open|launch|start|close|kill|run)\s+", lower):
+            return None
+        if re.search(r"\b(?:chrome|edge|browser)\s+tabs?\b|\btabs?\b", lower):
+            return None
+        if re.fullmatch(r"git\s+(?:status|diff|log|branch|pull|push|commit|checkout|add|stash)(?:\s+.*)?", lower):
+            return None
+
+        has_repo_word = bool(re.search(r"\brepo(?:s|sit[a-z]*)?\b", lower))
+        has_github_word = bool(re.search(r"\bgithub\b", lower))
+        has_git_word = bool(re.search(r"\bgit\b", lower))
+        m_owner_repo = re.search(r"\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b", msg)
+
+        # A. Specific repository (<owner>/<repo>) issues, PRs, or metadata
+        if m_owner_repo and (has_github_word or has_repo_word or any(k in lower for k in ("issue", "issues", "pr", "prs", "pull request"))):
+            target_repo = m_owner_repo.group(1)
+            if any(k in lower for k in ("pull request", "pull requests", " prs", "pr ")):
+                state = "closed" if "closed" in lower else ("all" if "all" in lower else "open")
+                res = tool_registry.execute_tool("github_list_pull_requests", {"repo": target_repo, "state": state, "limit": 15})
+                data = _result_dict(res)
+                if res.get("success") and data.get("status") == "success":
+                    prs = data.get("pull_requests") or []
+                    if not prs:
+                        return f"🐙 **{target_repo}** has **0 {state} pull requests**.", [{"tool": "github_list_pull_requests", "arguments": {"repo": target_repo, "state": state}, "result": "0 PRs"}]
+                    lines = [f"- **#{p['number']}** {p['title']} ({p['state']})" for p in prs]
+                    return f"🐙 **Pull Requests in `{target_repo}` ({len(prs)} {state}):**\n" + "\n".join(lines), [{"tool": "github_list_pull_requests", "arguments": {"repo": target_repo, "state": state}, "result": f"{len(prs)} PRs"}]
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not fetch GitHub pull requests.'}", []
+
+            if any(k in lower for k in ("issue", "issues")):
+                state = "closed" if "closed" in lower else ("all" if "all" in lower else "open")
+                res = tool_registry.execute_tool("github_list_issues", {"repo": target_repo, "state": state, "limit": 15})
+                data = _result_dict(res)
+                if res.get("success") and data.get("status") == "success":
+                    issues = data.get("issues") or []
+                    if not issues:
+                        return f"🐙 **{target_repo}** has **0 {state} issues**.", [{"tool": "github_list_issues", "arguments": {"repo": target_repo, "state": state}, "result": "0 issues"}]
+                    lines = [f"- **#{it['number']}** {it['title']} ({it['state']})" for it in issues]
+                    return f"🐙 **Issues in `{target_repo}` ({len(issues)} {state}):**\n" + "\n".join(lines), [{"tool": "github_list_issues", "arguments": {"repo": target_repo, "state": state}, "result": f"{len(issues)} issues"}]
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not fetch GitHub issues.'}", []
+
+            res = tool_registry.execute_tool("github_get_repository", {"repo": target_repo})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                vis = "Private" if data.get("private") else "Public"
+                empty_note = " *(Empty repository)*" if data.get("is_empty") else ""
+                desc = f"\n• **Description:** {data['description']}" if data.get("description") else ""
+                reply = (
+                    f"🐙 **GitHub Repository: `{data.get('full_name', target_repo)}`**{empty_note}\n"
+                    f"• **Visibility:** {vis} | **Default Branch:** `{data.get('default_branch', 'main')}`\n"
+                    f"• **Stars:** {data.get('stars', 0)} | **Open Issues:** {data.get('open_issues', 0)} | **Size:** {data.get('size_kb', 0)} KB"
+                    f"{desc}\n"
+                    f"• **URL:** {data.get('html_url', '')}"
+                )
+                return reply, [{"tool": "github_get_repository", "arguments": {"repo": target_repo}, "result": data.get("full_name", target_repo)}]
+            return f"⚠️ {data.get('message') or res.get('error') or f'Could not fetch repository {target_repo}.'}", []
+
+        # B. Repository listing & empty / single-file scans (supports English & Telugu-English)
+        if has_repo_word:
+            wants_empty = any(k in lower for k in ("empty", "blank", "zero file", "0 file", "no file", "khali", "unused"))
+            wants_single = any(k in lower for k in ("single", "1 file", "one file", "only readme", "just readme", "okate"))
+            wants_private = "private" in lower
+            wants_public = "public" in lower
+            wants_forks = any(k in lower for k in ("fork", "forks"))
+
+            if wants_empty and wants_single:
+                filter_mode = "empty_or_single"
+                check_single = True
+            elif wants_single:
+                filter_mode = "single_file"
+                check_single = True
+            elif wants_empty:
+                filter_mode = "empty"
+                check_single = False
+            elif wants_private:
+                filter_mode = "private"
+                check_single = False
+            elif wants_public:
+                filter_mode = "public"
+                check_single = False
+            elif wants_forks:
+                filter_mode = "forks"
+                check_single = False
+            else:
+                filter_mode = "all"
+                check_single = False
+
+            args_repo = {"filter_mode": filter_mode, "limit": 40, "check_single_file": check_single}
+            res = tool_registry.execute_tool("github_list_repositories", args_repo)
+            data = _result_dict(res)
+            if not (res.get("success") and data.get("status") == "success"):
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not inspect your GitHub repositories.'}", []
+
+            total = data.get("total_repos", 0)
+            pub_c = data.get("public_count", 0)
+            priv_c = data.get("private_count", 0)
+            empty_list = data.get("empty_repos") or []
+            single_list = data.get("single_file_repos") or []
+            repos = data.get("repos") or []
+
+            header = f"🐙 **GitHub Repositories Scanned: {total}** ({pub_c} public, {priv_c} private)"
+            if filter_mode == "empty_or_single":
+                parts = [header]
+                if empty_list:
+                    e_lines = [f"- `{r['full_name']}` ({'Private' if r['private'] else 'Public'}, 0 KB) — {r['html_url']}" for r in empty_list[:20]]
+                    parts.append(f"\n**Empty Repositories ({len(empty_list)}):**\n" + "\n".join(e_lines))
+                else:
+                    parts.append("\n**Empty Repositories:** None found (0 empty repos).")
+                if single_list:
+                    s_lines = [
+                        f"- `{r['full_name']}` ({'Private' if r['private'] else 'Public'}, only `{', '.join(r.get('root_files') or [])}`) — {r['html_url']}"
+                        for r in single_list[:20]
+                    ]
+                    parts.append(f"\n**Single-File Repositories ({len(single_list)}):**\n" + "\n".join(s_lines))
+                else:
+                    parts.append("\n**Single-File Repositories:** None found among scanned small repos.")
+                return "\n".join(parts), [{"tool": "github_list_repositories", "arguments": args_repo, "result": f"{len(empty_list)} empty, {len(single_list)} single-file"}]
+
+            if filter_mode == "empty":
+                if not empty_list:
+                    return f"{header}\n\n✅ **No empty repositories found** — all {total} accessible repositories have content.", [{"tool": "github_list_repositories", "arguments": args_repo, "result": "0 empty"}]
+                e_lines = [f"{i}. `{r['full_name']}` ({'Private' if r['private'] else 'Public'}) — {r['html_url']}" for i, r in enumerate(empty_list[:25], start=1)]
+                return f"{header}\n\n**Empty Repositories ({len(empty_list)}):**\n" + "\n".join(e_lines), [{"tool": "github_list_repositories", "arguments": args_repo, "result": f"{len(empty_list)} empty"}]
+
+            if filter_mode == "single_file":
+                if not single_list:
+                    return f"{header}\n\n✅ **No single-file repositories found** among your scanned repositories.", [{"tool": "github_list_repositories", "arguments": args_repo, "result": "0 single-file"}]
+                s_lines = [
+                    f"{i}. `{r['full_name']}` ({'Private' if r['private'] else 'Public'}) — only `{', '.join(r.get('root_files') or [])}` — {r['html_url']}"
+                    for i, r in enumerate(single_list[:25], start=1)
+                ]
+                return f"{header}\n\n**Single-File Repositories ({len(single_list)}):**\n" + "\n".join(s_lines), [{"tool": "github_list_repositories", "arguments": args_repo, "result": f"{len(single_list)} single-file"}]
+
+            if not repos:
+                return f"{header}\n\nNo repositories matched `{filter_mode}`.", [{"tool": "github_list_repositories", "arguments": args_repo, "result": "0 repos"}]
+
+            lines = []
+            for i, r in enumerate(repos[:20], start=1):
+                vis = "Private" if r["private"] else "Public"
+                lang = f" · {r['language']}" if r.get("language") else ""
+                empty_tag = " · ⚠️ Empty" if r.get("is_empty") else ""
+                lines.append(f"{i}. **{r['name']}** (`{vis}`{lang} · ⭐ {r['stars']} · {r['size_kb']} KB{empty_tag})")
+            more = f"\n\n*Showing 20 of {len(repos)} repositories.*" if len(repos) > 20 else ""
+            return f"{header}\n\n" + "\n".join(lines) + more, [{"tool": "github_list_repositories", "arguments": args_repo, "result": f"{len(repos)} repos"}]
+
+        # C. GitHub / Git access & account status check (including Tenglish like "git access anthaa vundi kadaa")
+        access_signals = (
+            "access", "connected", "connect", "status", "account", "profile", "username",
+            "check", "my github", "vundi", "undi", "unda", "vundaa", "kada", "kadaa",
+            "anthaa", "antha", "cheppu", "chupinchu", "details", "info", "list",
+        )
+        if (has_github_word or (has_git_word and any(s in lower for s in access_signals))) and any(s in lower for s in access_signals):
+            res = tool_registry.execute_tool("github_account_status", {})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                login = data.get("login", "unknown")
+                pub_c = data.get("public_repos", 0)
+                priv_c = data.get("private_repos", 0)
+                scopes = data.get("token_scopes") or []
+                scope_str = ", ".join(f"`{s}`" for s in scopes) if scopes else "Fine-grained / scoped token"
+                reply = (
+                    f"🐙 **Yes! GitHub is connected and active.**\n"
+                    f"• **Account:** `@{login}` ({data.get('html_url', '')})\n"
+                    f"• **Repositories:** {pub_c} public, {priv_c} private\n"
+                    f"• **Active Scopes:** {scope_str}\n\n"
+                    f"You can ask me to **list your repos**, check for **empty or single-file repos**, or inspect **issues / PRs** for any `owner/repo`."
+                )
+                return reply, [{"tool": "github_account_status", "arguments": {}, "result": f"Connected as @{login}"}]
+            return f"⚠️ **GitHub Access Check:** {data.get('message') or res.get('error') or 'GitHub is not connected yet.'}", []
+
+        return None
+
     def _try_fast_intent_route(self, user_message: str, persona: str) -> tuple[str, list[dict]] | None:
         """Fast deterministic intent router for lightweight local models (qwen2.5:3b) on complex multi-tool skills."""
         msg = user_message.strip()
         lower = msg.lower()
+
+        # 0a. Connected GitHub account, repositories, empty/single-file repos, issues & PRs
+        gh_route = self._try_github_fast_route(msg, lower, persona)
+        if gh_route is not None:
+            return gh_route
 
         # 0. Count / list / switch / close Chrome or Edge browser tabs
         if re.search(r"\b(how many|count|list|open|number of)\b.*\b(chrome|edge|browser)\b.*\btabs?\b|\b(chrome|edge|browser)\s+tabs?\b", lower):
@@ -1004,7 +1190,23 @@ class AgentService:
         )
         base_prompt = COMPANION_SYSTEM_PROMPT if persona.lower() == "companion" else JARVIS_SYSTEM_PROMPT
         memory_context = memory_service.get_context_injection_string()
-        system_prompt = base_prompt + time_directive + ("\n" + memory_context if memory_context else "")
+        connected_platforms_note = ""
+        try:
+            from app.adapters.github_adapter import github_adapter
+
+            if github_adapter.has_connection():
+                connected_platforms_note = (
+                    "\n[CONNECTED PLATFORMS: GitHub is CONNECTED via encrypted local vault. "
+                    "Use the github_* tools for GitHub account, repository, issue, or PR queries — never claim you lack GitHub access.]"
+                )
+        except Exception:
+            pass
+        system_prompt = (
+            base_prompt
+            + time_directive
+            + connected_platforms_note
+            + ("\n" + memory_context if memory_context else "")
+        )
         tools_schema = [] if has_image else self._select_relevant_tools_schema(clean_user_message)
 
         saved_images: list[tuple[str, int, int, str]] = []

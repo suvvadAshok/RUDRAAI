@@ -352,3 +352,138 @@ def test_job_search_agent_verified_profile_explainable_scoring_scam_detection_an
     assert wk.status_code == 200
     assert len(wk.json()["entries"]) == 7
     assert all(e["status"] == "awaiting_approval" for e in wk.json()["entries"])
+
+
+def test_github_agent_chat_routing_and_empty_single_file_repos():
+    from app.services.agent_service import agent_service
+
+    register_all_phase7_connectors()
+
+    class MockGitHubUserReposHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any, extra_headers: dict[str, str] | None = None) -> None:
+            raw = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_live_chat_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            if self.path == "/user":
+                self._send(
+                    200,
+                    {
+                        "login": "suvvadAshok",
+                        "name": "Ashok",
+                        "html_url": "https://github.com/suvvadAshok",
+                        "public_repos": 3,
+                        "total_private_repos": 1,
+                        "followers": 10,
+                        "following": 5,
+                    },
+                    {"X-OAuth-Scopes": "read:user, public_repo"},
+                )
+            elif self.path.startswith("/user/repos"):
+                self._send(
+                    200,
+                    [
+                        {
+                            "full_name": "suvvadAshok/empty-sandbox",
+                            "name": "empty-sandbox",
+                            "private": False,
+                            "fork": False,
+                            "archived": False,
+                            "size": 0,
+                            "default_branch": "main",
+                            "language": None,
+                            "stargazers_count": 0,
+                            "open_issues_count": 0,
+                            "html_url": "https://github.com/suvvadAshok/empty-sandbox",
+                        },
+                        {
+                            "full_name": "suvvadAshok/readme-only",
+                            "name": "readme-only",
+                            "private": False,
+                            "fork": False,
+                            "archived": False,
+                            "size": 4,
+                            "default_branch": "main",
+                            "language": None,
+                            "stargazers_count": 1,
+                            "open_issues_count": 0,
+                            "html_url": "https://github.com/suvvadAshok/readme-only",
+                        },
+                        {
+                            "full_name": "suvvadAshok/RUDRAAI",
+                            "name": "RUDRAAI",
+                            "private": True,
+                            "fork": False,
+                            "archived": False,
+                            "size": 1200,
+                            "default_branch": "main",
+                            "language": "Python",
+                            "stargazers_count": 12,
+                            "open_issues_count": 2,
+                            "html_url": "https://github.com/suvvadAshok/RUDRAAI",
+                        },
+                    ],
+                )
+            elif self.path == "/repos/suvvadAshok/readme-only/contents":
+                self._send(200, [{"name": "README.md", "type": "file"}])
+            else:
+                self._send(404, {"message": "Not Found"})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockGitHubUserReposHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    gh_handle = credential_vault.store_secret(
+        provider="github",
+        account_id="default",
+        secret_payload={"access_token": "gh_live_chat_tok"},
+        scopes=["read:user", "public_repo"],
+    )["handle"]
+    try:
+        github_adapter.set_api_base(base)
+
+        # 1. Tenglish GitHub access check (exact phrasing from user screenshot)
+        res_access = agent_service._try_fast_intent_route("git access anthaa vundi kadaa....", "jarvis")
+        assert res_access is not None
+        reply_access, tools_access = res_access
+        assert "@suvvadAshok" in reply_access
+        assert "GitHub is connected and active" in reply_access
+        assert tools_access[0]["tool"] == "github_account_status"
+
+        # 2. Tenglish empty + single-file repo check (exact phrasing from user screenshot)
+        res_empty_single = agent_service._try_fast_intent_route("empty repositors emainaa vunnayaa, single file", "jarvis")
+        assert res_empty_single is not None
+        reply_es, tools_es = res_empty_single
+        assert "suvvadAshok/empty-sandbox" in reply_es
+        assert "suvvadAshok/readme-only" in reply_es
+        assert "README.md" in reply_es
+        assert tools_es[0]["tool"] == "github_list_repositories"
+
+        # 3. General repo list query
+        res_list = agent_service._try_fast_intent_route("show my github repos", "jarvis")
+        assert res_list is not None
+        assert "RUDRAAI" in res_list[0]
+        assert "GitHub Repositories Scanned: 3" in res_list[0]
+
+        # 4. Guardrails: browser open & tab commands are NOT hijacked by GitHub API router
+        assert agent_service._try_github_fast_route("open github", "open github", "jarvis") is None
+        assert agent_service._try_github_fast_route("close the github tab", "close the github tab", "jarvis") is None
+        assert agent_service._try_github_fast_route("git status", "git status", "jarvis") is None
+    finally:
+        credential_vault.revoke_handle(gh_handle)
+        github_adapter.set_api_base("https://api.github.com")
+        srv.shutdown()
+        srv.server_close()

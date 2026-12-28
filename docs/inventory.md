@@ -5,7 +5,7 @@
 
 ## Summary
 - **HTTP Endpoints:** 138 total (`R0`: 63, `R1`: 33, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 74 total (`R0`: 28, `R1`: 23, `R2`: 18, `R3`: 5)
+- **Registered Tools:** 80 total (`R0`: 34, `R1`: 23, `R2`: 18, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -178,6 +178,7 @@
 | `copycat_superinvestor_13f` | External/Market | SEC EDGAR Read | `trader:read` | **R0** |
 | `delete_alarm` | Personal | DB Delete | `organizer:write` | **R1** |
 | `deploy_workspace_to_cloud` | Workspace/Git | Git Commit & Push to Remote/HF | `devpilot:deploy` | **R3** |
+| `diagnose_laptop_performance` | System | Read-only CPU/RAM/Disk & Top Process Diagnostics | `system:read` | **R0** |
 | `discover_top_stocks` | External/Market | External HTTP Read | `trader:read` | **R0** |
 | `download_file` | Personal/Files | Bounded Base64 File Download with SHA-256 | `files:read` | **R2** |
 | `execute_stock_trade` | Personal/Financial | Trade Execution (Must Gate/Disable) | `trader:execute` | **R3** |
@@ -196,6 +197,11 @@
 | `get_system_status` | System | Read-only | `system:read` | **R0** |
 | `get_today_schedule` | Personal | Read-only | `organizer:read` | **R0** |
 | `get_user_profile` | Personal | Read-only | `memory:read` | **R0** |
+| `github_account_status` | External/GitHub | Read-only Connected GitHub Profile & Scope Check via Vault | `github:read` | **R0** |
+| `github_get_repository` | External/GitHub | Read-only GitHub Repository Metadata via Official REST API | `github:read` | **R0** |
+| `github_list_issues` | External/GitHub | Read-only GitHub Repository Issues Listing | `github:read` | **R0** |
+| `github_list_pull_requests` | External/GitHub | Read-only GitHub Repository Pull Requests Listing | `github:read` | **R0** |
+| `github_list_repositories` | External/GitHub | Read-only Connected GitHub Repository Listing & Empty/Single-File Scan | `github:read` | **R0** |
 | `inspect_web_page` | External | Read-only Domain-Checked Page Inspection & Prompt-Injection Scan | `browser:read` | **R0** |
 | `learn_topic_with_buddy` | Personal | DB Write + LLM | `organizer:write` | **R1** |
 | `list_alarms` | Personal | Read-only | `organizer:read` | **R0** |
