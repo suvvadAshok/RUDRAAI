@@ -31,6 +31,8 @@ class AgentChatResponse(BaseModel):
     response: str
     tools_executed: list[ToolExecutionItem] = []
     model: str
+    pending_approval: dict[str, Any] | None = None
+    file_diffs: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class DirectToolExecuteRequest(BaseModel):

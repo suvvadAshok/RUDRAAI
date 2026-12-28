@@ -16,6 +16,10 @@ import app.tools.devpilot_tools
 import app.tools.computer_use_tools
 import app.tools.github_tools
 import app.tools.vercel_tools
+import app.tools.project_tools
+import app.tools.document_tools
+import app.tools.connector_tools
+import app.tools.task_tools
 
 __all__ = [
     "BaseTool",

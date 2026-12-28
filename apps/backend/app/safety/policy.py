@@ -88,8 +88,14 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "search_files": ToolPolicySpec(RiskTier.R0, "files:read", 15),
     "find_large_files": ToolPolicySpec(RiskTier.R0, "files:read", 20),
     "list_directory": ToolPolicySpec(RiskTier.R0, "files:read", 15),
+    "grep_in_files": ToolPolicySpec(RiskTier.R0, "files:read", 20),
     "read_file_content": ToolPolicySpec(RiskTier.R2, "files:read", 15),
+    "read_document": ToolPolicySpec(RiskTier.R2, "files:read", 25),
     "write_file_content": ToolPolicySpec(RiskTier.R2, "files:write", 15),
+    "patch_file_content": ToolPolicySpec(RiskTier.R2, "files:write", 15),
+    "git_project_status": ToolPolicySpec(RiskTier.R0, "project:read", 15),
+    "git_project_diff": ToolPolicySpec(RiskTier.R0, "project:read", 15),
+    "run_project_check": ToolPolicySpec(RiskTier.R1, "project:verify", 60),
     "download_file": ToolPolicySpec(RiskTier.R2, "files:read", 20),
     "upload_file": ToolPolicySpec(RiskTier.R2, "files:write", 20),
     "open_folder": ToolPolicySpec(RiskTier.R1, "files:open", 10),
@@ -101,6 +107,7 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "fill_web_form": ToolPolicySpec(RiskTier.R2, "browser:form", 15),
     "play_youtube_video": ToolPolicySpec(RiskTier.R1, "browser:open", 15),
     "search_web": ToolPolicySpec(RiskTier.R1, "browser:open", 10),
+    "research_web": ToolPolicySpec(RiskTier.R0, "browser:read", 15),
     "capture_screen": ToolPolicySpec(RiskTier.R2, "screen:capture", 15),
     "run_command": ToolPolicySpec(RiskTier.R3, "shell:execute", 15),
     "remember_fact": ToolPolicySpec(RiskTier.R1, "memory:write", 15),
@@ -164,9 +171,35 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "vercel_list_deployments": ToolPolicySpec(RiskTier.R0, "vercel:read", 20),
     "vercel_get_deployment_logs": ToolPolicySpec(RiskTier.R0, "vercel:read", 25),
     "vercel_list_env_vars": ToolPolicySpec(RiskTier.R0, "vercel:read", 15),
+    "vercel_set_env_var": ToolPolicySpec(RiskTier.R2, "vercel:write", 20),
     "vercel_create_project": ToolPolicySpec(RiskTier.R2, "vercel:write", 20),
     "vercel_trigger_deploy": ToolPolicySpec(RiskTier.R2, "vercel:write", 25),
     "vercel_confirm_action": ToolPolicySpec(RiskTier.R2, "vercel:approve", 25),
+    # Wired Phase 7 external connectors (vault-backed + exact-content approval for external writes)
+    "calendar_list_events": ToolPolicySpec(RiskTier.R0, "calendar:read", 15),
+    "calendar_create_event": ToolPolicySpec(RiskTier.R2, "calendar:write", 20),
+    "gmail_search_messages": ToolPolicySpec(RiskTier.R0, "gmail:read", 20),
+    "gmail_create_draft": ToolPolicySpec(RiskTier.R1, "gmail:draft", 20),
+    "gmail_send_message": ToolPolicySpec(RiskTier.R2, "gmail:send", 20),
+    "whatsapp_draft_message": ToolPolicySpec(RiskTier.R1, "whatsapp:draft", 15),
+    "whatsapp_send_message": ToolPolicySpec(RiskTier.R2, "whatsapp:send", 20),
+    "linkedin_get_profile": ToolPolicySpec(RiskTier.R0, "linkedin:read", 15),
+    "linkedin_publish_post": ToolPolicySpec(RiskTier.R2, "linkedin:write", 20),
+    "instagram_get_account": ToolPolicySpec(RiskTier.R0, "instagram:read", 15),
+    "instagram_publish_media": ToolPolicySpec(RiskTier.R2, "instagram:write", 20),
+    "jobs_search_matches": ToolPolicySpec(RiskTier.R0, "jobs:read", 25),
+    "jobs_draft_application": ToolPolicySpec(RiskTier.R1, "jobs:draft", 20),
+    "jobs_record_submission": ToolPolicySpec(RiskTier.R2, "jobs:apply", 20),
+    "vidora_submit_video": ToolPolicySpec(RiskTier.R1, "vidora:write", 20),
+    "vidora_get_summary": ToolPolicySpec(RiskTier.R0, "vidora:read", 20),
+    "vidora_ask_video": ToolPolicySpec(RiskTier.R0, "vidora:read", 20),
+    "connector_confirm_action": ToolPolicySpec(RiskTier.R2, "connectors:approve", 25),
+    # Persistent cross-session project tasks & MCP bridge status
+    "create_project_task": ToolPolicySpec(RiskTier.R1, "tasks:write", 15),
+    "list_project_tasks": ToolPolicySpec(RiskTier.R0, "tasks:read", 15),
+    "update_project_task": ToolPolicySpec(RiskTier.R1, "tasks:write", 15),
+    "mcp_list_servers_and_tools": ToolPolicySpec(RiskTier.R0, "mcp:read", 15),
+    "mcp_connect_server": ToolPolicySpec(RiskTier.R2, "mcp:connect", 20),
 }
 
 
@@ -344,12 +377,12 @@ class SafetyPolicyEngine:
             return PolicyDecision(allowed=True, risk_tier=RiskTier.R0, scope=spec.permission_scope, reason=reason)
 
         # 4. Filesystem path boundary & sensitive-file protection
-        if tool_name in ("read_file_content", "download_file", "write_file_content"):
+        if tool_name in ("read_file_content", "read_document", "download_file", "write_file_content", "patch_file_content"):
             raw_fp = str(args.get("file_path", ""))
-            if tool_name in ("read_file_content", "write_file_content"):
+            if tool_name in ("read_file_content", "read_document", "write_file_content", "patch_file_content"):
                 from app.tools.file_tools import _resolve_approved_path
 
-                raw_fp = _resolve_approved_path(raw_fp, for_write=(tool_name == "write_file_content"))
+                raw_fp = _resolve_approved_path(raw_fp, for_write=(tool_name in ("write_file_content", "patch_file_content")))
             ok, _, reason = validate_filesystem_path(raw_fp)
             if not ok:
                 return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
@@ -357,12 +390,21 @@ class SafetyPolicyEngine:
             ok, _, reason = validate_filesystem_path(str(args.get("target_path", "")))
             if not ok:
                 return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
-        elif tool_name == "list_directory":
+        elif tool_name in ("list_directory", "grep_in_files"):
             dir_path = str(args.get("dir_path", "") or "").strip()
             if dir_path:
                 from app.tools.file_tools import _resolve_approved_path
 
                 resolved_dir = _resolve_approved_path(dir_path, for_write=False)
+                ok, _, reason = validate_filesystem_path(resolved_dir)
+                if not ok:
+                    return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)
+        elif tool_name in ("git_project_status", "git_project_diff", "run_project_check"):
+            proj_dir = str(args.get("project_dir", "") or "").strip()
+            if proj_dir:
+                from app.tools.file_tools import _resolve_approved_path
+
+                resolved_dir = _resolve_approved_path(proj_dir, for_write=False)
                 ok, _, reason = validate_filesystem_path(resolved_dir)
                 if not ok:
                     return PolicyDecision(allowed=False, risk_tier=spec.risk_tier, scope=spec.permission_scope, reason=reason)

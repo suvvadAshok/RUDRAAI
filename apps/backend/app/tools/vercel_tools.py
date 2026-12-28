@@ -224,6 +224,54 @@ def vercel_trigger_deploy(
 
 
 @tool_registry.register(
+    name="vercel_set_env_var",
+    description=(
+        "Proposes creating or updating an encrypted environment variable on a Vercel project. "
+        "Requires explicit user confirmation via vercel_confirm_action before applying."
+    ),
+)
+def vercel_set_env_var(
+    project: str,
+    key: str,
+    value: str,
+    targets: list[str] | None = None,
+    team_id: str = "",
+) -> dict[str, Any]:
+    _ensure_vercel_registered()
+    if not vercel_adapter.has_connection():
+        return _not_connected_payload()
+    args: dict[str, Any] = {
+        "project": project,
+        "key": key,
+        "value": value,
+        "targets": targets or ["production", "preview", "development"],
+    }
+    if team_id:
+        args["team_id"] = team_id
+    res = vercel_adapter.invoke("vercel.set_env_var", args, actor="agent")
+    if res.status == "approval_required" and res.approval_id:
+        # Never leak secret value in approval summary!
+        summary = f"Set encrypted Vercel env var `{key}` on project `{project}` ({', '.join(args['targets'])})"
+        vercel_adapter.record_pending_action(
+            res.approval_id,
+            capability_id="vercel.set_env_var",
+            arguments=args,
+            summary=summary,
+        )
+        return {
+            "status": "approval_required",
+            "approval_id": res.approval_id,
+            "summary": summary,
+            "arguments": {"project": project, "key": key, "targets": args["targets"]},
+        }
+    if not res.success:
+        return {"status": "error", "message": res.error or f"Could not set env var '{key}' for '{project}'."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
     name="vercel_confirm_action",
     description="Approves (or rejects) a pending Vercel project creation or deployment action after explicit user confirmation.",
 )

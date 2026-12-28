@@ -1,7 +1,9 @@
 import base64
 import difflib
+import fnmatch
 import hashlib
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -305,6 +307,168 @@ def write_file_content(file_path: str, content: str) -> dict:
         "bytes_written": len(encoded),
         "lines_written": len(content.splitlines()),
         "diff_preview": diff_preview,
+    }
+
+
+@tool_registry.register(
+    name="patch_file_content",
+    description=(
+        "Surgically replaces an exact text snippet inside an approved non-sensitive file "
+        "(supports shorthand like 'makeacall-mcp/index.js') and returns a unified diff preview."
+    ),
+)
+def patch_file_content(
+    file_path: str,
+    target: str,
+    replacement: str,
+    replace_all: bool = False,
+) -> dict:
+    resolved_input = _resolve_approved_path(file_path, for_write=True)
+    ok, path, reason = validate_filesystem_path(resolved_input)
+    if not ok or path is None:
+        return {"status": "blocked", "message": reason}
+    if path.name.lower().endswith(BLOCKED_UPLOAD_SUFFIXES):
+        return {"status": "blocked", "message": f"Editing executable/script file '{path.name}' is blocked by policy."}
+    if not path.exists() or not path.is_file():
+        return {"status": "error", "message": f"File not found: {file_path}"}
+    if not target:
+        return {"status": "error", "message": "Target snippet cannot be empty."}
+    if path.stat().st_size > MAX_READ_BYTES:
+        return {"status": "blocked", "message": f"File exceeds max editable size ({MAX_READ_BYTES // 1024} KB)."}
+
+    old_text = path.read_text(encoding="utf-8", errors="ignore")
+    occurrences = old_text.count(target)
+    if occurrences == 0:
+        return {
+            "status": "error",
+            "file_path": str(path),
+            "message": "Exact target text was not found in the file. Read the file first and copy the exact lines.",
+        }
+    if occurrences > 1 and not replace_all:
+        return {
+            "status": "error",
+            "file_path": str(path),
+            "occurrences": occurrences,
+            "message": f"Target text matched {occurrences} places. Include more surrounding context or pass replace_all=true.",
+        }
+
+    new_text = old_text.replace(target, replacement) if replace_all else old_text.replace(target, replacement, 1)
+    if len(new_text.encode("utf-8")) > MAX_READ_BYTES:
+        return {"status": "blocked", "message": f"Patched content exceeds max writable size ({MAX_READ_BYTES // 1024} KB)."}
+
+    path.write_text(new_text, encoding="utf-8")
+    diff_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{path.name}",
+            tofile=f"b/{path.name}",
+            lineterm="",
+            n=2,
+        )
+    )
+    diff_preview = "\n".join(diff_lines[:45])
+    if len(diff_lines) > 45:
+        diff_preview += f"\n... ({len(diff_lines) - 45} more diff lines)"
+
+    return {
+        "status": "success",
+        "action": "patched",
+        "file_path": str(path),
+        "replacements": occurrences if replace_all else 1,
+        "diff_preview": diff_preview,
+    }
+
+
+@tool_registry.register(
+    name="grep_in_files",
+    description=(
+        "Searches text or regex patterns across source files inside an approved folder "
+        "(supports shorthand like 'makeacall-mcp'), skipping node_modules, .git, .venv, and secret files."
+    ),
+)
+def grep_in_files(
+    pattern: str,
+    dir_path: str = "",
+    file_glob: str = "",
+    max_matches: int = 35,
+) -> dict:
+    clean_pat = (pattern or "").strip()
+    if not clean_pat:
+        return {"status": "error", "error": "Search pattern is required.", "matches": []}
+
+    raw_dir = (dir_path or "").strip()
+    if not raw_dir:
+        roots = get_approved_roots()
+        target_dir = str(roots[0]) if roots else str(Path.cwd())
+    else:
+        target_dir = _resolve_approved_path(raw_dir, for_write=False)
+
+    ok, root_path, reason = validate_filesystem_path(target_dir)
+    if not ok or root_path is None:
+        return {"status": "blocked", "error": reason, "matches": []}
+    if not root_path.exists() or not root_path.is_dir():
+        return {"status": "error", "error": f"Directory not found: {dir_path}", "matches": []}
+
+    try:
+        regex = re.compile(clean_pat, re.IGNORECASE)
+    except re.error:
+        regex = re.compile(re.escape(clean_pat), re.IGNORECASE)
+
+    cap = max(1, min(int(max_matches), 80))
+    skip_dirs = {
+        ".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache",
+        "dist", "build", ".next", ".turbo", "coverage", "appdata", ".ruff_cache",
+    }
+    binary_suffixes = {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz",
+        ".tar", ".exe", ".dll", ".pyd", ".pyc", ".db", ".sqlite", ".sqlite3", ".woff", ".woff2", ".mp3", ".mp4",
+    }
+
+    matches: list[dict] = []
+    files_scanned = 0
+    for cur_root, dirnames, filenames in os.walk(root_path):
+        dirnames[:] = [d for d in sorted(dirnames) if d.lower() not in skip_dirs]
+        for fn in sorted(filenames):
+            if file_glob and not fnmatch.fnmatch(fn.lower(), file_glob.lower()):
+                continue
+            fpath = Path(cur_root) / fn
+            if fpath.suffix.lower() in binary_suffixes or is_sensitive_path(fpath):
+                continue
+            try:
+                if fpath.stat().st_size > MAX_READ_BYTES:
+                    continue
+                files_scanned += 1
+                rel = fpath.relative_to(root_path).as_posix()
+                with open(fpath, encoding="utf-8", errors="ignore") as fh:
+                    for lineno, line in enumerate(fh, start=1):
+                        if regex.search(line):
+                            matches.append({
+                                "file": rel,
+                                "line": lineno,
+                                "text": line.strip()[:180],
+                            })
+                            if len(matches) >= cap:
+                                return {
+                                    "status": "success",
+                                    "dir_path": str(root_path),
+                                    "pattern": clean_pat,
+                                    "files_scanned": files_scanned,
+                                    "count": len(matches),
+                                    "truncated": True,
+                                    "matches": matches,
+                                }
+            except OSError:
+                continue
+
+    return {
+        "status": "success",
+        "dir_path": str(root_path),
+        "pattern": clean_pat,
+        "files_scanned": files_scanned,
+        "count": len(matches),
+        "truncated": False,
+        "matches": matches,
     }
 
 
