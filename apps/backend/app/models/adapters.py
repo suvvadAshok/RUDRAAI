@@ -164,6 +164,8 @@ class OllamaInferenceAdapter(BaseInferenceAdapter):
             "num_predict": int(request.max_tokens),
             "temperature": float(request.temperature),
         }
+        if int(getattr(settings, "OLLAMA_NUM_THREAD", 0) or 0) > 0:
+            options["num_thread"] = int(settings.OLLAMA_NUM_THREAD)
         if request.repeat_penalty is not None:
             options["repeat_penalty"] = float(request.repeat_penalty)
 

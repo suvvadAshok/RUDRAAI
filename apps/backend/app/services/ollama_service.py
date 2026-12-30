@@ -140,6 +140,7 @@ class OllamaService:
                 options={
                     "num_ctx": settings.OLLAMA_NUM_CTX,
                     "num_predict": num_predict,
+                    "num_thread": int(settings.OLLAMA_NUM_THREAD),
                 },
                 keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
                 **self.extra_chat_kwargs(model),
@@ -220,6 +221,7 @@ class OllamaService:
                 options={
                     "num_ctx": vision_ctx,
                     "num_predict": num_predict,
+                    "num_thread": int(settings.OLLAMA_NUM_THREAD),
                 },
                 keep_alive=settings.OLLAMA_VISION_KEEP_ALIVE,
             )

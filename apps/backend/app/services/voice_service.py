@@ -7,6 +7,7 @@ import wave
 from pathlib import Path
 from typing import Literal
 
+from app.core.config import settings
 from app.core.logger import logger
 from app.schemas.voice import VoiceListenResponse, VoiceSpeakResponse, VoiceStatusResponse
 
@@ -95,8 +96,14 @@ class VoiceService:
             if self.whisper_model is None:
                 try:
                     from faster_whisper import WhisperModel
-                    self.whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
-                    logger.info("Faster-Whisper STT model loaded on demand.")
+                    threads = max(1, int(getattr(settings, "OLLAMA_NUM_THREAD", 4) or 4))
+                    self.whisper_model = WhisperModel(
+                        "base",
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=threads,
+                    )
+                    logger.info(f"Faster-Whisper STT model loaded on demand (cpu_threads={threads}, int8).")
                 except Exception as e:
                     logger.warning(f"Faster-Whisper lazy load skipped: {e}")
         return self.whisper_model
@@ -145,7 +152,7 @@ class VoiceService:
                     try:
                         wav_data = audio.get_wav_data()
                         wav_stream = io.BytesIO(wav_data)
-                        segments, info = model.transcribe(wav_stream, beam_size=3)
+                        segments, info = model.transcribe(wav_stream, beam_size=1, vad_filter=True)
                         text = " ".join([seg.text for seg in segments]).strip()
                         if text:
                             logger.info(f"Faster-Whisper transcribed: '{text}'")
@@ -186,7 +193,7 @@ class VoiceService:
                 
                 model = self._get_whisper_model()
                 if model:
-                    segments, info = model.transcribe(wav_stream, beam_size=3)
+                    segments, info = model.transcribe(wav_stream, beam_size=1, vad_filter=True)
                     text = " ".join([seg.text for seg in segments]).strip()
                     if text:
                         return VoiceListenResponse(success=True, transcription=text, confidence=1.0)

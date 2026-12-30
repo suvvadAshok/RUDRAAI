@@ -30,9 +30,9 @@ def _is_cloud_space_runtime() -> bool:
 
 MAX_UPLOAD_IMAGES = 4
 MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
-MAX_VISION_IMAGE_EDGE_PX = 896
+MAX_VISION_IMAGE_EDGE_PX = 768
 MAX_VISION_MULTI_IMAGE_EDGE_PX = 640
-MAX_VISION_COMPOSITE_EDGE_PX = 1120
+MAX_VISION_COMPOSITE_EDGE_PX = 1024
 DEFAULT_IMAGE_PROMPT = (
     "Give a clear, concise brief of what this image shows, and if it contains a question, problem, code, or error, solve it step by step."
 )
@@ -2602,6 +2602,7 @@ class AgentService:
         max_tokens: int = 450,
         temperature: float = 0.4,
         correlation_id: str | None = None,
+        num_ctx: int | None = None,
     ) -> dict[str, Any]:
         """Executes one chat/tool-calling turn through the unified AI provider adapter layer."""
         from app.models.adapters import InferenceRequest, OllamaInferenceAdapter
@@ -2617,7 +2618,7 @@ class AgentService:
             temperature=temperature,
             require_tool_calling=bool(tools),
             tools=tools or None,
-            num_ctx=settings.OLLAMA_NUM_CTX,
+            num_ctx=int(num_ctx or settings.OLLAMA_NUM_CTX),
             repeat_penalty=1.18,
             correlation_id=correlation_id,
         )
@@ -3084,16 +3085,25 @@ class AgentService:
 
             while iteration < max_iterations:
                 iteration += 1
+                # Adaptive context sizing: fast 4096 for normal turns, auto-expand to 8192 when reading large files/docs
+                raw_prompt_chars = sum(len(str(m.get("content", ""))) for m in messages) + (
+                    len(json.dumps(tools_schema)) if tools_schema else 0
+                )
+                effective_ctx = (
+                    max(int(settings.OLLAMA_NUM_CTX), int(getattr(settings, "OLLAMA_LARGE_NUM_CTX", 8192)))
+                    if raw_prompt_chars > 6500
+                    else int(settings.OLLAMA_NUM_CTX)
+                )
                 messages_to_send, tools_to_send = self._fit_context_budget(
                     messages,
                     tools_schema,
-                    num_ctx=settings.OLLAMA_NUM_CTX,
+                    num_ctx=effective_ctx,
                     reserve_reply_tokens=480,
                 )
                 try:
                     logger.info(
                         f"Agent turn {iteration} [{run_trace_id}] via provider='{selected_provider}' model='{active_model}' "
-                        f"with {len(tools_to_send)}/{len(tools_schema)} tools (num_ctx={settings.OLLAMA_NUM_CTX})."
+                        f"with {len(tools_to_send)}/{len(tools_schema)} tools (num_ctx={effective_ctx})."
                     )
                     adapter_out = self._invoke_provider_chat(
                         provider_id=selected_provider,
@@ -3103,6 +3113,7 @@ class AgentService:
                         max_tokens=450,
                         temperature=0.3 if tools_to_send else 0.55,
                         correlation_id=run_trace_id,
+                        num_ctx=effective_ctx,
                     )
                     active_model = adapter_out.get("model") or active_model
                     used_provider = adapter_out.get("provider") or selected_provider

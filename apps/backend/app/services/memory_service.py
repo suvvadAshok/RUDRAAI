@@ -14,6 +14,7 @@ class MemoryService:
     def __init__(self):
         self.chroma_client = None
         self.chroma_collection = None
+        self._ollama_embed_available: bool | None = None
         self._init_chroma()
 
     def _init_chroma(self):
@@ -33,15 +34,28 @@ class MemoryService:
             logger.warning(f"ChromaDB initialization deferred or unavailable: {e}")
 
     def _get_embedding(self, text: str) -> list[float] | None:
-        """Generates embeddings using Ollama local embedding models."""
+        """Uses Ollama nomic-embed-text only if installed; otherwise returns None immediately so ChromaDB uses its cached ONNX embedder."""
+        if self._ollama_embed_available is False:
+            return None
+        if self._ollama_embed_available is None:
+            try:
+                models = ollama_service.list_models()
+                installed = any("nomic-embed-text" in str(m.get("name", "")).lower() for m in models)
+                self._ollama_embed_available = installed
+                if not installed:
+                    logger.info("nomic-embed-text not installed; using ChromaDB local ONNX embedder directly.")
+                    return None
+            except Exception:
+                self._ollama_embed_available = False
+                return None
         try:
-            # Try nomic-embed-text or active model
             embed_resp = ollama_service.client.embeddings(
                 model="nomic-embed-text",
                 prompt=text,
             )
             return embed_resp.get("embedding")
         except Exception:
+            self._ollama_embed_available = False
             return None
 
     def save_memory(self, category: str, key: str, value: str, confidence: float = 1.0) -> MemoryItem:
