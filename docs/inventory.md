@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 142 total (`R0`: 66, `R1`: 34, `R2`: 40, `R3`: 2)
+- **HTTP Endpoints:** 148 total (`R0`: 70, `R1`: 36, `R2`: 40, `R3`: 2)
 - **Registered Tools:** 129 total (`R0`: 55, `R1`: 32, `R2`: 37, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -27,6 +27,7 @@
 | `GET` | `/api/v1/agent/tools` | HUD / Android / API | System | Read-only | `tools:read` | **R0** |
 | `GET` | `/api/v1/briefing` | HUD / Android / API | Personal | Read + Optional TTS | `briefing:read` | **R0** |
 | `POST` | `/api/v1/briefing` | HUD / Android / API | Personal | Read + Optional TTS | `briefing:read` | **R1** |
+| `GET` | `/api/v1/capabilities` | HUD / Android / API | System | Read-only AI Capability Catalog & Validated Settings Metadata | `providers:read` | **R0** |
 | `POST` | `/api/v1/chat/` | HUD / Android / API | Personal | LLM Inference | `chat:invoke` | **R0** |
 | `GET` | `/api/v1/email/status` | HUD / Android / API | Personal/Email | IMAP Read-only | `email:read` | **R0** |
 | `GET` | `/api/v1/email/summary` | HUD / Android / API | Personal/Email | IMAP Read + LLM | `email:read` | **R2** |
@@ -37,6 +38,10 @@
 | `POST` | `/api/v1/health_monitor/config` | HUD / Android / API | Personal | Config Change | `wellness:write` | **R1** |
 | `POST` | `/api/v1/health_monitor/dismiss/{alert_id}` | HUD / Android / API | Personal | State Update | `wellness:write` | **R1** |
 | `GET` | `/api/v1/health_monitor/status` | HUD / Android / API | Personal | Read-only | `wellness:read` | **R0** |
+| `GET` | `/api/v1/jobs` | HUD / Android / API | Personal/AI | Read-only Recent Execution Jobs Listing | `jobs:read` | **R0** |
+| `POST` | `/api/v1/jobs` | HUD / Android / API | Personal/AI | Submits Idempotent Sync/Async AI Capability Execution Job | `jobs:write` | **R1** |
+| `GET` | `/api/v1/jobs/{job_id}` | HUD / Android / API | Personal/AI | Read-only Normalized Job Status & Result | `jobs:read` | **R0** |
+| `POST` | `/api/v1/jobs/{job_id}/cancel` | HUD / Android / API | Personal/AI | Best-Effort Cancellation of Non-Terminal Execution Job | `jobs:write` | **R1** |
 | `GET` | `/api/v1/memory/` | HUD / Android / API | Personal | Read-only | `memory:read` | **R0** |
 | `POST` | `/api/v1/memory/` | HUD / Android / API | Personal | DB + Vector Write | `memory:write` | **R1** |
 | `GET` | `/api/v1/memory/profile` | HUD / Android / API | Personal | Read-only | `memory:read` | **R0** |
@@ -66,6 +71,7 @@
 | `GET` | `/api/v1/phone/poll` | Termux Phone Agent | Device | Dequeues Phone Command | `phone:bridge` | **R2** |
 | `POST` | `/api/v1/phone/result` | Termux Phone Agent | Device | Records Command Result | `phone:bridge` | **R1** |
 | `GET` | `/api/v1/phone/status` | HUD / Android / API | System | Read-only | `phone:read` | **R0** |
+| `GET` | `/api/v1/providers` | HUD / Android / API | System | Read-only Live AI Provider Availability & Models (Zero Secrets) | `providers:read` | **R0** |
 | `POST` | `/api/v1/telegram/config` | Admin Only | Credentials/Secret | Modifies Bot Config/Daemon | `telegram:admin` | **R3** |
 | `POST` | `/api/v1/telegram/notify` | Trusted API Only | Personal/External | Sends External Message | `telegram:send` | **R2** |
 | `GET` | `/api/v1/telegram/status` | HUD / API | System | Read-only | `telegram:read` | **R0** |

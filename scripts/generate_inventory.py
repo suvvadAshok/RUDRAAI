@@ -31,6 +31,13 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/api/v1/health/"): {"caller": "Public / Monitor", "data": "System", "side_effects": "Read-only", "scope": "health:read", "risk": "R0"},
     ("GET", "/api/v1/models/"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only", "scope": "models:read", "risk": "R0"},
     ("POST", "/api/v1/models/select"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Runtime State Change", "scope": "models:write", "risk": "R1"},
+    # Unified AI Provider Architecture (Capabilities, Providers & Durable Async Jobs)
+    ("GET", "/api/v1/capabilities"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only AI Capability Catalog & Validated Settings Metadata", "scope": "providers:read", "risk": "R0"},
+    ("GET", "/api/v1/providers"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only Live AI Provider Availability & Models (Zero Secrets)", "scope": "providers:read", "risk": "R0"},
+    ("POST", "/api/v1/jobs"): {"caller": "HUD / Android / API", "data": "Personal/AI", "side_effects": "Submits Idempotent Sync/Async AI Capability Execution Job", "scope": "jobs:write", "risk": "R1"},
+    ("GET", "/api/v1/jobs"): {"caller": "HUD / Android / API", "data": "Personal/AI", "side_effects": "Read-only Recent Execution Jobs Listing", "scope": "jobs:read", "risk": "R0"},
+    ("GET", "/api/v1/jobs/{job_id}"): {"caller": "HUD / Android / API", "data": "Personal/AI", "side_effects": "Read-only Normalized Job Status & Result", "scope": "jobs:read", "risk": "R0"},
+    ("POST", "/api/v1/jobs/{job_id}/cancel"): {"caller": "HUD / Android / API", "data": "Personal/AI", "side_effects": "Best-Effort Cancellation of Non-Terminal Execution Job", "scope": "jobs:write", "risk": "R1"},
     ("POST", "/api/v1/chat/"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "LLM Inference", "scope": "chat:invoke", "risk": "R0"},
     ("POST", "/api/v1/agent/chat"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "LLM + Tool Orchestration", "scope": "agent:chat", "risk": "R2"},
     ("GET", "/api/v1/agent/conversations"): {"caller": "HUD / Android / API", "data": "Personal/Chat", "side_effects": "Read-only Saved Conversation History List", "scope": "agent:read", "risk": "R0"},

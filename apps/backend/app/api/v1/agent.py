@@ -70,6 +70,8 @@ def agent_chat(request: AgentChatRequest):
             image_base64=request.image_base64,
             image_name=request.image_name,
             images=images_payload,
+            provider_id=request.provider_id,
+            model_id=request.model_id,
         )
         return result
     except ValueError as ve:

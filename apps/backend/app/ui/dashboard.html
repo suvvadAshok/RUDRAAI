@@ -255,6 +255,13 @@
       font-variant-numeric: tabular-nums;
       padding-left: 6px;
     }
+    .model-select {
+      font-size: 11.5px; font-weight: 500; padding: 5px 10px;
+      border-radius: 999px; border: 1px solid rgba(56, 189, 248, 0.3);
+      background: rgba(14, 17, 24, 0.85); color: var(--cyan-bright);
+      cursor: pointer; outline: none; max-width: 210px;
+    }
+    .model-select option { background: #0e1118; color: #e2e8f0; }
 
     /* Single-row clean scrollable Quick Actions Bar */
     .quick-bar {
@@ -757,6 +764,9 @@
         <div class="topbar-sub">Local AI • Desktop Control • GitHub &amp; Vercel Connectors</div>
       </div>
       <div class="topbar-actions">
+        <select id="providerModelSelect" class="model-select" title="Select AI provider & model (loaded from /api/v1/providers)">
+          <option value="">Auto (Default Model)</option>
+        </select>
         <button class="chip accent" id="viewConsoleBtn">💬 Console</button>
         <button class="chip" id="viewHubBtn">🧩 Capability Hub</button>
         <button class="chip" id="downloadCurrentBtn" title="Download current conversation as Markdown (.md)">⬇ Export</button>
@@ -1224,6 +1234,12 @@
 
       try {
         const payload = { message: clean, conversation_id: conversationId, persona };
+        const pmSel = $("providerModelSelect");
+        if (pmSel && pmSel.value && pmSel.value.includes("::")) {
+          const [provId, modId] = pmSel.value.split("::", 2);
+          if (provId) payload.provider_id = provId;
+          if (modId) payload.model_id = modId;
+        }
         if (hasImages) {
           payload.images = attachedImages.map((item) => ({
             image_base64: item.dataUrl,
@@ -1294,6 +1310,8 @@
         return;
       }
 
+      loadProviderOptions();
+
       try {
         const r = await fetch("/api/v1/agent/execute", {
           method: "POST",
@@ -1317,6 +1335,51 @@
           $("authState").textContent = "TOKEN NEEDED";
           $("authState").style.color = "var(--amber)";
         }
+      } catch {}
+    }
+
+    let providersLoaded = false;
+    async function loadProviderOptions() {
+      const sel = $("providerModelSelect");
+      if (!sel || !apiToken || providersLoaded) return;
+      try {
+        const res = await fetch("/api/v1/providers", { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        const saved = localStorage.getItem("rudra_provider_model") || "";
+        const defVal = `${data.default_provider || "ollama"}::${data.default_model || ""}`;
+        sel.innerHTML = "";
+        (data.providers || []).forEach((p) => {
+          if (!p.available) return;
+          const models = (p.models && p.models.length) ? p.models : [];
+          models.forEach((m) => {
+            // Skip pure vision/embedding models from default chat selector unless explicitly selected
+            const lowM = String(m).toLowerCase();
+            if (lowM.includes("embed") || lowM.includes("vl:")) return;
+            const opt = document.createElement("option");
+            opt.value = `${p.provider_id}::${m}`;
+            const tag = p.is_local ? "Local" : "Cloud";
+            opt.textContent = `${tag}: ${p.provider_id} / ${m}`;
+            sel.appendChild(opt);
+          });
+        });
+        if (!sel.options.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = `Local: ${data.default_model || "ollama"}`;
+          sel.appendChild(opt);
+        }
+        const targetVal = Array.from(sel.options).some((o) => o.value === saved)
+          ? saved
+          : (Array.from(sel.options).some((o) => o.value === defVal) ? defVal : sel.options[0].value);
+        sel.value = targetVal;
+        sel.addEventListener("change", () => {
+          localStorage.setItem("rudra_provider_model", sel.value);
+          if (sel.value.includes("::")) {
+            $("vModel").textContent = sel.value.split("::", 2)[1];
+          }
+        });
+        providersLoaded = true;
       } catch {}
     }
 

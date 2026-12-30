@@ -19,6 +19,7 @@ from app.api.v1.memory import router as memory_router
 from app.api.v1.models import router as models_router
 from app.api.v1.organizer import router as organizer_router
 from app.api.v1.phone import router as phone_router
+from app.api.v1.providers import router as providers_router
 from app.api.v1.telegram import router as telegram_router
 from app.api.v1.trader import router as trader_router
 from app.api.v1.voice import router as voice_router
@@ -123,6 +124,7 @@ def create_app(
 
     protected_routers = [
         models_router,
+        providers_router,
         chat_router,
         agent_router,
         health_monitor_router,

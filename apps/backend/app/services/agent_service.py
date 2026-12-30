@@ -886,8 +886,9 @@ class AgentService:
 
             if vercel_adapter.get_pending_action(m_v_conf_id.group(2)) is None:
                 m_v_conf_id = None
-        if m_v_conf or m_v_conf_id:
-            verb = (m_v_conf.group(1) if m_v_conf else m_v_conf_id.group(1)).lower()
+        m_v_active = m_v_conf or m_v_conf_id
+        if m_v_active is not None:
+            verb = m_v_active.group(1).lower()
             aid = (m_v_conf.group(2) if (m_v_conf and m_v_conf.group(2)) else (m_v_conf_id.group(2) if m_v_conf_id else "")) or ""
             approve = verb in ("confirm", "approve")
             res = tool_registry.execute_tool("vercel_confirm_action", {"approval_id": aid, "approve": approve})
@@ -918,7 +919,6 @@ class AgentService:
 
         ctx = thread_ctx or {}
         has_vercel_in_msg = "vercel" in lower
-        has_vercel_in_thread = bool(ctx.get("has_vercel"))
 
         # 1b. Deployment error / build logs inspection (works both directly and on follow-ups like "what is that error?")
         asks_error_diag = self._has_any_word(
@@ -1245,8 +1245,9 @@ class AgentService:
 
             if github_adapter.get_pending_action(m_gh_conf_id.group(2)) is None:
                 m_gh_conf_id = None
-        if m_gh_conf or m_gh_conf_id:
-            verb = (m_gh_conf.group(1) if m_gh_conf else m_gh_conf_id.group(1)).lower()
+        m_gh_active = m_gh_conf or m_gh_conf_id
+        if m_gh_active is not None:
+            verb = m_gh_active.group(1).lower()
             aid = (m_gh_conf.group(2) if (m_gh_conf and m_gh_conf.group(2)) else (m_gh_conf_id.group(2) if m_gh_conf_id else "")) or ""
             approve = verb in ("confirm", "approve")
             res = tool_registry.execute_tool("github_confirm_action", {"approval_id": aid, "approve": approve})
@@ -2586,6 +2587,67 @@ class AgentService:
 
         return None
 
+    def _invoke_provider_chat(
+        self,
+        *,
+        provider_id: str,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 450,
+        temperature: float = 0.4,
+        correlation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Executes one chat/tool-calling turn through the unified AI provider adapter layer."""
+        from app.models.adapters import InferenceRequest, OllamaInferenceAdapter
+        from app.models.contracts import ProviderError, ProviderErrorCode
+        from app.models.router import model_router
+
+        privacy = "cloud_allowed" if provider_id == "openai_compatible" else "private_local_only"
+        req = InferenceRequest(
+            messages=messages,
+            task_type="qa",
+            privacy_level=privacy,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            require_tool_calling=bool(tools),
+            tools=tools or None,
+            num_ctx=settings.OLLAMA_NUM_CTX,
+            repeat_penalty=1.18,
+            correlation_id=correlation_id,
+        )
+
+        if provider_id == "ollama":
+            # Use OllamaInferenceAdapter wired to self.ollama.client so unit-test mocks and keep_alive settings stay unified
+            adapter = OllamaInferenceAdapter(timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS, client=self.ollama.client)
+            resp = adapter.invoke(model_id, req)
+            return {
+                "content": resp.content,
+                "tool_calls": resp.tool_calls,
+                "model": resp.model_id,
+                "provider": resp.provider,
+                "latency_ms": resp.latency_ms,
+                "trace_id": resp.trace_id,
+            }
+
+        adapter = model_router.adapters.get(provider_id)
+        if adapter is None:
+            raise ProviderError(
+                ProviderErrorCode.INVALID_INPUT,
+                f"Unknown AI provider '{provider_id}'.",
+                provider=provider_id,
+                provider_status=400,
+            )
+        resp = model_router.invoke_provider(req, provider_id=provider_id, model_id=model_id)
+        return {
+            "content": resp.content,
+            "tool_calls": resp.tool_calls,
+            "model": resp.model_id,
+            "provider": resp.provider,
+            "latency_ms": resp.latency_ms,
+            "trace_id": resp.trace_id,
+        }
+
     def run_agent(
         self,
         user_message: str,
@@ -2594,6 +2656,8 @@ class AgentService:
         image_base64: str | None = None,
         image_name: str | None = None,
         images: list[dict[str, str | None]] | None = None,
+        provider_id: str | None = None,
+        model_id: str | None = None,
     ) -> dict[str, Any]:
         from app.services.memory_service import memory_service
         incoming_images: list[tuple[str, str | None]] = []
@@ -2676,12 +2740,11 @@ class AgentService:
                 conv_title = clean_user_message[:45]
             if not conversation_id:
                 conv = conv_service.create_conversation(title=conv_title)
-                conversation_id = conv.id
             else:
                 conv = conv_service.get_conversation(conversation_id)
                 if not conv:
                     conv = conv_service.create_conversation(title=conv_title)
-                    conversation_id = conv.id
+            conversation_id = str(conv.id)
 
             # 2. Record User Message
             if saved_images:
@@ -2895,7 +2958,21 @@ class AgentService:
                         ),
                     })
 
-            active_model = self.ollama.get_active_model()
+            # Resolve active provider & model cleanly (supports explicit UI selection or default local Ollama)
+            selected_provider = (provider_id or "").strip() or "ollama"
+            if (model_id or "").strip():
+                active_model = (model_id or "").strip()
+            elif selected_provider == "ollama":
+                active_model = self.ollama.get_active_model()
+            elif selected_provider == "openai_compatible":
+                active_model = (os.environ.get("CLOUD_LLM_MODEL") or settings.CLOUD_LLM_MODEL or "gpt-4o-mini").strip()
+            else:
+                from app.models.router import model_router
+
+                adapter_for_models = model_router.adapters.get(selected_provider)
+                avail_models = adapter_for_models.list_available_models() if adapter_for_models else []
+                active_model = avail_models[0] if avail_models else settings.OLLAMA_TEXT_MODEL
+            run_trace_id = f"tr_{uuid.uuid4().hex[:12]}"
 
             # 5. Check for Direct Screen Vision Intent
             screen_keywords = [
@@ -2998,6 +3075,7 @@ class AgentService:
             max_iterations = 5
             iteration = 0
             final_content = ""
+            used_provider = selected_provider
 
             while iteration < max_iterations:
                 iteration += 1
@@ -3009,53 +3087,66 @@ class AgentService:
                 )
                 try:
                     logger.info(
-                        f"Agent turn {iteration} sending to Ollama model '{active_model}' with "
-                        f"{len(tools_to_send)}/{len(tools_schema)} tools (num_ctx={settings.OLLAMA_NUM_CTX})."
+                        f"Agent turn {iteration} [{run_trace_id}] via provider='{selected_provider}' model='{active_model}' "
+                        f"with {len(tools_to_send)}/{len(tools_schema)} tools (num_ctx={settings.OLLAMA_NUM_CTX})."
                     )
-                    chat_kwargs: dict[str, Any] = {
-                        "model": active_model,
-                        "messages": messages_to_send,
-                        "options": {
-                            "num_ctx": settings.OLLAMA_NUM_CTX,
-                            "num_predict": 450,
-                            "repeat_penalty": 1.18,
-                            "temperature": 0.3 if tools_to_send else 0.55,
-                        },
-                        "keep_alive": settings.OLLAMA_TEXT_KEEP_ALIVE,
-                        **self.ollama.extra_chat_kwargs(active_model),
-                    }
-                    if tools_to_send:
-                        chat_kwargs["tools"] = tools_to_send
-                    response = self.ollama.client.chat(**chat_kwargs)
+                    adapter_out = self._invoke_provider_chat(
+                        provider_id=selected_provider,
+                        model_id=active_model,
+                        messages=messages_to_send,
+                        tools=tools_to_send or None,
+                        max_tokens=450,
+                        temperature=0.3 if tools_to_send else 0.55,
+                        correlation_id=run_trace_id,
+                    )
+                    active_model = adapter_out.get("model") or active_model
+                    used_provider = adapter_out.get("provider") or selected_provider
+                    if adapter_out.get("trace_id"):
+                        run_trace_id = str(adapter_out["trace_id"])
                 except Exception as e:
+                    from app.models.contracts import ProviderError, ProviderErrorCode
+
+                    is_retryable_or_fatal = isinstance(e, ProviderError) and e.code in (
+                        ProviderErrorCode.TIMEOUT.value,
+                        ProviderErrorCode.PROVIDER_UNAVAILABLE.value,
+                        ProviderErrorCode.AUTH_FAILED.value,
+                        ProviderErrorCode.RATE_LIMITED.value,
+                    )
                     err_low = str(e).lower()
-                    is_timeout_or_conn = any(k in err_low for k in ("timed out", "timeout", "connection", "refused", "connect"))
+                    is_timeout_or_conn = is_retryable_or_fatal or any(
+                        k in err_low for k in ("timed out", "timeout", "connection", "refused", "connect")
+                    )
                     if is_timeout_or_conn or not tools_to_send:
-                        logger.warning(f"Ollama chat unavailable/timed out: {e}")
-                        final_content = _format_ollama_error_reply(active_model, e)
+                        logger.warning(f"Provider '{selected_provider}' chat failed [{run_trace_id}]: {e}")
+                        if selected_provider == "ollama":
+                            final_content = _format_ollama_error_reply(active_model, e)
+                        elif isinstance(e, ProviderError):
+                            final_content = f"⚠️ Provider `{selected_provider}` error (`{e.code}`): {e.safe_message}"
+                        else:
+                            final_content = f"⚠️ Provider `{selected_provider}` error: {e}"
                         break
-                    logger.warning(f"Ollama native tool calling failed: {e}. Retrying without tools parameter.")
+                    logger.warning(f"Provider '{selected_provider}' tool calling failed: {e}. Retrying without tools.")
                     try:
-                        response = self.ollama.client.chat(
-                            model=active_model,
+                        adapter_out = self._invoke_provider_chat(
+                            provider_id=selected_provider,
+                            model_id=active_model,
                             messages=messages_to_send,
-                            options={
-                                "num_ctx": settings.OLLAMA_NUM_CTX,
-                                "num_predict": 450,
-                                "repeat_penalty": 1.18,
-                                "temperature": 0.5,
-                            },
-                            keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                            **self.ollama.extra_chat_kwargs(active_model),
+                            tools=None,
+                            max_tokens=450,
+                            temperature=0.5,
+                            correlation_id=run_trace_id,
                         )
                     except Exception as e2:
-                        logger.warning(f"Ollama retry failed: {e2}")
-                        final_content = _format_ollama_error_reply(active_model, e2)
+                        logger.warning(f"Provider '{selected_provider}' retry failed: {e2}")
+                        final_content = (
+                            _format_ollama_error_reply(active_model, e2)
+                            if selected_provider == "ollama"
+                            else f"⚠️ Provider `{selected_provider}` error: {e2}"
+                        )
                         break
 
-                response_message = response.get("message", {})
-                content = response_message.get("content", "") or ""
-                tool_calls = response_message.get("tool_calls", [])
+                content = adapter_out.get("content", "") or ""
+                tool_calls = adapter_out.get("tool_calls") or []
 
                 # Check fallback if no native tool calls
                 if not tool_calls and "{" in content and "tool" in content:
@@ -3068,14 +3159,16 @@ class AgentService:
                     if not content.strip() and not executed_tools_log:
                         # Small local model returned empty string when tools were attached; retry plain chat without tools
                         try:
-                            plain_resp = self.ollama.client.chat(
-                                model=active_model,
+                            plain_out = self._invoke_provider_chat(
+                                provider_id=selected_provider,
+                                model_id=active_model,
                                 messages=messages_to_send,
-                                options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 450},
-                                keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                                **self.ollama.extra_chat_kwargs(active_model),
+                                tools=None,
+                                max_tokens=450,
+                                temperature=0.5,
+                                correlation_id=run_trace_id,
                             )
-                            content = plain_resp.get("message", {}).get("content", "") or ""
+                            content = plain_out.get("content", "") or ""
                         except Exception:
                             pass
                     final_content = content
@@ -3125,7 +3218,7 @@ class AgentService:
             if not final_content and iteration >= max_iterations:
                 final_content = "Action completed."
 
-            # If we still have an empty response after tool executions, ask model for a summary
+            # If we still have an empty response after tool executions, ask provider for a summary
             if not final_content.strip() and executed_tools_log:
                 try:
                     sum_msgs, _ = self._fit_context_budget(
@@ -3134,14 +3227,16 @@ class AgentService:
                         num_ctx=settings.OLLAMA_NUM_CTX,
                         reserve_reply_tokens=500,
                     )
-                    summary_resp = self.ollama.client.chat(
-                        model=active_model,
+                    summary_out = self._invoke_provider_chat(
+                        provider_id=selected_provider,
+                        model_id=active_model,
                         messages=sum_msgs,
-                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 500},
-                        keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                        **self.ollama.extra_chat_kwargs(active_model),
+                        tools=None,
+                        max_tokens=500,
+                        temperature=0.4,
+                        correlation_id=run_trace_id,
                     )
-                    final_content = summary_resp.get("message", {}).get("content", "I have executed the requested operations for you.")
+                    final_content = summary_out.get("content") or "I have executed the requested operations for you."
                 except Exception:
                     final_content = "I have successfully executed the requested operations."
 
@@ -3158,6 +3253,8 @@ class AgentService:
                 "response": final_content,
                 "tools_executed": executed_tools_log,
                 "model": active_model,
+                "provider": used_provider,
+                "trace_id": run_trace_id,
                 "pending_approval": pending_approval,
                 "file_diffs": file_diffs,
             }
