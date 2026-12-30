@@ -231,7 +231,7 @@ def research_web(query: str, limit: int = 5) -> dict:
                 payload = w_resp.json()
                 if isinstance(payload, list) and len(payload) >= 4:
                     titles, descs, urls = payload[1], payload[2], payload[3]
-                    for t, d, u in zip(titles, descs, urls):
+                    for t, d, u in zip(titles, descs, urls, strict=False):
                         results.append({"title": str(t)[:180], "url": str(u), "snippet": str(d)[:320]})
         except Exception as exc:
             return {"status": "error", "query": clean_q, "error": f"Web research failed: {exc}", "results": []}

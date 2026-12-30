@@ -6,10 +6,7 @@ import shutil
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
-
-import pytest
 
 from app.adapters.vercel_adapter import register_vercel_capabilities, vercel_adapter
 from app.capabilities.vault import credential_vault
@@ -26,7 +23,7 @@ class _FakeVercelLogsServer:
         parent = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: Any) -> None:
                 return
 
             def _send(self, code: int, body: Any) -> None:
@@ -37,7 +34,7 @@ class _FakeVercelLogsServer:
                 self.end_headers()
                 self.wfile.write(raw)
 
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:
                 parent.requests.append(self.path)
                 if self.path.startswith("/v9/projects/makeacall-mcp"):
                     self._send(200, {"id": "prj_makeacall_1", "name": "makeacall-mcp"})
@@ -314,7 +311,7 @@ def test_multiturn_agent_keeps_context_prefetches_logs_and_edits_local_file(monk
         with _FakeVercelLogsServer() as srv:
             vercel_adapter.set_api_base(srv.base_url)
             monkeypatch.setattr(agent_service.ollama, "get_active_model", lambda: "qwen3:1.7b")
-            agent_service.ollama.client = _FakeOllamaClient()
+            monkeypatch.setattr(agent_service.ollama, "client", _FakeOllamaClient())
 
             # Turn 1: diagnostic query fetches real error logs
             r1 = agent_service.run_agent(

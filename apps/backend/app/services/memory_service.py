@@ -1,13 +1,24 @@
-import json
+import contextlib
 from pathlib import Path
 from typing import Any
 
 from app.core.logger import logger
-from app.db.models.memory import Memory
 from app.db.repositories.memory_repository import MemoryRepository
 from app.db.session import SessionLocal
 from app.schemas.memory import MemoryItem, UserProfileSummary
 from app.services.ollama_service import ollama_service
+
+
+def _to_memory_item(mem: Any) -> MemoryItem:
+    return MemoryItem(
+        id=str(mem.id),
+        category=str(mem.category),
+        key=str(mem.key),
+        value=str(mem.value),
+        confidence=float(mem.confidence),
+        created_at=mem.created_at.isoformat() if mem.created_at is not None else None,
+        updated_at=mem.updated_at.isoformat() if mem.updated_at is not None else None,
+    )
 
 
 class MemoryService:
@@ -21,7 +32,6 @@ class MemoryService:
         """Initializes persistent local ChromaDB collection."""
         try:
             import chromadb
-            from chromadb.config import Settings
             chroma_dir = Path("data/chroma")
             chroma_dir.mkdir(parents=True, exist_ok=True)
             self.chroma_client = chromadb.PersistentClient(path=str(chroma_dir.resolve()))
@@ -62,23 +72,15 @@ class MemoryService:
         with SessionLocal() as db:
             repo = MemoryRepository(db)
             mem = repo.save_or_update(category=category, key=key, value=value, confidence=confidence)
-            item = MemoryItem(
-                id=mem.id,
-                category=mem.category,
-                key=mem.key,
-                value=mem.value,
-                confidence=mem.confidence,
-                created_at=mem.created_at.isoformat() if mem.created_at else None,
-                updated_at=mem.updated_at.isoformat() if mem.updated_at else None,
-            )
+            item = _to_memory_item(mem)
 
         # Also index in ChromaDB vector store if available
         if self.chroma_collection:
             try:
                 document_text = f"[{category.upper()}] {key}: {value}"
                 embedding = self._get_embedding(document_text)
-                
-                kwargs = {
+
+                kwargs: dict[str, Any] = {
                     "ids": [item.id],
                     "documents": [document_text],
                     "metadatas": [{"category": category, "key": key, "confidence": confidence}],
@@ -98,7 +100,7 @@ class MemoryService:
         if self.chroma_collection:
             try:
                 embedding = self._get_embedding(query)
-                query_kwargs = {"n_results": limit}
+                query_kwargs: dict[str, Any] = {"n_results": limit}
                 if embedding:
                     query_kwargs["query_embeddings"] = [embedding]
                 else:
@@ -113,15 +115,7 @@ class MemoryService:
                         for m_id in found_ids:
                             mem = repo.get_by_id(m_id)
                             if mem:
-                                items.append(MemoryItem(
-                                    id=mem.id,
-                                    category=mem.category,
-                                    key=mem.key,
-                                    value=mem.value,
-                                    confidence=mem.confidence,
-                                    created_at=mem.created_at.isoformat() if mem.created_at else None,
-                                    updated_at=mem.updated_at.isoformat() if mem.updated_at else None,
-                                ))
+                                items.append(_to_memory_item(mem))
                         if items:
                             return items
             except Exception as e:
@@ -131,34 +125,12 @@ class MemoryService:
         with SessionLocal() as db:
             repo = MemoryRepository(db)
             mems = repo.search(query)[:limit]
-            return [
-                MemoryItem(
-                    id=m.id,
-                    category=m.category,
-                    key=m.key,
-                    value=m.value,
-                    confidence=m.confidence,
-                    created_at=m.created_at.isoformat() if m.created_at else None,
-                    updated_at=m.updated_at.isoformat() if m.updated_at else None,
-                )
-                for m in mems
-            ]
+            return [_to_memory_item(m) for m in mems]
 
     def get_all_memories(self) -> list[MemoryItem]:
         with SessionLocal() as db:
             repo = MemoryRepository(db)
-            return [
-                MemoryItem(
-                    id=m.id,
-                    category=m.category,
-                    key=m.key,
-                    value=m.value,
-                    confidence=m.confidence,
-                    created_at=m.created_at.isoformat() if m.created_at else None,
-                    updated_at=m.updated_at.isoformat() if m.updated_at else None,
-                )
-                for m in repo.get_all()
-            ]
+            return [_to_memory_item(m) for m in repo.get_all()]
 
     def delete_memory(self, memory_id: str) -> bool:
         with SessionLocal() as db:
@@ -166,15 +138,13 @@ class MemoryService:
             success = repo.delete(memory_id)
 
         if success and self.chroma_collection:
-            try:
+            with contextlib.suppress(Exception):
                 self.chroma_collection.delete(ids=[memory_id])
-            except Exception:
-                pass
         return success
 
     def get_profile_summary(self) -> UserProfileSummary:
         all_memories = self.get_all_memories()
-        
+
         profile = [m for m in all_memories if m.category in ("profile", "fact")]
         preferences = [m for m in all_memories if m.category == "preference"]
         habits = [m for m in all_memories if m.category in ("habit", "goal")]

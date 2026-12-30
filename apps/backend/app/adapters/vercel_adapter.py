@@ -314,7 +314,8 @@ class VercelConnectorAdapter:
             r = httpx.get(f"{self._api_base}/v2/user", headers=headers, timeout=timeout, follow_redirects=False)
             self._raise_for_vercel_status(r)
             data = r.json()
-            u = data.get("user") if isinstance(data, dict) and isinstance(data.get("user"), dict) else data
+            u_raw = data.get("user") if isinstance(data, dict) and isinstance(data.get("user"), dict) else data
+            u: dict[str, Any] = u_raw if isinstance(u_raw, dict) else {}
             return {
                 "connected": True,
                 "id": str(u.get("id") or u.get("uid") or ""),
@@ -468,11 +469,11 @@ class VercelConnectorAdapter:
                     import json as _json
 
                     for raw_line in r_ev.text.splitlines():
-                        raw_line = raw_line.strip()
-                        if not raw_line:
+                        line = raw_line.strip()
+                        if not line:
                             continue
                         try:
-                            obj = _json.loads(raw_line)
+                            obj = _json.loads(line)
                             if isinstance(obj, dict):
                                 raw_events.append(obj)
                         except Exception:
@@ -491,7 +492,8 @@ class VercelConnectorAdapter:
                 re.IGNORECASE,
             )
             for ev in raw_events:
-                payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                raw_payload = ev.get("payload")
+                payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
                 text_val = str(ev.get("text") or payload.get("text") or ev.get("message") or "").strip()
                 if not text_val:
                     continue
@@ -507,8 +509,10 @@ class VercelConnectorAdapter:
 
             u_val = str(detail_obj.get("url") or "")
             full_url = f"https://{u_val}" if u_val and not u_val.startswith("http") else u_val
-            meta = detail_obj.get("meta") if isinstance(detail_obj.get("meta"), dict) else {}
-            error_obj = detail_obj.get("error") if isinstance(detail_obj.get("error"), dict) else {}
+            raw_meta = detail_obj.get("meta")
+            meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+            raw_error_obj = detail_obj.get("error")
+            error_obj: dict[str, Any] = raw_error_obj if isinstance(raw_error_obj, dict) else {}
             err_code = str(detail_obj.get("errorCode") or error_obj.get("code") or "")
             err_message = redact_secrets(str(detail_obj.get("errorMessage") or error_obj.get("message") or ""))
 

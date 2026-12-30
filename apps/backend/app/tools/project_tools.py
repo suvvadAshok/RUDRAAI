@@ -31,6 +31,7 @@ def _resolve_project_dir(project_dir: str) -> tuple[bool, Path | None, str]:
 def _run_safe_argv(argv: list[str], cwd: Path, timeout: int = 30) -> tuple[int, str, str]:
     proc = subprocess.run(
         argv,
+        check=False,
         cwd=str(cwd),
         capture_output=True,
         text=True,

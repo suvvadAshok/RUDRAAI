@@ -105,9 +105,9 @@ def list_project_tasks(project: str = "", status: str = "open", limit: int = 20)
         row_proj = str(meta.get("project") or "general")
         if proj_filter and proj_filter not in row_proj.lower():
             continue
-        if status_filter == "open" and row.status not in ("todo", "in_progress"):
-            continue
-        elif status_filter not in ("open", "all") and row.status != status_filter:
+        if (status_filter == "open" and row.status not in ("todo", "in_progress")) or (
+            status_filter not in ("open", "all") and row.status != status_filter
+        ):
             continue
         items.append({
             "id": row.id[:8],
@@ -191,7 +191,7 @@ def mcp_list_servers_and_tools() -> dict[str, Any]:
 
     enabled = bool(settings.MCP_SERVER_ENABLED)
     try:
-        exposed = scoped_mcp_server.list_tools() if hasattr(scoped_mcp_server, "list_tools") else []
+        exposed = scoped_mcp_server.list_tools()
     except Exception:
         exposed = []
     servers = [

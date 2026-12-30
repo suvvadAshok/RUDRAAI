@@ -164,7 +164,7 @@ def test_wired_calendar_connector_approval_and_confirmation():
     register_all_phase7_connectors()
 
     class _Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:
             return
 
         def _send(self, code: int, body: Any) -> None:
@@ -175,7 +175,7 @@ def test_wired_calendar_connector_approval_and_confirmation():
             self.end_headers()
             self.wfile.write(raw)
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             self._send(
                 200,
                 {
@@ -190,7 +190,7 @@ def test_wired_calendar_connector_approval_and_confirmation():
                 },
             )
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             self._send(200, {"id": "evt_created_99", "htmlLink": "https://calendar.google.com/event?eid=99"})
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
