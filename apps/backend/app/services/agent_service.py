@@ -1259,9 +1259,12 @@ class AgentService:
             return self._format_github_confirmed_reply(data, aid)
 
         # 0a. Push / upload / add local folder code to a GitHub repository (confirmation-gated, skips .env/secrets)
-        has_local_folder_hint = bool(
-            re.search(r"\b(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+|[A-Za-z]:\\[^\s\"']+", msg, re.IGNORECASE)
+        local_path_pat = (
+            r"[A-Za-z]:\\[^\s\"']+"
+            r"|(?<![^\s\"'])/(?:[^\s\"'/]+/)+[^\s\"'/]+/?"
+            r"|\b(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+"
         )
+        has_local_folder_hint = bool(re.search(local_path_pat, msg, re.IGNORECASE))
         wants_push_code = (
             any(k in lower for k in ("push", "upload", "add the code", "add code", "put the code", "sync code", "commit"))
             and (
@@ -1280,9 +1283,9 @@ class AgentService:
             if branch.lower() in ("the", "a", "my", "to", "new"):
                 branch = "main"
 
-            # Extract local folder hint first so 'desktop/foo' is never mistaken for GitHub 'owner/repo'
+            # Extract local folder hint first so local paths ('desktop/foo', '/home/runner/...') are never mistaken for GitHub 'owner/repo'
             folder_hint = ""
-            m_path = re.search(r"([A-Za-z]:\\[^\s\"']+|(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+)", msg, re.IGNORECASE)
+            m_path = re.search(rf"({local_path_pat})", msg, re.IGNORECASE)
             if m_path:
                 folder_hint = m_path.group(1).strip().rstrip(".,;)")
             else:
@@ -1298,9 +1301,10 @@ class AgentService:
                     if m_from_f and m_from_f.group(1).lower() not in ("github", "git"):
                         folder_hint = m_from_f.group(1).strip()
 
-            # Extract target repo name (ignore local folder prefixes like desktop/..., documents/..., downloads/...)
+            # Extract target repo name from message with any extracted local path removed
+            msg_for_repo = msg.replace(folder_hint, " ") if folder_hint else msg
             target_repo = ""
-            for m_cand in re.finditer(r"\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b", msg):
+            for m_cand in re.finditer(r"(?<![/\\])\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b(?![/\\])", msg_for_repo):
                 slug = m_cand.group(1)
                 if slug.split("/", 1)[0].lower() not in ("desktop", "documents", "downloads", "pictures", "music", "videos"):
                     target_repo = slug
@@ -1317,7 +1321,7 @@ class AgentService:
                     r"\bof\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\s+repos?[a-z]*\b",
                     r"\bto\s+(?:the\s+)?(?:new\s+)?(?:github\s+)?(?:repo(?:sitory)?\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\b",
                 ):
-                    m_tr = re.search(pat, msg, re.IGNORECASE)
+                    m_tr = re.search(pat, msg_for_repo, re.IGNORECASE)
                     if m_tr:
                         cand = m_tr.group(1).strip()
                         if cand.lower() not in skip_repo_words:
