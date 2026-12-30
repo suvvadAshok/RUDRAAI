@@ -4,8 +4,8 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 138 total (`R0`: 63, `R1`: 33, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 93 total (`R0`: 41, `R1`: 25, `R2`: 22, `R3`: 5)
+- **HTTP Endpoints:** 149 total (`R0`: 70, `R1`: 37, `R2`: 40, `R3`: 2)
+- **Registered Tools:** 129 total (`R0`: 55, `R1`: 32, `R2`: 37, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -19,10 +19,16 @@
 |---|---|---|---|---|---|---|
 | `GET` | `/` | Public / Local | Public | Read-only | `health:read` | **R0** |
 | `POST` | `/api/v1/agent/chat` | HUD / Android / API | Personal | LLM + Tool Orchestration | `agent:chat` | **R2** |
+| `GET` | `/api/v1/agent/conversations` | HUD / Android / API | Personal/Chat | Read-only Saved Conversation History List | `agent:read` | **R0** |
+| `DELETE` | `/api/v1/agent/conversations/{conversation_id}` | HUD / API | Personal/Chat | Deletes Saved Conversation & Messages | `agent:write` | **R1** |
+| `GET` | `/api/v1/agent/conversations/{conversation_id}` | HUD / Android / API | Personal/Chat | Read-only Saved Conversation Message Thread | `agent:read` | **R0** |
+| `PATCH` | `/api/v1/agent/conversations/{conversation_id}` | HUD / Android / API | Personal/Chat | Renames Saved Conversation or Toggles Pinned State | `agent:write` | **R1** |
+| `GET` | `/api/v1/agent/conversations/{conversation_id}/export` | HUD / Android / API | Personal/Chat | Read-only Redacted Markdown/JSON Conversation Download | `agent:read` | **R0** |
 | `POST` | `/api/v1/agent/execute` | Trusted API Only | System/Personal | Direct Tool Execution | `agent:execute` | **R3** |
 | `GET` | `/api/v1/agent/tools` | HUD / Android / API | System | Read-only | `tools:read` | **R0** |
 | `GET` | `/api/v1/briefing` | HUD / Android / API | Personal | Read + Optional TTS | `briefing:read` | **R0** |
 | `POST` | `/api/v1/briefing` | HUD / Android / API | Personal | Read + Optional TTS | `briefing:read` | **R1** |
+| `GET` | `/api/v1/capabilities` | HUD / Android / API | System | Read-only AI Capability Catalog & Validated Settings Metadata | `providers:read` | **R0** |
 | `POST` | `/api/v1/chat/` | HUD / Android / API | Personal | LLM Inference | `chat:invoke` | **R0** |
 | `GET` | `/api/v1/email/status` | HUD / Android / API | Personal/Email | IMAP Read-only | `email:read` | **R0** |
 | `GET` | `/api/v1/email/summary` | HUD / Android / API | Personal/Email | IMAP Read + LLM | `email:read` | **R2** |
@@ -33,6 +39,10 @@
 | `POST` | `/api/v1/health_monitor/config` | HUD / Android / API | Personal | Config Change | `wellness:write` | **R1** |
 | `POST` | `/api/v1/health_monitor/dismiss/{alert_id}` | HUD / Android / API | Personal | State Update | `wellness:write` | **R1** |
 | `GET` | `/api/v1/health_monitor/status` | HUD / Android / API | Personal | Read-only | `wellness:read` | **R0** |
+| `GET` | `/api/v1/jobs` | HUD / Android / API | Personal/AI | Read-only Recent Execution Jobs Listing | `jobs:read` | **R0** |
+| `POST` | `/api/v1/jobs` | HUD / Android / API | Personal/AI | Submits Idempotent Sync/Async AI Capability Execution Job | `jobs:write` | **R1** |
+| `GET` | `/api/v1/jobs/{job_id}` | HUD / Android / API | Personal/AI | Read-only Normalized Job Status & Result | `jobs:read` | **R0** |
+| `POST` | `/api/v1/jobs/{job_id}/cancel` | HUD / Android / API | Personal/AI | Best-Effort Cancellation of Non-Terminal Execution Job | `jobs:write` | **R1** |
 | `GET` | `/api/v1/memory/` | HUD / Android / API | Personal | Read-only | `memory:read` | **R0** |
 | `POST` | `/api/v1/memory/` | HUD / Android / API | Personal | DB + Vector Write | `memory:write` | **R1** |
 | `GET` | `/api/v1/memory/profile` | HUD / Android / API | Personal | Read-only | `memory:read` | **R0** |
@@ -62,6 +72,7 @@
 | `GET` | `/api/v1/phone/poll` | Termux Phone Agent | Device | Dequeues Phone Command | `phone:bridge` | **R2** |
 | `POST` | `/api/v1/phone/result` | Termux Phone Agent | Device | Records Command Result | `phone:bridge` | **R1** |
 | `GET` | `/api/v1/phone/status` | HUD / Android / API | System | Read-only | `phone:read` | **R0** |
+| `GET` | `/api/v1/providers` | HUD / Android / API | System | Read-only Live AI Provider Availability & Models (Zero Secrets) | `providers:read` | **R0** |
 | `POST` | `/api/v1/telegram/config` | Admin Only | Credentials/Secret | Modifies Bot Config/Daemon | `telegram:admin` | **R3** |
 | `POST` | `/api/v1/telegram/notify` | Trusted API Only | Personal/External | Sends External Message | `telegram:send` | **R2** |
 | `GET` | `/api/v1/telegram/status` | HUD / API | System | Read-only | `telegram:read` | **R0** |
@@ -165,6 +176,8 @@
 | `analyze_news_and_market_impact` | Public/Market | External HTTP + LLM | `news:read` | **R0** |
 | `analyze_stock` | External/Market | External HTTP Read | `trader:read` | **R0** |
 | `build_test_and_deploy_code` | Workspace/Code | Writes Files, Installs Packages, Executes Code | `devpilot:execute` | **R3** |
+| `calendar_create_event` | Personal/Calendar | Approval-Gated Google Calendar Event Creation | `calendar:write` | **R2** |
+| `calendar_list_events` | Personal/Calendar | Read-only Google Calendar Upcoming Events via Vault | `calendar:read` | **R0** |
 | `call_or_message_on_phone` | Personal/Comms | Places Call or Sends SMS/Message | `phone:comms` | **R3** |
 | `capture_screen` | Personal/Screen | Captures & Saves Screenshot | `screen:capture` | **R2** |
 | `check_unread_emails` | Personal/Email | IMAP Read-only | `email:read` | **R2** |
@@ -175,8 +188,10 @@
 | `computer_use_scroll` | System/Desktop | Scrolls Freshly Observed Active Desktop View | `computer_use:input` | **R2** |
 | `computer_use_type_text` | System/Desktop | Types Bounded Text into Verified Accessible Target | `computer_use:input` | **R2** |
 | `confirm_and_install_skill` | Local/Skills | Explicitly Confirmed SHA-Pinned Skill Install & Enable | `skills:approve` | **R2** |
+| `connector_confirm_action` | External/Connectors | Executes Explicitly Confirmed Hash-Bound Connector Write Action | `connectors:approve` | **R2** |
 | `control_android_phone` | Personal/Device | Remote Android Action | `phone:control` | **R2** |
 | `copycat_superinvestor_13f` | External/Market | SEC EDGAR Read | `trader:read` | **R0** |
+| `create_project_task` | Personal/Tasks | Persists Cross-Session Project Task in SQLite | `tasks:write` | **R1** |
 | `delete_alarm` | Personal | DB Delete | `organizer:write` | **R1** |
 | `deploy_workspace_to_cloud` | Workspace/Git | Git Commit & Push to Remote/HF | `devpilot:deploy` | **R3** |
 | `diagnose_laptop_performance` | System | Read-only CPU/RAM/Disk & Top Process Diagnostics | `system:read` | **R0** |
@@ -198,38 +213,61 @@
 | `get_system_status` | System | Read-only | `system:read` | **R0** |
 | `get_today_schedule` | Personal | Read-only | `organizer:read` | **R0** |
 | `get_user_profile` | Personal | Read-only | `memory:read` | **R0** |
+| `git_project_diff` | Workspace/Git | Read-only Secret-Redacted Unified Git Diff | `project:read` | **R0** |
+| `git_project_status` | Workspace/Git | Read-only Local Git Branch & Modified Files Check | `project:read` | **R0** |
 | `github_account_status` | External/GitHub | Read-only Connected GitHub Profile & Scope Check via Vault | `github:read` | **R0** |
+| `github_confirm_action` | External/GitHub | Executes Explicitly Confirmed Hash-Bound GitHub Write Action | `github:approve` | **R2** |
+| `github_create_repository` | External/GitHub | Approval-Gated GitHub Repository Creation via Official REST API | `github:write` | **R2** |
 | `github_discover_repo_skills` | External/GitHub | Read-only Static Discovery of SKILL.md Files in a GitHub Repo | `github:read` | **R0** |
 | `github_get_repository` | External/GitHub | Read-only GitHub Repository Metadata via Official REST API | `github:read` | **R0** |
 | `github_list_issues` | External/GitHub | Read-only GitHub Repository Issues Listing | `github:read` | **R0** |
 | `github_list_pull_requests` | External/GitHub | Read-only GitHub Repository Pull Requests Listing | `github:read` | **R0** |
 | `github_list_repositories` | External/GitHub | Read-only Connected GitHub Repository Listing & Empty/Single-File Scan | `github:read` | **R0** |
+| `github_push_local_folder` | External/GitHub | Approval-Gated Secret-Filtered Local Folder Push to GitHub via REST API | `github:write` | **R2** |
 | `github_search_skill_repos` | External/GitHub | Read-only GitHub Repository Search for Agent Skills | `github:read` | **R0** |
+| `gmail_create_draft` | Personal/Email | Creates Private Unsent Gmail Draft | `gmail:draft` | **R1** |
+| `gmail_search_messages` | Personal/Email | Read-only Gmail OAuth Message Search via Vault | `gmail:read` | **R0** |
+| `gmail_send_message` | Personal/Email | Approval-Gated Gmail OAuth Outbound Email Send | `gmail:send` | **R2** |
+| `grep_in_files` | Personal/Files | Read-only Regex/Text Search within Approved Roots (Skips Secrets) | `files:read` | **R0** |
 | `inspect_web_page` | External | Read-only Domain-Checked Page Inspection & Prompt-Injection Scan | `browser:read` | **R0** |
+| `instagram_get_account` | Personal/Social | Read-only Instagram Business Account Metadata via Vault | `instagram:read` | **R0** |
+| `instagram_publish_media` | Personal/Social | Approval-Gated Instagram Media Publishing | `instagram:write` | **R2** |
+| `jobs_draft_application` | Personal/Career | Drafts Verified-Facts-Only Cover Note in Local Tracker | `jobs:draft` | **R1** |
+| `jobs_record_submission` | Personal/Career | Approval-Gated Job Application Submission Recording | `jobs:apply` | **R2** |
+| `jobs_search_matches` | Personal/Career | Read-only Permitted Public Job Feed Search & Explainable Scoring | `jobs:read` | **R0** |
 | `learn_topic_with_buddy` | Personal | DB Write + LLM | `organizer:write` | **R1** |
+| `linkedin_get_profile` | Personal/Social | Read-only LinkedIn Profile Metadata via Vault | `linkedin:read` | **R0** |
+| `linkedin_publish_post` | Personal/Social | Approval-Gated LinkedIn Post Publishing | `linkedin:write` | **R2** |
 | `list_alarms` | Personal | Read-only | `organizer:read` | **R0** |
 | `list_directory` | Personal/Files | Read-only Approved Directory Listing | `files:read` | **R0** |
 | `list_ideas` | Personal | Read-only | `organizer:read` | **R0** |
 | `list_open_windows` | Personal/Desktop | Read-only Redacted Visible Window List | `apps:read` | **R0** |
+| `list_project_tasks` | Personal/Tasks | Read-only Persistent Project Tasks Listing | `tasks:read` | **R0** |
 | `list_running_applications` | System | Read-only | `apps:read` | **R0** |
 | `list_skills_status` | Local/Skills | Read-only List of Installed & Pending Quarantined Skills | `skills:read` | **R0** |
 | `lock_laptop` | System | Locks Desktop Session | `system:lock` | **R2** |
 | `manage_window` | System/Desktop | Minimizes, Maximizes, Restores, or Snaps Window | `apps:window` | **R1** |
+| `mcp_connect_server` | External/MCP | SSRF-Protected MCP Server Connection & Tool Discovery | `mcp:connect` | **R2** |
+| `mcp_list_servers_and_tools` | System/MCP | Read-only MCP Bridge & Connected Server Status | `mcp:read` | **R0** |
 | `media_control` | System | Sends Media Key | `system:settings` | **R1** |
 | `observe_desktop_state` | Personal/Screen | On-Demand Redacted Desktop Observation | `computer_use:observe` | **R0** |
 | `open_application` | System | Launches Desktop App | `apps:open` | **R1** |
 | `open_approved_project` | Workspace/Project | Verifies/Opens Approved Project Directory | `computer_use:project` | **R1** |
 | `open_folder` | Personal/Files | Opens Explorer Window | `files:open` | **R1** |
 | `open_url` | External | Opens Domain-Checked Browser Tab | `browser:open` | **R1** |
+| `patch_file_content` | Personal/Files | Surgical Search-and-Replace Edit within Approved Roots with Diff Preview | `files:write` | **R2** |
 | `play_youtube_video` | External | HTTP Search + Opens Browser | `browser:open` | **R1** |
 | `press_hotkey` | System | Injects Keyboard Input | `desktop:input` | **R2** |
 | `quarantine_github_skill` | External/Skills | Static Fetch & Security Scan into Isolated Quarantine (Zero Execution) | `skills:import` | **R1** |
 | `queue_night_shift_task` | Personal | Queues Background LLM Job | `organizer:write` | **R1** |
+| `read_document` | Personal/Files | Read-only PDF/DOCX/XLSX/CSV Document Extraction within Approved Roots | `files:read` | **R2** |
 | `read_file_content` | Personal/Files | Reads File Content (Must Scope Roots) | `files:read` | **R2** |
 | `recall_memory` | Personal | Read-only | `memory:read` | **R0** |
 | `reject_quarantined_skill` | Local/Skills | Removes Uninstalled Quarantined Skill Import | `skills:admin` | **R1** |
 | `remember_fact` | Personal | DB + ChromaDB Write | `memory:write` | **R1** |
+| `research_web` | External | Read-only In-Chat Web Search & Prompt-Injection Scan | `browser:read` | **R0** |
 | `run_command` | System/Secrets | PowerShell Execution (Replace w/ Allowlist) | `shell:execute` | **R3** |
+| `run_project_check` | Workspace/Code | Allowlisted Local Build/Typecheck/Test Verification (No Arbitrary Shell) | `project:verify` | **R1** |
 | `save_and_organize_idea` | Personal | DB Write + LLM | `organizer:write` | **R1** |
 | `search_files` | Personal/Files | Filesystem Walk (Must Scope Roots) | `files:read` | **R0** |
 | `search_web` | External | Opens Browser Search | `browser:open` | **R1** |
@@ -243,13 +281,22 @@
 | `switch_browser_tab` | Personal/Browser | Switches Chrome/Edge to Matching Tab via UIA | `browser:control` | **R1** |
 | `switch_to_window` | System/Desktop | Restores & Focuses Visible Window | `apps:focus` | **R1** |
 | `track_congress_pelosi_trades` | External/Market | House Clerk Read | `trader:read` | **R0** |
+| `update_project_task` | Personal/Tasks | Updates Persistent Project Task Status/Note in SQLite | `tasks:write` | **R1** |
 | `upload_file` | Personal/Files | Bounded Non-Executable File Upload within Approved Roots | `files:write` | **R2** |
 | `vercel_account_status` | External/Vercel | Read-only Connected Vercel Account Verification via Vault | `vercel:read` | **R0** |
 | `vercel_confirm_action` | External/Vercel | Executes Explicitly Confirmed Hash-Bound Vercel Write/Deploy Action | `vercel:approve` | **R2** |
 | `vercel_create_project` | External/Vercel | Approval-Gated Vercel Project Creation & GitHub Repo Linking | `vercel:write` | **R2** |
+| `vercel_get_deployment_logs` | External/Vercel | Read-only Secret-Redacted Vercel Deployment Error & Build Logs | `vercel:read` | **R0** |
 | `vercel_list_deployments` | External/Vercel | Read-only Connected Vercel Deployments & URLs Listing | `vercel:read` | **R0** |
 | `vercel_list_env_vars` | External/Vercel | Read-only Vercel Env Var Key Names (Never Secret Values) | `vercel:read` | **R0** |
 | `vercel_list_projects` | External/Vercel | Read-only Connected Vercel Projects Listing | `vercel:read` | **R0** |
+| `vercel_set_env_var` | External/Vercel | Approval-Gated Encrypted Vercel Env Var Update | `vercel:write` | **R2** |
 | `vercel_trigger_deploy` | External/Vercel | Approval-Gated Vercel Production/Preview Deployment Trigger | `vercel:write` | **R2** |
 | `verify_project_health` | System/Project | Localhost-Only HTTP Health Probe | `computer_use:health` | **R0** |
+| `vidora_ask_video` | External/Media | Read-only Vidora Video Q&A | `vidora:read` | **R0** |
+| `vidora_get_summary` | External/Media | Read-only Vidora Video Summary Fetch | `vidora:read` | **R0** |
+| `vidora_submit_video` | External/Media | Submits Video URL to Vidora Summarizer | `vidora:write` | **R1** |
+| `whatsapp_draft_message` | Personal/Comms | Prepares Opt-In Verified WhatsApp Business Draft | `whatsapp:draft` | **R1** |
+| `whatsapp_send_message` | Personal/Comms | Approval-Gated WhatsApp Business Cloud Outbound Send | `whatsapp:send` | **R2** |
+| `write_file_content` | Personal/Files | Writes Non-Sensitive Text File within Approved Roots with Diff Preview | `files:write` | **R2** |
 | `write_or_edit_code_file` | Workspace/Code | Modifies Workspace Files | `devpilot:write` | **R2** |

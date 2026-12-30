@@ -235,3 +235,163 @@ def reject_quarantined_skill(import_id: str) -> dict[str, Any]:
         return skill_store.reject_quarantine(import_id, caller_id="user_chat")
     except Exception as exc:
         return {"status": "error", "message": str(exc)}
+
+
+@tool_registry.register(
+    name="github_create_repository",
+    description=(
+        "Proposes creating a new GitHub repository under the connected account. "
+        "Requires explicit user confirmation via github_confirm_action before creating."
+    ),
+)
+def github_create_repository(
+    name: str,
+    description: str = "",
+    private: bool = False,
+    auto_init: bool = True,
+) -> dict[str, Any]:
+    _ensure_github_registered()
+    if not github_adapter.has_connection():
+        return {
+            "status": "not_connected",
+            "connected": False,
+            "message": "GitHub is not connected yet. Open Capability Hub -> Connected Platforms -> GitHub -> Link Token.",
+        }
+    args: dict[str, Any] = {
+        "name": name.strip(),
+        "description": description.strip(),
+        "private": bool(private),
+        "auto_init": bool(auto_init),
+    }
+    res = github_adapter.invoke("github.create_repo", args, actor="agent")
+    if res.status == "approval_required" and res.approval_id:
+        vis = "Private" if private else "Public"
+        summary = f"Create {vis} GitHub repository '{args['name']}'" + (f" ({args['description']})" if args["description"] else "")
+        github_adapter.record_pending_action(
+            res.approval_id,
+            capability_id="github.create_repo",
+            arguments=args,
+            summary=summary,
+        )
+        return {
+            "status": "approval_required",
+            "approval_id": res.approval_id,
+            "summary": summary,
+            "arguments": args,
+        }
+    if not res.success:
+        return {"status": "error", "message": res.error or "Could not create GitHub repository."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data
+
+
+@tool_registry.register(
+    name="github_confirm_action",
+    description="Approves (or rejects) a pending confirmation-gated GitHub write action such as creating a repository.",
+)
+def github_confirm_action(approval_id: str = "", approve: bool = True) -> dict[str, Any]:
+    from app.capabilities.policy import capability_policy_gateway
+
+    _ensure_github_registered()
+    pending = github_adapter.get_pending_action(approval_id or None)
+    if pending is None:
+        return {"status": "error", "message": "No pending GitHub action found waiting for confirmation."}
+    aid = str(pending["approval_id"])
+    try:
+        capability_policy_gateway.decide_approval(aid, approve=approve, actor="user_chat_confirmed")
+    except Exception as exc:
+        github_adapter.pop_pending_action(aid)
+        return {"status": "error", "message": str(exc)}
+
+    github_adapter.pop_pending_action(aid)
+    if not approve:
+        return {"status": "rejected", "approval_id": aid, "summary": pending.get("summary", "")}
+
+    res = github_adapter.invoke(
+        str(pending["capability_id"]),
+        dict(pending["arguments"]),
+        account_id=str(pending.get("account_id") or "default"),
+        approval_id=aid,
+        actor="user_chat_confirmed",
+    )
+    if not res.success:
+        return {"status": "error", "approval_id": aid, "message": res.error or "GitHub action failed after approval."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    data["capability_id"] = pending["capability_id"]
+    data["approval_id"] = aid
+    return data
+
+
+@tool_registry.register(
+    name="github_push_local_folder",
+    description=(
+        "Scans an approved local folder (e.g. Desktop/my-project), strictly skips .env/secrets/node_modules/dist/db files, "
+        "and proposes pushing the clean source files to a GitHub repository (creates repo if missing). "
+        "Requires explicit user confirmation via github_confirm_action before uploading."
+    ),
+)
+def github_push_local_folder(
+    folder_path: str,
+    repo: str,
+    branch: str = "main",
+    commit_message: str = "",
+    create_if_missing: bool = True,
+    private: bool = False,
+) -> dict[str, Any]:
+    from app.adapters.github_adapter import resolve_local_project_folder, scan_folder_for_github_push
+
+    _ensure_github_registered()
+    if not github_adapter.has_connection():
+        return {
+            "status": "not_connected",
+            "connected": False,
+            "message": "GitHub is not connected yet. Open Capability Hub -> Connected Platforms -> GitHub -> Link Token.",
+        }
+    try:
+        resolved = resolve_local_project_folder(folder_path)
+        safe_files, skipped, total_bytes = scan_folder_for_github_push(resolved)
+    except Exception as exc:
+        return {"status": "error", "message": str(exc)}
+
+    if not safe_files:
+        return {"status": "error", "message": f"No safe source files found in '{resolved}' to push."}
+
+    args: dict[str, Any] = {
+        "folder_path": str(resolved),
+        "repo": repo.strip(),
+        "branch": (branch or "main").strip(),
+        "commit_message": (commit_message or f"Add {resolved.name} source code via RUDRA").strip(),
+        "create_if_missing": bool(create_if_missing),
+        "private": bool(private),
+    }
+    res = github_adapter.invoke("github.push_local_folder", args, actor="agent")
+    if res.status == "approval_required" and res.approval_id:
+        kb = max(1, round(total_bytes / 1024))
+        summary = (
+            f"Push {len(safe_files)} safe source files ({kb} KB) from '{resolved.name}' "
+            f"to GitHub repo '{args['repo']}' (branch `{args['branch']}`)"
+        )
+        github_adapter.record_pending_action(
+            res.approval_id,
+            capability_id="github.push_local_folder",
+            arguments=args,
+            summary=summary,
+        )
+        return {
+            "status": "approval_required",
+            "approval_id": res.approval_id,
+            "summary": summary,
+            "folder_path": str(resolved),
+            "files_count": len(safe_files),
+            "files_preview": [rel for rel, _ in safe_files[:12]],
+            "skipped_preview": skipped[:10],
+            "total_kb": kb,
+            "arguments": args,
+        }
+    if not res.success:
+        return {"status": "error", "message": res.error or "Could not push folder to GitHub."}
+    data = dict(res.output or {})
+    data["status"] = "success"
+    return data

@@ -12,6 +12,10 @@ SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1<REDACTED>"),
     # Hugging Face tokens
     (re.compile(r"\bhf_[A-Za-z0-9]{12,}\b"), "hf_<REDACTED>"),
+    # GitHub & Vercel personal access tokens
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}\b"), "gh_<REDACTED>"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b"), "github_pat_<REDACTED>"),
+    (re.compile(r"\bvcp_[A-Za-z0-9_-]{12,}\b"), "vcp_<REDACTED>"),
     # OpenAI / Anthropic style keys
     (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"), "sk-<REDACTED>"),
     # Header/key-value secrets

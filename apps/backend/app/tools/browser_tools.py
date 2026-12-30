@@ -162,6 +162,92 @@ def search_web(query: str, platform: str = "google") -> dict:
 
 
 @tool_registry.register(
+    name="research_web",
+    description=(
+        "Searches the web in-chat (without opening Chrome) and returns top cited results with titles, URLs, "
+        "and clean snippets scanned for prompt injection."
+    ),
+)
+def research_web(query: str, limit: int = 5) -> dict:
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return {"status": "error", "error": "Research query is required.", "results": []}
+
+    cap = max(1, min(int(limit), 8))
+    results: list[dict[str, str]] = []
+    source_used = "duckduckgo"
+
+    # 1. Primary: DuckDuckGo lightweight HTML search
+    try:
+        resp = httpx.get(
+            "https://html.duckduckgo.com/html/",
+            params={"q": clean_q},
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RudraResearch/1.0"},
+            timeout=10.0,
+            follow_redirects=True,
+        )
+        if resp.status_code == 200 and resp.text:
+            blocks = re.findall(
+                r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=<a[^>]*class="result__a"|\Z)',
+                resp.text,
+                re.IGNORECASE | re.DOTALL,
+            )
+            for raw_href, raw_title, tail in blocks:
+                url = html.unescape(raw_href).strip()
+                if "uddg=" in url:
+                    parsed_q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+                    if parsed_q.get("uddg"):
+                        url = parsed_q["uddg"][0]
+                if url.startswith("//"):
+                    url = "https:" + url
+                ok_url, safe_url, _ = validate_browser_url(url)
+                if not ok_url:
+                    continue
+                title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw_title))).strip()[:180]
+                m_snip = re.search(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>', tail, re.IGNORECASE | re.DOTALL)
+                snippet = (
+                    re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m_snip.group(1)))).strip()[:320]
+                    if m_snip
+                    else ""
+                )
+                if title:
+                    results.append({"title": title, "url": safe_url, "snippet": snippet})
+                if len(results) >= cap:
+                    break
+    except Exception:
+        pass
+
+    # 2. Fallback: Wikipedia OpenSearch API (fast, reliable, structured)
+    if not results:
+        source_used = "wikipedia"
+        try:
+            w_resp = httpx.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={"action": "opensearch", "search": clean_q, "limit": cap, "namespace": 0, "format": "json"},
+                headers={"User-Agent": "RudraResearch/1.0"},
+                timeout=8.0,
+            )
+            if w_resp.status_code == 200:
+                payload = w_resp.json()
+                if isinstance(payload, list) and len(payload) >= 4:
+                    titles, descs, urls = payload[1], payload[2], payload[3]
+                    for t, d, u in zip(titles, descs, urls, strict=False):
+                        results.append({"title": str(t)[:180], "url": str(u), "snippet": str(d)[:320]})
+        except Exception as exc:
+            return {"status": "error", "query": clean_q, "error": f"Web research failed: {exc}", "results": []}
+
+    combined_text = " ".join(f"{r['title']} {r['snippet']}" for r in results)
+    return {
+        "status": "success",
+        "query": clean_q,
+        "source": source_used,
+        "count": len(results),
+        "results": results,
+        "security": scan_web_prompt_injection(combined_text),
+    }
+
+
+@tool_registry.register(
     name="inspect_web_page",
     description="Inspects an approved web page under domain policy and scans extracted text for prompt injection.",
 )

@@ -779,3 +779,261 @@ def test_vercel_connector_vault_projects_deployments_and_confirmed_deploy(phase7
         vercel_adapter.set_api_base("https://api.vercel.com")
         srv.shutdown()
         srv.server_close()
+
+
+def test_github_create_repo_intent_fix_and_conversation_history_export(phase7_client):
+    from app.services.agent_service import agent_service
+
+    client, headers = phase7_client
+
+    class MockGitHubCreateHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any, extra_headers: dict[str, str] | None = None) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_create_repo_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            if self.path == "/user":
+                self._send(
+                    200,
+                    {"login": "suvvadAshok", "public_repos": 24, "html_url": "https://github.com/suvvadAshok"},
+                    {"X-OAuth-Scopes": "read:user, public_repo"},
+                )
+            else:
+                self._send(404, {"message": self.path})
+
+        def do_POST(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_create_repo_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path == "/user/repos":
+                name = body["name"]
+                self._send(
+                    201,
+                    {
+                        "id": 77701,
+                        "name": name,
+                        "full_name": f"suvvadAshok/{name}",
+                        "private": bool(body.get("private", False)),
+                        "default_branch": "main",
+                        "html_url": f"https://github.com/suvvadAshok/{name}",
+                    },
+                )
+            else:
+                self._send(404, {"message": self.path})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockGitHubCreateHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    gh_handle = credential_vault.store_secret(
+        provider="github",
+        account_id="default",
+        secret_payload={"access_token": "gh_create_repo_tok"},
+        scopes=["read:user", "public_repo"],
+    )["handle"]
+    try:
+        github_adapter.set_api_base(base)
+
+        # 1. Regression fix: 'are you able to create a new repository?' must NOT list repos!
+        r_able = agent_service._try_fast_intent_route("are you able to create a new repository?", "jarvis")
+        assert r_able is not None
+        assert "Yes! I can create a new GitHub repository" in r_able[0]
+        assert "GitHub Repositories Scanned" not in r_able[0]
+
+        # 2. General repo-word question must fall through to LLM (not hijack to repo list)
+        assert agent_service._try_github_fast_route("how do i structure a repo?", "how do i structure a repo?", "jarvis") is None
+
+        # 3. Confirmation-gated repository creation
+        r_create = agent_service._try_fast_intent_route("create a new repository called rudra-demo", "jarvis")
+        assert r_create is not None and "Ready for Confirmation" in r_create[0] and "cap_apr_" in r_create[0]
+
+        r_conf = agent_service._try_fast_intent_route("confirm github", "jarvis")
+        assert r_conf is not None
+        assert "GitHub Repository Created" in r_conf[0]
+        assert "https://github.com/suvvadAshok/rudra-demo" in r_conf[0]
+
+        # 4. Conversation history list, thread reload, Markdown/JSON export & delete
+        chat_res = client.post(
+            "/api/v1/agent/chat",
+            headers=headers,
+            json={"message": "are you able to create a new repository?", "persona": "jarvis"},
+        )
+        assert chat_res.status_code == 200
+        conv_id = chat_res.json()["conversation_id"]
+
+        hist_list = client.get("/api/v1/agent/conversations", headers=headers)
+        assert hist_list.status_code == 200
+        ids = [c["id"] for c in hist_list.json()["conversations"]]
+        assert conv_id in ids
+
+        hist_detail = client.get(f"/api/v1/agent/conversations/{conv_id}", headers=headers)
+        assert hist_detail.status_code == 200
+        assert hist_detail.json()["message_count"] >= 2
+
+        md_exp = client.get(f"/api/v1/agent/conversations/{conv_id}/export?format=md", headers=headers)
+        assert md_exp.status_code == 200
+        assert "attachment;" in md_exp.headers.get("content-disposition", "")
+        assert "are you able to create a new repository?" in md_exp.text
+        assert "Yes! I can create a new GitHub repository" in md_exp.text
+
+        json_exp = client.get(f"/api/v1/agent/conversations/{conv_id}/export?format=json", headers=headers)
+        assert json_exp.status_code == 200
+        assert json_exp.json()["id"] == conv_id
+
+        del_res = client.delete(f"/api/v1/agent/conversations/{conv_id}", headers=headers)
+        assert del_res.status_code == 200 and del_res.json()["status"] == "deleted"
+        assert client.get(f"/api/v1/agent/conversations/{conv_id}", headers=headers).status_code == 404
+    finally:
+        credential_vault.revoke_handle(gh_handle)
+        github_adapter.set_api_base("https://api.github.com")
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_github_bare_confirm_exists_check_and_secret_filtered_folder_push(monkeypatch):
+    import shutil
+
+    from app.core.config import ROOT_DIR
+    from app.services.agent_service import agent_service
+
+    # Create temporary project folder inside approved ROOT_DIR (outside Windows AppData sensitive path)
+    sandbox_root = ROOT_DIR / ".pytest_cache" / f"gh_push_{uuid.uuid4().hex[:8]}"
+    proj_dir = sandbox_root / "makeacall-mcp"
+    (proj_dir / "src").mkdir(parents=True)
+    (proj_dir / "node_modules" / "pkg").mkdir(parents=True)
+    (proj_dir / "src" / "index.ts").write_text("export const ok = true;\n", encoding="utf-8")
+    (proj_dir / "package.json").write_text('{"name":"makeacall-mcp"}\n', encoding="utf-8")
+    (proj_dir / ".env.example").write_text("PORT=3000\n", encoding="utf-8")
+    (proj_dir / ".env").write_text("SECRET_API_KEY=DO_NOT_UPLOAD_EVER\n", encoding="utf-8")
+    (proj_dir / "node_modules" / "pkg" / "junk.js").write_text("module.exports = 1;\n", encoding="utf-8")
+    monkeypatch.setenv("RUDRA_APPROVED_ROOTS", str(sandbox_root))
+
+    uploaded_paths: list[str] = []
+    repo_created_flag = {"created": False}
+
+    class MockGitHubPushHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send(self, code: int, obj: Any) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_push_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            if self.path == "/user":
+                self._send(200, {"login": "suvvadAshok", "public_repos": 24, "html_url": "https://github.com/suvvadAshok"})
+            elif self.path == "/repos/suvvadAshok/makeacall-mcp":
+                if not repo_created_flag["created"]:
+                    self._send(404, {"message": "Not Found"})
+                else:
+                    self._send(200, {"full_name": "suvvadAshok/makeacall-mcp", "default_branch": "main", "html_url": "https://github.com/suvvadAshok/makeacall-mcp", "size": 5})
+            elif self.path == "/repos/suvvadAshok/makeacall-mcp/git/ref/heads/main":
+                self._send(200, {"object": {"sha": "parent_sha_111"}})
+            elif self.path == "/repos/suvvadAshok/makeacall-mcp/git/commits/parent_sha_111":
+                self._send(200, {"tree": {"sha": "base_tree_111"}})
+            else:
+                self._send(404, {"message": self.path})
+
+        def do_POST(self) -> None:
+            if self.headers.get("Authorization") != "Bearer gh_push_tok":
+                self._send(401, {"message": "Bad credentials"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path == "/user/repos":
+                repo_created_flag["created"] = True
+                self._send(201, {"id": 888, "name": body["name"], "full_name": f"suvvadAshok/{body['name']}", "default_branch": "main", "html_url": f"https://github.com/suvvadAshok/{body['name']}"})
+            elif self.path == "/repos/suvvadAshok/makeacall-mcp/git/blobs":
+                self._send(201, {"sha": f"blob_{len(uploaded_paths) + 1}"})
+            elif self.path == "/repos/suvvadAshok/makeacall-mcp/git/trees":
+                for entry in body.get("tree") or []:
+                    uploaded_paths.append(str(entry["path"]))
+                self._send(201, {"sha": "new_tree_222"})
+            elif self.path == "/repos/suvvadAshok/makeacall-mcp/git/commits":
+                self._send(201, {"sha": "new_commit_333"})
+            else:
+                self._send(404, {"message": self.path})
+
+        def do_PATCH(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            if self.path == "/repos/suvvadAshok/makeacall-mcp/git/refs/heads/main":
+                self._send(200, {"ref": "refs/heads/main", "object": {"sha": "new_commit_333"}})
+            else:
+                self._send(404, {"message": self.path})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), MockGitHubPushHandler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    gh_handle = credential_vault.store_secret(
+        provider="github",
+        account_id="default",
+        secret_payload={"access_token": "gh_push_tok"},
+        scopes=["read:user", "repo"],
+    )["handle"]
+    try:
+        github_adapter.set_api_base(base)
+
+        # 1. Exact existence check from user transcript reports honest NOT FOUND (never hallucinates!)
+        r_chk = agent_service._try_fast_intent_route("Sorry, first confirm me that makeacall-mcp reposiroty created or not?", "jarvis")
+        assert r_chk is not None and "does not exist on GitHub yet" in r_chk[0]
+
+        # 2. Exact short command ('push desktop/makeacall-mcp to makeacall-mcp') routes cleanly without 'github'/'repo' keyword!
+        desktop_root = sandbox_root / "Desktop"
+        desktop_proj = desktop_root / "makeacall-mcp"
+        shutil.copytree(proj_dir, desktop_proj)
+        monkeypatch.setenv("RUDRA_APPROVED_ROOTS", f"{sandbox_root};{desktop_root}")
+        r_short_push = agent_service._try_fast_intent_route("push desktop/makeacall-mcp to makeacall-mcp", "jarvis")
+        assert r_short_push is not None
+        assert "GitHub Code Push Ready for Confirmation" in r_short_push[0]
+        assert "to GitHub repo 'makeacall-mcp'" in r_short_push[0]
+
+        # 3. Exact phrasing from user transcript routes to local folder push (NOT create_repo!)
+        r_push = agent_service._try_fast_intent_route(
+            f"I want to add the code {proj_dir} to the new repository makeacall-mcp",
+            "jarvis",
+        )
+        assert r_push is not None
+        assert "GitHub Code Push Ready for Confirmation" in r_push[0]
+        assert ".env" in r_push[0]  # Shown under Auto-Skipped (Secrets/Deps)
+
+        # 4. Bare 'confirm' (exact user reply!) executes the pending GitHub push deterministically!
+        r_conf = agent_service._try_fast_intent_route("confirm", "jarvis")
+        assert r_conf is not None
+        assert "Code Pushed to GitHub" in r_conf[0]
+        assert "suvvadAshok/makeacall-mcp" in r_conf[0]
+        assert "src/index.ts" in uploaded_paths
+        assert "package.json" in uploaded_paths
+        assert ".env.example" in uploaded_paths
+        assert ".env" not in uploaded_paths
+        assert not any("node_modules" in p for p in uploaded_paths)
+    finally:
+        credential_vault.revoke_handle(gh_handle)
+        github_adapter.set_api_base("https://api.github.com")
+        srv.shutdown()
+        srv.server_close()
+        shutil.rmtree(sandbox_root, ignore_errors=True)

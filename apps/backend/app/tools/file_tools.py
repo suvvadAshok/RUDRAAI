@@ -1,6 +1,9 @@
 import base64
+import difflib
+import fnmatch
 import hashlib
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -151,12 +154,59 @@ def find_large_files(min_size_mb: float = 25.0, limit: int = 15, root_dir: str =
     }
 
 
+def _resolve_approved_path(raw_path: str, *, for_write: bool = False) -> str:
+    """Resolves shorthand local project paths like 'makeacall-mcp' or 'desktop/makeacall-mcp/vercel.json' within approved roots."""
+    cleaned = (raw_path or "").strip().strip('"').strip("'")
+    if not cleaned:
+        return ""
+    p = Path(cleaned).expanduser()
+    if p.is_absolute():
+        return str(p)
+
+    norm = cleaned.replace("\\", "/").strip("/")
+    lower_norm = norm.lower()
+    roots = get_approved_roots()
+
+    # 1. Explicit folder alias prefixes like "desktop/makeacall-mcp" or "documents/notes.txt"
+    for alias in ("desktop", "downloads", "documents", "pictures", "music", "videos"):
+        if lower_norm == alias:
+            return _resolve_user_folder(alias)
+        prefix = alias + "/"
+        if lower_norm.startswith(prefix):
+            sub = norm[len(prefix) :]
+            for rt in roots:
+                if rt.name.lower() == alias:
+                    cand = rt / sub
+                    if cand.exists() or (for_write and cand.parent.exists()):
+                        return str(cand)
+            return str(Path(_resolve_user_folder(alias)) / sub)
+
+    # 2. Relative project/file path searched across approved roots (exact existing match first)
+    for rt in roots:
+        cand = rt / norm
+        if cand.exists():
+            return str(cand)
+
+    # 3. For writes to a new file inside an existing project folder (e.g. "makeacall-mcp/vercel.json")
+    if for_write and "/" in norm:
+        top_folder = norm.split("/", 1)[0]
+        for rt in roots:
+            if (rt / top_folder).is_dir():
+                return str(rt / norm)
+
+    return cleaned
+
+
 @tool_registry.register(
     name="read_file_content",
-    description="Reads text content of a non-sensitive file within approved filesystem roots.",
+    description=(
+        "Reads text content of a non-sensitive file within approved filesystem roots "
+        "(supports shorthand like 'makeacall-mcp/package.json' and start_line/max_lines pagination for large files)."
+    ),
 )
-def read_file_content(file_path: str, max_lines: int = 150) -> dict:
-    ok, path, reason = validate_filesystem_path(file_path)
+def read_file_content(file_path: str, max_lines: int = 300, start_line: int = 1) -> dict:
+    resolved_input = _resolve_approved_path(file_path, for_write=False)
+    ok, path, reason = validate_filesystem_path(resolved_input)
     if not ok or path is None:
         return {"status": "blocked", "message": reason}
     if not path.exists():
@@ -166,20 +216,25 @@ def read_file_content(file_path: str, max_lines: int = 150) -> dict:
     if path.stat().st_size > MAX_READ_BYTES:
         return {"status": "error", "message": f"File exceeds max readable size ({MAX_READ_BYTES // 1024} KB)."}
 
-    safe_lines = max(1, min(int(max_lines), 500))
+    safe_start = max(1, int(start_line))
+    safe_lines = max(1, min(int(max_lines), 1000))
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
-            lines = []
-            for _ in range(safe_lines):
-                line = f.readline()
-                if not line:
-                    break
-                lines.append(line)
+            all_lines = f.readlines()
+        total_lines = len(all_lines)
+        slice_lines = all_lines[safe_start - 1 : safe_start - 1 + safe_lines]
+        end_line = safe_start - 1 + len(slice_lines)
+        has_more = end_line < total_lines
         return {
             "status": "success",
             "file_path": str(path),
-            "total_lines_read": len(lines),
-            "content": "".join(lines),
+            "start_line": safe_start,
+            "end_line": end_line,
+            "total_lines": total_lines,
+            "total_lines_read": len(slice_lines),
+            "has_more": has_more,
+            "next_start_line": (end_line + 1) if has_more else None,
+            "content": "".join(slice_lines),
         }
     except Exception as e:
         return {"status": "error", "message": f"Failed to read file: {e!s}"}
@@ -207,14 +262,235 @@ def open_folder(folder_name: str = "Desktop") -> dict:
 
 
 @tool_registry.register(
+    name="write_file_content",
+    description=(
+        "Safely writes or updates a non-sensitive text/source file inside approved folders "
+        "(Desktop, Documents, Downloads, workspace; supports shorthand like 'makeacall-mcp/vercel.json') "
+        "and returns a unified diff preview for user review."
+    ),
+)
+def write_file_content(file_path: str, content: str) -> dict:
+    resolved_input = _resolve_approved_path(file_path, for_write=True)
+    ok, path, reason = validate_filesystem_path(resolved_input)
+    if not ok or path is None:
+        return {"status": "blocked", "message": reason}
+    if path.name.lower().endswith(BLOCKED_UPLOAD_SUFFIXES):
+        return {"status": "blocked", "message": f"Writing executable/script file '{path.name}' is blocked by policy."}
+
+    encoded = (content or "").encode("utf-8")
+    if len(encoded) > MAX_READ_BYTES:
+        return {"status": "blocked", "message": f"Content exceeds max writable size ({MAX_READ_BYTES // 1024} KB)."}
+
+    existed = path.exists()
+    old_text = ""
+    if existed:
+        if not path.is_file():
+            return {"status": "error", "message": f"Path is a directory, not a file: {path}"}
+        try:
+            old_text = path.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            old_text = ""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+    diff_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            content.splitlines(),
+            fromfile=f"a/{path.name}",
+            tofile=f"b/{path.name}",
+            lineterm="",
+            n=2,
+        )
+    )
+    diff_preview = "\n".join(diff_lines[:45])
+    if len(diff_lines) > 45:
+        diff_preview += f"\n... ({len(diff_lines) - 45} more diff lines)"
+
+    return {
+        "status": "success",
+        "action": "updated" if existed else "created",
+        "file_path": str(path),
+        "bytes_written": len(encoded),
+        "lines_written": len(content.splitlines()),
+        "diff_preview": diff_preview,
+    }
+
+
+@tool_registry.register(
+    name="patch_file_content",
+    description=(
+        "Surgically replaces an exact text snippet inside an approved non-sensitive file "
+        "(supports shorthand like 'makeacall-mcp/index.js') and returns a unified diff preview."
+    ),
+)
+def patch_file_content(
+    file_path: str,
+    target: str,
+    replacement: str,
+    replace_all: bool = False,
+) -> dict:
+    resolved_input = _resolve_approved_path(file_path, for_write=True)
+    ok, path, reason = validate_filesystem_path(resolved_input)
+    if not ok or path is None:
+        return {"status": "blocked", "message": reason}
+    if path.name.lower().endswith(BLOCKED_UPLOAD_SUFFIXES):
+        return {"status": "blocked", "message": f"Editing executable/script file '{path.name}' is blocked by policy."}
+    if not path.exists() or not path.is_file():
+        return {"status": "error", "message": f"File not found: {file_path}"}
+    if not target:
+        return {"status": "error", "message": "Target snippet cannot be empty."}
+    if path.stat().st_size > MAX_READ_BYTES:
+        return {"status": "blocked", "message": f"File exceeds max editable size ({MAX_READ_BYTES // 1024} KB)."}
+
+    old_text = path.read_text(encoding="utf-8", errors="ignore")
+    occurrences = old_text.count(target)
+    if occurrences == 0:
+        return {
+            "status": "error",
+            "file_path": str(path),
+            "message": "Exact target text was not found in the file. Read the file first and copy the exact lines.",
+        }
+    if occurrences > 1 and not replace_all:
+        return {
+            "status": "error",
+            "file_path": str(path),
+            "occurrences": occurrences,
+            "message": f"Target text matched {occurrences} places. Include more surrounding context or pass replace_all=true.",
+        }
+
+    new_text = old_text.replace(target, replacement) if replace_all else old_text.replace(target, replacement, 1)
+    if len(new_text.encode("utf-8")) > MAX_READ_BYTES:
+        return {"status": "blocked", "message": f"Patched content exceeds max writable size ({MAX_READ_BYTES // 1024} KB)."}
+
+    path.write_text(new_text, encoding="utf-8")
+    diff_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{path.name}",
+            tofile=f"b/{path.name}",
+            lineterm="",
+            n=2,
+        )
+    )
+    diff_preview = "\n".join(diff_lines[:45])
+    if len(diff_lines) > 45:
+        diff_preview += f"\n... ({len(diff_lines) - 45} more diff lines)"
+
+    return {
+        "status": "success",
+        "action": "patched",
+        "file_path": str(path),
+        "replacements": occurrences if replace_all else 1,
+        "diff_preview": diff_preview,
+    }
+
+
+@tool_registry.register(
+    name="grep_in_files",
+    description=(
+        "Searches text or regex patterns across source files inside an approved folder "
+        "(supports shorthand like 'makeacall-mcp'), skipping node_modules, .git, .venv, and secret files."
+    ),
+)
+def grep_in_files(
+    pattern: str,
+    dir_path: str = "",
+    file_glob: str = "",
+    max_matches: int = 35,
+) -> dict:
+    clean_pat = (pattern or "").strip()
+    if not clean_pat:
+        return {"status": "error", "error": "Search pattern is required.", "matches": []}
+
+    raw_dir = (dir_path or "").strip()
+    if not raw_dir:
+        roots = get_approved_roots()
+        target_dir = str(roots[0]) if roots else str(Path.cwd())
+    else:
+        target_dir = _resolve_approved_path(raw_dir, for_write=False)
+
+    ok, root_path, reason = validate_filesystem_path(target_dir)
+    if not ok or root_path is None:
+        return {"status": "blocked", "error": reason, "matches": []}
+    if not root_path.exists() or not root_path.is_dir():
+        return {"status": "error", "error": f"Directory not found: {dir_path}", "matches": []}
+
+    try:
+        regex = re.compile(clean_pat, re.IGNORECASE)
+    except re.error:
+        regex = re.compile(re.escape(clean_pat), re.IGNORECASE)
+
+    cap = max(1, min(int(max_matches), 80))
+    skip_dirs = {
+        ".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache",
+        "dist", "build", ".next", ".turbo", "coverage", "appdata", ".ruff_cache",
+    }
+    binary_suffixes = {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz",
+        ".tar", ".exe", ".dll", ".pyd", ".pyc", ".db", ".sqlite", ".sqlite3", ".woff", ".woff2", ".mp3", ".mp4",
+    }
+
+    matches: list[dict] = []
+    files_scanned = 0
+    for cur_root, dirnames, filenames in os.walk(root_path):
+        dirnames[:] = [d for d in sorted(dirnames) if d.lower() not in skip_dirs]
+        for fn in sorted(filenames):
+            if file_glob and not fnmatch.fnmatch(fn.lower(), file_glob.lower()):
+                continue
+            fpath = Path(cur_root) / fn
+            if fpath.suffix.lower() in binary_suffixes or is_sensitive_path(fpath):
+                continue
+            try:
+                if fpath.stat().st_size > MAX_READ_BYTES:
+                    continue
+                files_scanned += 1
+                rel = fpath.relative_to(root_path).as_posix()
+                with open(fpath, encoding="utf-8", errors="ignore") as fh:
+                    for lineno, line in enumerate(fh, start=1):
+                        if regex.search(line):
+                            matches.append({
+                                "file": rel,
+                                "line": lineno,
+                                "text": line.strip()[:180],
+                            })
+                            if len(matches) >= cap:
+                                return {
+                                    "status": "success",
+                                    "dir_path": str(root_path),
+                                    "pattern": clean_pat,
+                                    "files_scanned": files_scanned,
+                                    "count": len(matches),
+                                    "truncated": True,
+                                    "matches": matches,
+                                }
+            except OSError:
+                continue
+
+    return {
+        "status": "success",
+        "dir_path": str(root_path),
+        "pattern": clean_pat,
+        "files_scanned": files_scanned,
+        "count": len(matches),
+        "truncated": False,
+        "matches": matches,
+    }
+
+
+@tool_registry.register(
     name="list_directory",
-    description="Lists non-sensitive files and folders inside an approved directory.",
+    description="Lists non-sensitive files and folders inside an approved directory (supports shorthand like 'makeacall-mcp' or 'desktop/makeacall-mcp').",
 )
 def list_directory(dir_path: str = "", limit: int = 50) -> dict:
     target = (dir_path or "").strip()
     if not target:
         roots = get_approved_roots()
         target = str(roots[0]) if roots else str(Path.cwd())
+    else:
+        target = _resolve_approved_path(target, for_write=False)
     ok, path, reason = validate_filesystem_path(target)
     if not ok or path is None:
         return {"status": "blocked", "error": reason, "count": 0, "entries": []}

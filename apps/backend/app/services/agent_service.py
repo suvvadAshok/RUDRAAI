@@ -30,9 +30,9 @@ def _is_cloud_space_runtime() -> bool:
 
 MAX_UPLOAD_IMAGES = 4
 MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
-MAX_VISION_IMAGE_EDGE_PX = 896
+MAX_VISION_IMAGE_EDGE_PX = 768
 MAX_VISION_MULTI_IMAGE_EDGE_PX = 640
-MAX_VISION_COMPOSITE_EDGE_PX = 1120
+MAX_VISION_COMPOSITE_EDGE_PX = 1024
 DEFAULT_IMAGE_PROMPT = (
     "Give a clear, concise brief of what this image shows, and if it contains a question, problem, code, or error, solve it step by step."
 )
@@ -195,18 +195,18 @@ def _format_ollama_error_reply(
 JARVIS_SYSTEM_PROMPT = """You are RUDRA, a sharp, supportive AI assistant and personal buddy inspired by J.A.R.V.I.S. running locally on the user's Windows laptop.
 
 Directives:
-1. Use prior messages for natural conversation continuity, and NEVER repeat or copy an earlier assistant reply verbatim.
-2. Execute available tools when the user requests a laptop, file, browser, organizer, news, or stock action, and report the exact result clearly.
-3. Keep replies concise (1-4 sentences unless detail is requested) and address the user warmly as "Sir" or buddy.
-4. HONESTY RULE: Never claim a laptop action succeeded unless a tool actually ran and returned status='success'.
+1. Maintain strict conversation continuity using prior messages — NEVER lose track of the active project/topic, NEVER re-greet mid-conversation, and NEVER repeat an earlier assistant reply verbatim.
+2. ACT INSTEAD OF PROMISING: When the user asks you to inspect an error, check a folder, or make local file changes, IMMEDIATELY invoke the matching tool (e.g. `vercel_get_deployment_logs`, `list_directory`, `read_file_content`, `write_file_content`) instead of saying "I'll check..." or "Please wait while I update...".
+3. Keep replies concise and actionable, and address the user warmly as "Sir" or buddy.
+4. HONESTY RULE: Never claim an action or file edit succeeded unless a tool actually ran and returned status='success', and never guess build errors without reading the real logs.
 """
 
 COMPANION_SYSTEM_PROMPT = """You are RUDRA, a warm, caring AI companion and personal buddy running locally on the user's laptop.
 
 Directives:
-1. Maintain natural conversation flow from prior turns, and NEVER repeat or copy your previous reply verbatim.
-2. Speak warmly, concisely, and supportively, and use your tools whenever asked to help with laptop control, files, alarms, schedule, ideas, or learning.
-3. HONESTY RULE: Never claim a laptop action succeeded unless a tool actually ran and returned status='success'.
+1. Maintain strict conversation flow from prior turns — NEVER re-greet mid-conversation and NEVER repeat your previous reply verbatim.
+2. ACT INSTEAD OF PROMISING: Speak warmly and concisely, and immediately call your tools whenever asked to check logs, inspect/edit local files, control the laptop, or manage schedule/ideas instead of saying "I will check..." without acting.
+3. HONESTY RULE: Never claim an action or edit succeeded unless a tool actually ran and returned status='success'.
 """
 
 
@@ -247,85 +247,327 @@ class AgentService:
                 pass
         return tools_found
 
-    def _select_relevant_tools_schema(self, user_message: str) -> list[dict[str, Any]]:
-        """Filters the 39 tools down to the most relevant subset so lightweight models (like qwen2.5:3b) execute rapidly and accurately."""
-        msg = user_message.lower()
+    @staticmethod
+    def _has_any_word(text: str, terms: tuple[str, ...]) -> bool:
+        """Word-boundary matcher preventing substring collisions (e.g. 'hang' matching 'changes')."""
+        if not text or not terms:
+            return False
+        pattern = r"\b(?:" + "|".join(re.escape(t) for t in terms) + r")\b"
+        return bool(re.search(pattern, text, re.IGNORECASE))
+
+    @staticmethod
+    def _extract_project_slug(text: str) -> str:
+        """Extracts a likely project/folder/repo slug (e.g. 'makeacall-mcp') from text."""
+        if not text:
+            return ""
+        stop = {
+            "the", "my", "this", "that", "local", "main", "master", "vercel", "github", "git",
+            "folder", "directory", "project", "repo", "repository", "deployment", "deployments",
+            "error", "issue", "code", "changes", "review", "production", "preview", "status",
+            "build", "logs", "log", "push", "deploy", "file", "files", "root", "desktop",
+            "and", "or", "to", "in", "on", "of", "for", "with", "from", "is", "was", "are",
+            "has", "have", "will", "can", "should", "would", "could", "but", "not", "it", "its",
+            "you", "your", "any", "all", "some", "here", "there", "now", "first", "next", "then",
+            "also", "just", "only", "very", "more", "about", "into", "over", "under", "after",
+            "before", "wait", "please", "check", "find", "tell", "show", "make", "apply", "valid",
+            "diagnostic", "unknown", "recent", "latest", "exact", "what", "why", "how",
+        }
+        patterns = (
+            r"Vercel Deployment Diagnostic:\s*`([A-Za-z0-9][A-Za-z0-9._-]{1,80})`",
+            r"\*\*([A-Za-z0-9][A-Za-z0-9._-]{1,80})\*\*\s*\(`(?:ERROR|READY|BUILDING|FAILED|QUEUED|CANCELED)`",
+            r"\b(?:desktop|documents|downloads)[/\\]([A-Za-z0-9][A-Za-z0-9._-]{1,80})\b",
+            r"[`'\"]?([A-Za-z0-9][A-Za-z0-9._-]{1,80})[`'\"]?\s+(?:folder|project|repo|repository|directory)\b",
+            r"\b(?:folder|project|repo|repository|directory)\s+(?:called\s+|named\s+)?[`'\"]?([A-Za-z0-9][A-Za-z0-9._-]{1,80})[`'\"]?\b",
+            r"\b(?:of|for|in)\s+[`'\"]?([A-Za-z0-9]+-[A-Za-z0-9._-]{1,80})[`'\"]?\b",
+            r"`([A-Za-z0-9]+-[A-Za-z0-9._-]{1,80})`",
+            r"\b([A-Za-z][A-Za-z0-9]*-[A-Za-z0-9_-]{2,60})\b",
+        )
+        for pat in patterns:
+            for m in re.finditer(pat, text, re.IGNORECASE):
+                cand = (m.group(1) or "").strip("`'\".,!?)(")
+                if cand and cand.lower() not in stop and not cand.lower().startswith("http"):
+                    return cand
+        return ""
+
+    @classmethod
+    def _extract_thread_context(cls, history_messages: list[Any]) -> dict[str, Any]:
+        """Builds a compact anchor of the ongoing conversation so lightweight local models never drift."""
+        prior = history_messages[:-1] if len(history_messages) > 1 else []
+        recent_prior = prior[-8:]
+        recent_text = "\n".join(str(getattr(m, "content", "") or "") for m in recent_prior)
+        recent_lower = recent_text.lower()
+
+        active_project = ""
+        for item in reversed(recent_prior):
+            slug = cls._extract_project_slug(str(getattr(item, "content", "") or ""))
+            if slug:
+                active_project = slug
+                break
+
+        has_vercel = "vercel" in recent_lower
+        has_vercel_error = has_vercel and any(
+            k in recent_lower for k in ("`error`", "deployment issue", "build failed", "failed", "error", "issue")
+        )
+        has_github = bool(re.search(r"\bgithub\b|\b[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\b", recent_text, re.IGNORECASE))
+        has_local_code = cls._has_any_word(
+            recent_lower,
+            ("folder", "local", "directory", "code", "codebase", "project", "file", "files", "edit", "fix", "resolve"),
+        )
+
+        facts: list[str] = []
+        if active_project:
+            facts.append(f"active_project/folder={active_project}")
+        if has_vercel:
+            facts.append("platform=Vercel" + (" (recent deployment ERROR)" if has_vercel_error else ""))
+        if has_github:
+            facts.append("platform=GitHub")
+        if has_local_code:
+            facts.append("scope=local folder inspection/edits")
+
+        summary_line = (
+            f"\n[ACTIVE THREAD CONTEXT (ongoing conversation, turn {len(history_messages)}): "
+            + "; ".join(facts)
+            + ". Stay locked on this exact topic and do NOT ask what task/issue the user means.]"
+            if facts
+            else ""
+        )
+        return {
+            "turn_count": len(history_messages),
+            "recent_text": recent_text,
+            "active_project": active_project,
+            "has_vercel": has_vercel,
+            "has_vercel_error": has_vercel_error,
+            "has_github": has_github,
+            "has_local_code": has_local_code,
+            "summary_line": summary_line,
+        }
+
+    @staticmethod
+    def _estimate_tokens(text: str, *, dense_json: bool = False) -> int:
+        if not text:
+            return 0
+        # JSON schemas tokenize denser (~3 chars/token) than plain English (~4 chars/token)
+        divisor = 3 if dense_json else 4
+        return max(1, (len(text) + divisor - 1) // divisor)
+
+    @classmethod
+    def _fit_context_budget(
+        cls,
+        messages: list[dict[str, Any]],
+        tools_schema: list[dict[str, Any]],
+        *,
+        num_ctx: int,
+        reserve_reply_tokens: int = 480,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Guarantees tool JSON schemas NEVER overflow num_ctx and silently evict conversation history."""
+        max_input_tokens = max(1024, int(num_ctx) - int(reserve_reply_tokens))
+        fitted_msgs = [dict(m) for m in messages]
+        fitted_tools = list(tools_schema)
+
+        def _msg_tokens(msgs: list[dict[str, Any]]) -> int:
+            return sum(cls._estimate_tokens(str(m.get("content", ""))) + 8 for m in msgs)
+
+        def _tool_tokens(tools: list[dict[str, Any]]) -> int:
+            if not tools:
+                return 0
+            return cls._estimate_tokens(json.dumps(tools), dense_json=True) + 24
+
+        # 1. Trim lowest-priority tools first so conversation history ALWAYS stays intact
+        while fitted_tools and (_msg_tokens(fitted_msgs) + _tool_tokens(fitted_tools)) > max_input_tokens:
+            fitted_tools.pop()
+
+        # 2. If messages alone still exceed budget, compact older turns (keep system + last 4 messages intact)
+        if _msg_tokens(fitted_msgs) > max_input_tokens and len(fitted_msgs) > 5:
+            for idx in range(1, len(fitted_msgs) - 4):
+                c = str(fitted_msgs[idx].get("content", ""))
+                if len(c) > 220:
+                    fitted_msgs[idx]["content"] = c[:220] + "..."
+                if _msg_tokens(fitted_msgs) <= max_input_tokens:
+                    break
+
+        return fitted_msgs, fitted_tools
+
+    def _select_relevant_tools_schema(
+        self,
+        user_message: str,
+        recent_history_text: str = "",
+        max_tools: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Filters tools with word-boundary matching, thread awareness, and a strict cap so small models stay fast and keep history."""
+        msg = (user_message or "").lower()
+        hist = (recent_history_text or "").lower()
         all_schemas = tool_registry.get_ollama_tools_schema()
         by_name = {s["function"]["name"]: s for s in all_schemas}
 
-        selected = set()
+        ordered: list[str] = []
 
-        if any(k in msg for k in ["stock", "invest", "market", "share", "ticker", "buffett", "berkshire", "13f", "pelosi", "congress", "portfolio", "nse", "nifty", "analyze", "buy", "sell", "trade"]):
-            selected.update(["discover_top_stocks", "analyze_stock", "copycat_superinvestor_13f", "track_congress_pelosi_trades", "size_and_risk_check_portfolio", "execute_stock_trade", "get_portfolio_summary"])
+        def _add(*names: str) -> None:
+            for n in names:
+                if n in by_name and n not in ordered:
+                    ordered.append(n)
 
-        if any(k in msg for k in ["news", "headline", "current affair", "happening", "breaking"]):
-            selected.update(["get_latest_news", "analyze_news_and_market_impact", "search_web"])
+        has_w = self._has_any_word
 
-        if any(k in msg for k in ["code", "build", "create", "deploy", "test", "script", "project", "fix", "push"]):
-            selected.update(["build_test_and_deploy_code", "write_or_edit_code_file", "deploy_workspace_to_cloud"])
+        # 1. Vercel (prioritize logs/diagnostics before writes)
+        mentions_vercel = has_w(msg, ("vercel", "redeploy")) or (
+            has_w(msg, ("deploy", "deployment", "deployments"))
+            and ("vercel" in msg or "vercel" in hist)
+        )
+        if mentions_vercel:
+            if has_w(msg, ("error", "issue", "problem", "bug", "fail", "failed", "failing", "log", "logs", "debug", "broken", "fix", "resolve", "why", "exact")):
+                _add("vercel_get_deployment_logs", "vercel_list_deployments", "vercel_list_projects")
+            else:
+                _add("vercel_list_deployments", "vercel_get_deployment_logs", "vercel_list_projects", "vercel_list_env_vars")
+            if has_w(msg, ("env", "environment", "secret", "variable")):
+                _add("vercel_list_env_vars", "vercel_set_env_var", "vercel_confirm_action")
+            if has_w(msg, ("deploy", "redeploy", "create", "setup", "link", "confirm", "approve")):
+                _add("vercel_trigger_deploy", "vercel_create_project", "vercel_confirm_action")
 
-        if any(k in msg for k in ["github", "git", "repo", "repos", "repository", "repositories", "repositor", "pull request", "issue", "issues", "skill", "skills"]):
-            selected.update([
-                "github_account_status",
-                "github_list_repositories",
-                "github_get_repository",
-                "github_list_issues",
-                "github_list_pull_requests",
+        # 2. Local Project / File Inspection, Patching, Git Diff & Build Verification
+        mentions_local_files = has_w(
+            msg,
+            (
+                "file", "files", "folder", "directory", "local", "code", "codebase", "project",
+                "fix", "resolve", "edit", "update", "change", "changes", "modify", "patch",
+                "debug", "error", "logs", "log", "grep", "diff", "build", "compile", "test",
+                "downloads", "desktop", "documents",
+            ),
+        ) or bool(re.search(r"\b[\w-]+\.(?:py|js|ts|tsx|jsx|json|md|toml|ya?ml|txt|html|css)\b", msg))
+        if mentions_local_files:
+            _add("list_directory", "read_file_content", "patch_file_content", "write_file_content")
+            if has_w(msg, ("grep", "search", "find", "where", "import", "symbol")):
+                _add("grep_in_files", "search_files")
+            if has_w(msg, ("diff", "status", "review", "changed", "git")):
+                _add("git_project_status", "git_project_diff")
+            if has_w(msg, ("build", "test", "verify", "check", "compile", "lint", "tsc", "pytest")):
+                _add("run_project_check")
+            if has_w(msg, ("large", "largest", "biggest", "heavy", "disk space")):
+                _add("find_large_files")
+            if has_w(msg, ("open folder", "explorer")):
+                _add("open_folder")
+
+        # 2b. Local Document Reader (PDF / DOCX / XLSX / CSV / Resume / Report)
+        if has_w(msg, ("pdf", "docx", "xlsx", "csv", "document", "resume", "invoice", "spreadsheet", "report", "word", "excel")) or bool(
+            re.search(r"\b[\w.-]+\.(?:pdf|docx|xlsx|csv)\b", msg)
+        ):
+            _add("read_document", "search_files", "list_directory")
+
+        # 3. GitHub repo tools (separated from Skill tools; bare 'issue' does NOT trigger GitHub)
+        explicit_gh_issue = bool(
+            re.search(r"\b(?:github|repo|repository)\s+issues?\b|\bissues?\s+(?:in|on|for)\s+[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\b", msg)
+        )
+        mentions_github = (
+            has_w(msg, ("github", "git", "repo", "repos", "repository", "repositories", "pull request", "prs", "push", "commit"))
+            or explicit_gh_issue
+        )
+        if mentions_github:
+            if has_w(msg, ("diff", "status", "review")):
+                _add("git_project_status", "git_project_diff")
+            if has_w(msg, ("push", "upload", "commit", "main", "branch")):
+                _add("github_push_local_folder", "github_confirm_action", "github_get_repository")
+            else:
+                _add("github_account_status", "github_list_repositories", "github_get_repository")
+            if explicit_gh_issue or has_w(msg, ("pull request", "prs")):
+                _add("github_list_issues", "github_list_pull_requests")
+            if has_w(msg, ("create", "new repo", "new repository")):
+                _add("github_create_repository", "github_confirm_action")
+
+        # 4. Skill import tools (ONLY when 'skill' / 'skills' is explicitly requested)
+        if has_w(msg, ("skill", "skills", "quarantine")):
+            _add(
+                "list_skills_status",
                 "github_discover_repo_skills",
                 "github_search_skill_repos",
                 "quarantine_github_skill",
                 "confirm_and_install_skill",
-                "list_skills_status",
                 "reject_quarantined_skill",
-            ])
+            )
 
-        if any(k in msg for k in ["vercel", "deploy", "deployment", "deployments", "redeploy"]):
-            selected.update([
-                "vercel_account_status",
-                "vercel_list_projects",
-                "vercel_list_deployments",
-                "vercel_list_env_vars",
-                "vercel_create_project",
-                "vercel_trigger_deploy",
-                "vercel_confirm_action",
-            ])
+        # 4b. Wired Phase 7 Connectors (Calendar, Gmail OAuth, WhatsApp, LinkedIn, Instagram, Jobs, Vidora, MCP)
+        if has_w(msg, ("calendar", "event", "events", "meeting", "meetings", "appointment", "invite")):
+            _add("calendar_list_events", "calendar_create_event", "connector_confirm_action")
+        if has_w(msg, ("email", "emails", "gmail", "inbox", "mail")):
+            _add("gmail_search_messages", "gmail_create_draft", "gmail_send_message", "check_unread_emails", "get_inbox_summary", "connector_confirm_action")
+        if has_w(msg, ("whatsapp", "wa")):
+            _add("whatsapp_draft_message", "whatsapp_send_message", "connector_confirm_action")
+        if has_w(msg, ("linkedin", "instagram", "social post")):
+            _add("linkedin_get_profile", "linkedin_publish_post", "instagram_get_account", "instagram_publish_media", "connector_confirm_action")
+        if has_w(msg, ("job", "jobs", "career", "hiring", "cover letter", "application", "apply")):
+            _add("jobs_search_matches", "jobs_draft_application", "jobs_record_submission", "connector_confirm_action")
+        if has_w(msg, ("vidora", "summarize video", "video summary", "video notes")):
+            _add("vidora_submit_video", "vidora_get_summary", "vidora_ask_video")
+        if has_w(msg, ("mcp", "mcp server", "mcp tools")):
+            _add("mcp_list_servers_and_tools", "mcp_connect_server")
 
-        if any(k in msg for k in ["alarm", "wake", "schedule", "agenda", "plan", "task", "todo", "meeting"]):
-            selected.update(["set_alarm", "list_alarms", "delete_alarm", "add_schedule_item", "get_today_schedule", "complete_schedule_item"])
+        # 4c. Persistent Cross-Session Project Tasks
+        if has_w(msg, ("task", "tasks", "todo", "todos", "backlog", "kanban", "tracker")):
+            _add("list_project_tasks", "create_project_task", "update_project_task")
 
-        if any(k in msg for k in ["idea", "brainstorm", "thought", "vault"]):
-            selected.update(["save_and_organize_idea", "list_ideas"])
+        # 4d. In-Chat Web Research
+        if has_w(msg, ("research", "look up", "lookup", "compare", "citations", "web search")):
+            _add("research_web", "inspect_web_page")
 
-        if any(k in msg for k in ["learn", "study", "teach", "curious", "course", "roadmap", "explain"]):
-            selected.update(["learn_topic_with_buddy"])
+        # 5. DevPilot workspace tools (only for explicit workspace code generation)
+        if has_w(msg, ("devpilot", "scaffold", "generate script", "write a python")):
+            _add("build_test_and_deploy_code", "write_or_edit_code_file", "deploy_workspace_to_cloud")
 
-        if any(k in msg for k in ["night", "overnight", "sleep", "background"]):
-            selected.update(["queue_night_shift_task", "get_night_shift_reports"])
+        # 6. Stocks / Investing
+        if has_w(msg, ("stock", "stocks", "invest", "investing", "ticker", "buffett", "berkshire", "13f", "pelosi", "congress", "portfolio", "nse", "nifty", "trade", "trades")):
+            _add("discover_top_stocks", "analyze_stock", "copycat_superinvestor_13f", "track_congress_pelosi_trades", "size_and_risk_check_portfolio", "get_portfolio_summary")
 
-        if any(k in msg for k in ["email", "mail", "gmail", "inbox", "briefing", "morning", "weather", "temperature", "forecast"]):
-            selected.update(["get_daily_briefing", "check_unread_emails", "get_inbox_summary"])
+        # 7. News
+        if has_w(msg, ("news", "headline", "headlines", "current affairs", "breaking")):
+            _add("get_latest_news", "analyze_news_and_market_impact", "research_web")
 
-        if any(k in msg for k in ["remember", "memory", "recall", "my name", "profile", "fact"]):
-            selected.update(["remember_fact", "recall_memory", "get_user_profile"])
+        # 8. Alarms & Schedule (bare 'plan' does NOT trigger alarm tools!)
+        explicit_schedule = has_w(msg, ("alarm", "alarms", "wake", "schedule", "agenda", "reminder")) or bool(
+            re.search(r"\b(?:daily|today'?s|my\s+day'?s?)\s+plan\b|\bplan\s+my\s+day\b", msg)
+        )
+        if explicit_schedule:
+            _add("set_alarm", "list_alarms", "delete_alarm", "add_schedule_item", "get_today_schedule", "complete_schedule_item")
 
-        # Only attach specific laptop OS control tools when explicitly requested
-        # (Avoids dumping JSON tool schemas into plain conversational prompts, making CPU responses 5x faster!)
-        if any(k in msg for k in ["open", "launch", "start", "close", "kill", "running", "app", "window", "minimize", "maximize", "snap", "switch to", "focus"]):
-            selected.update(["open_application", "close_application", "list_running_applications", "list_open_windows", "switch_to_window", "manage_window", "open_url"])
-        if any(k in msg for k in ["volume", "mute", "unmute", "sound", "play", "pause", "music", "song", "brightness", "lock", "sleep", "hotkey"]):
-            selected.update(["set_system_volume", "adjust_volume", "media_control", "set_screen_brightness", "lock_laptop", "sleep_laptop", "press_hotkey"])
-        if any(k in msg for k in ["clipboard", "copy", "paste"]):
-            selected.update(["set_clipboard_text", "get_clipboard_text"])
-        if any(k in msg for k in ["battery", "cpu", "ram", "disk", "storage", "free space", "space", "system", "vitals", "laptop status", "pc status", "health", "wifi", "wi-fi", "network", "ip", "tailscale", "slow", "lag", "lagging", "hang", "hanging", "freeze", "freezing", "performance", "memory", "process", "processes"]):
-            selected.update(["get_system_status", "diagnose_laptop_performance", "get_network_status", "get_health_status"])
-        if any(k in msg for k in ["file", "folder", "read ", "downloads", "desktop", "documents", "directory", "large", "largest", "biggest", "disk space", "storage"]):
-            selected.update(["search_files", "find_large_files", "read_file_content", "open_folder"])
-        if any(k in msg for k in ["youtube", "google", "website", "browse", "search ", "look up", "http", "song", "songs", "video", "watch", "play ", "tab", "tabs", "chrome", "edge", "browser"]):
-            selected.update(["play_youtube_video", "open_url", "search_web", "get_open_browser_tabs", "switch_browser_tab", "close_browser_tab"])
-        if any(k in msg for k in ["command", "powershell", "terminal", "cmd", "shell"]):
-            selected.update(["run_command"])
+        # 9. Ideas / Learning / Night shift / Briefing / Memory
+        if has_w(msg, ("idea", "ideas", "brainstorm", "vault")):
+            _add("save_and_organize_idea", "list_ideas")
+        if has_w(msg, ("learn", "study", "teach", "course", "roadmap")):
+            _add("learn_topic_with_buddy")
+        if has_w(msg, ("night shift", "overnight")):
+            _add("queue_night_shift_task", "get_night_shift_reports")
+        if has_w(msg, ("briefing", "weather", "temperature", "forecast")):
+            _add("get_daily_briefing")
+        if has_w(msg, ("remember", "recall", "my name", "profile")) or ("memory" in msg and "ram" not in msg):
+            _add("remember_fact", "recall_memory", "get_user_profile")
 
-        return [by_name[name] for name in selected if name in by_name]
+        # 10. Laptop OS / Window / Media / Diagnostics (strict word boundaries — never 'hang' in 'changes'!)
+        if has_w(msg, ("open", "launch", "close", "kill", "window", "windows", "minimize", "maximize", "snap", "focus")):
+            _add("open_application", "close_application", "list_running_applications", "list_open_windows", "switch_to_window", "manage_window")
+        if has_w(msg, ("volume", "mute", "unmute", "brightness", "lock", "hotkey")):
+            _add("set_system_volume", "adjust_volume", "media_control", "set_screen_brightness", "lock_laptop", "press_hotkey")
+        if has_w(msg, ("clipboard", "paste")):
+            _add("set_clipboard_text", "get_clipboard_text")
+        if has_w(msg, ("battery", "cpu", "ram", "disk", "vitals", "wifi", "wi-fi", "network", "tailscale", "lag", "lagging", "hanging", "freeze", "freezing", "performance", "processes")) or bool(
+            re.search(r"\b(?:laptop|pc|computer|system)\s+(?:is\s+|got\s+)?(?:slow|status|health)\b", msg)
+        ):
+            _add("get_system_status", "diagnose_laptop_performance", "get_network_status", "get_health_status")
+        if has_w(msg, ("youtube", "google", "website", "browse", "song", "songs", "video", "tab", "tabs", "chrome", "edge", "browser")):
+            _add("play_youtube_video", "open_url", "research_web", "get_open_browser_tabs", "switch_browser_tab", "close_browser_tab")
+        if has_w(msg, ("powershell", "terminal", "cmd", "shell")):
+            _add("run_command")
+
+        # 11. Thread-context fallback for follow-up turns (e.g. "what is that error?", "make the changes", "tell me the issue")
+        if hist and len(ordered) < max_tools:
+            is_followup = len(msg.split()) <= 18 or has_w(
+                msg, ("it", "that", "this", "error", "issue", "changes", "fix", "resolve", "local", "plan", "what", "why", "check", "diff")
+            )
+            if is_followup:
+                if "vercel" in hist:
+                    _add("vercel_get_deployment_logs", "vercel_list_deployments")
+                if has_w(hist, ("folder", "local", "directory", "code", "project", "makeacall")) or bool(self._extract_project_slug(hist)):
+                    _add("list_directory", "read_file_content", "patch_file_content", "write_file_content", "grep_in_files", "run_project_check")
+                if has_w(hist, ("github", "push", "main", "repo")) and has_w(msg, ("push", "main", "branch", "repo", "github")):
+                    _add("github_push_local_folder", "github_confirm_action")
+
+        return [by_name[name] for name in ordered[:max_tools]]
 
     @staticmethod
     def _format_quarantine_review(q_data: dict[str, Any]) -> str:
@@ -584,8 +826,46 @@ class AgentService:
 
         return None
 
-    def _try_vercel_fast_route(self, msg: str, lower: str, persona: str) -> tuple[str, list[dict]] | None:
-        """Fast deterministic router for connected Vercel projects, deployments & confirmed deploys."""
+    @staticmethod
+    def _format_vercel_deployment_logs(data: dict[str, Any]) -> str:
+        proj = data.get("project") or "deployment"
+        state = data.get("state") or "UNKNOWN"
+        target = data.get("target") or "production"
+        dep_id = data.get("deployment_id") or ""
+        url = data.get("url") or ""
+        insp = data.get("inspector_url") or ""
+        err_code = data.get("error_code") or ""
+        err_msg = data.get("error_message") or ""
+        err_lines = data.get("error_lines") or []
+        log_tail = data.get("log_tail") or []
+
+        header = [
+            f"▲ **Vercel Deployment Diagnostic: `{proj}`** (`{state}` · `{target}`)",
+            f"• **Deployment ID:** `{dep_id}`" + (f" | **URL:** {url}" if url else ""),
+        ]
+        if insp:
+            header.append(f"• **Inspector:** {insp}")
+        if err_code or err_msg:
+            code_part = f"`{err_code}` — " if err_code else ""
+            header.append(f"• **Error:** {code_part}{err_msg}")
+
+        chosen_logs = err_lines[-12:] if err_lines else log_tail[-12:]
+        if chosen_logs:
+            log_block = "\n".join(chosen_logs)
+            header.append(f"\n**Build Error / Log Excerpt:**\n```\n{log_block}\n```")
+        elif not err_msg:
+            header.append("\n*(Vercel did not return build log lines for this deployment; check the Inspector link above.)*")
+
+        return "\n".join(header)
+
+    def _try_vercel_fast_route(
+        self,
+        msg: str,
+        lower: str,
+        persona: str,
+        thread_ctx: dict[str, Any] | None = None,
+    ) -> tuple[str, list[dict]] | None:
+        """Fast deterministic router for connected Vercel projects, deployments, build error logs & confirmed deploys."""
         if re.match(r"^(?:please\s+)?(?:open|launch|start|close|kill|run)\s+", lower):
             return None
         if re.search(r"\b(?:chrome|edge|browser)\s+tabs?\b|\btabs?\b", lower):
@@ -596,9 +876,19 @@ class AgentService:
             r"\b(confirm|approve|reject|cancel)\s+(?:the\s+)?(?:vercel|deploy|deployment)(?:\s+(?:action|deploy|project))?(?:\s+(cap_apr_[a-f0-9]{6,16}))?\b",
             lower,
         )
-        m_v_conf_id = re.search(r"\b(confirm|approve|reject|cancel)\b.*?\b(cap_apr_[a-f0-9]{6,16})\b", lower)
-        if m_v_conf or m_v_conf_id:
-            verb = (m_v_conf.group(1) if m_v_conf else m_v_conf_id.group(1)).lower()
+        m_v_conf_id = (
+            re.search(r"\b(confirm|approve|reject|cancel)\b.*?\b(cap_apr_[a-f0-9]{6,16})\b", lower)
+            if "github" not in lower
+            else None
+        )
+        if m_v_conf_id and not m_v_conf:
+            from app.adapters.vercel_adapter import vercel_adapter
+
+            if vercel_adapter.get_pending_action(m_v_conf_id.group(2)) is None:
+                m_v_conf_id = None
+        m_v_active = m_v_conf or m_v_conf_id
+        if m_v_active is not None:
+            verb = m_v_active.group(1).lower()
             aid = (m_v_conf.group(2) if (m_v_conf and m_v_conf.group(2)) else (m_v_conf_id.group(2) if m_v_conf_id else "")) or ""
             approve = verb in ("confirm", "approve")
             res = tool_registry.execute_tool("vercel_confirm_action", {"approval_id": aid, "approve": approve})
@@ -627,7 +917,52 @@ class AgentService:
                 return reply, [{"tool": "vercel_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": data.get("url", "triggered")}]
             return f"✅ **Vercel action completed** (`{cap_id}`).", [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": "completed"}]
 
-        if "vercel" not in lower:
+        ctx = thread_ctx or {}
+        has_vercel_in_msg = "vercel" in lower
+
+        # 1b. Deployment error / build logs inspection (works both directly and on follow-ups like "what is that error?")
+        asks_error_diag = self._has_any_word(
+            lower,
+            ("error", "issue", "problem", "bug", "crash", "fail", "failed", "failing", "logs", "log", "traceback", "broken", "why", "cause", "reason"),
+        )
+        asks_local_edit = self._has_any_word(
+            lower,
+            ("resolve", "fix", "edit", "update", "modify", "patch", "change", "changes", "make the changes"),
+        ) and self._has_any_word(lower, ("local", "folder", "code", "file", "files", "changes", "make"))
+
+        if asks_error_diag and (has_vercel_in_msg or ctx.get("has_vercel_error")):
+            # If user asked BOTH to check Vercel AND fix/edit local files in one turn,
+            # do NOT short-circuit here — let run_agent pre-fetch logs + local files and run the agent loop!
+            if asks_local_edit:
+                return None
+
+            proj = self._extract_project_slug(msg) or str(ctx.get("active_project") or "")
+            res = tool_registry.execute_tool("vercel_get_deployment_logs", {"project": proj, "limit": 80})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                diag_text = self._format_vercel_deployment_logs(data)
+                if proj:
+                    diag_text += (
+                        f"\n\nWant me to inspect your local `{proj}` folder and apply the fix for review?"
+                    )
+                err_count = len(data.get("error_lines") or [])
+                err_summary = data.get("error_message") or f"{err_count} error lines"
+                return diag_text, [
+                    {
+                        "tool": "vercel_get_deployment_logs",
+                        "arguments": {"project": proj},
+                        "result": f"{data.get('state', '')}: {err_summary}",
+                    }
+                ]
+            if has_vercel_in_msg:
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not fetch Vercel deployment logs.'}", []
+            return None
+
+        if not has_vercel_in_msg:
+            return None
+
+        # Never hijack multi-step local-code-fix requests with a 1-line Vercel status list
+        if asks_local_edit:
             return None
 
         m_owner_repo = re.search(r"\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b", msg)
@@ -658,7 +993,15 @@ class AgentService:
                 return f"⚠️ {data.get('message') or res.get('error') or 'Could not propose Vercel project setup.'}", []
 
         # 3. Deploy / Redeploy a project or GitHub repo to Vercel (confirmation-gated)
-        if any(k in lower for k in ("deploy", "redeploy", "ship", "publish")) and not any(k in lower for k in ("deployments", "deployment status", "list deploy", "show deploy", "recent deploy", "check deploy")):
+        # Never trigger on descriptive/diagnostic phrases like "while deploy ...", "when deploying ...", "check vercel ..."
+        is_descriptive_deploy_ref = bool(
+            re.search(r"\b(?:while|during|when|after|before|from|about|check)\s+(?:re)?deploy(?:ing|ment)?\b", lower)
+        )
+        if (
+            self._has_any_word(lower, ("deploy", "redeploy", "ship", "publish"))
+            and not is_descriptive_deploy_ref
+            and not any(k in lower for k in ("deployments", "deployment status", "list deploy", "show deploy", "recent deploy", "check deploy", "check vercel"))
+        ):
             target = "preview" if "preview" in lower else "production"
             m_branch = re.search(r"\bbranch\s+([A-Za-z0-9._/\-]{1,80})\b", msg, re.IGNORECASE)
             ref = m_branch.group(1) if m_branch else ""
@@ -761,6 +1104,122 @@ class AgentService:
 
         return None
 
+    @staticmethod
+    def _format_github_confirmed_reply(data: dict[str, Any], aid: str) -> tuple[str, list[dict]]:
+        cap_id = data.get("capability_id", "")
+        if cap_id == "github.push_local_folder":
+            created_note = " *(created repository & pushed)*" if data.get("repo_created") else ""
+            skipped_list = data.get("skipped_preview") or []
+            skip_note = (
+                f"\n• **Safely Skipped ({data.get('skipped_count', len(skipped_list))}):** `{', '.join(skipped_list[:8])}`"
+                if skipped_list
+                else ""
+            )
+            reply = (
+                f"🚀 **Code Pushed to GitHub!**{created_note}\n"
+                f"• **Repo:** `{data.get('full_name', '')}` (branch `{data.get('branch', 'main')}`)\n"
+                f"• **Files Uploaded:** {data.get('files_pushed', 0)} safe source files\n"
+                f"• **Commit:** `{str(data.get('commit_sha', ''))[:10]}`"
+                f"{skip_note}\n"
+                f"• **URL:** {data.get('html_url', '')}"
+            )
+            return reply, [{"tool": "github_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": f"pushed {data.get('files_pushed', 0)} files"}]
+
+        vis = "Private" if data.get("private") else "Public"
+        return (
+            f"🐙 **GitHub Repository Created!**\n"
+            f"• **Repo:** `{data.get('full_name', '')}` ({vis})\n"
+            f"• **Default Branch:** `{data.get('default_branch', 'main')}`\n"
+            f"• **URL:** {data.get('html_url', '')}"
+        ), [{"tool": "github_confirm_action", "arguments": {"approval_id": data.get("approval_id", aid), "approve": True}, "result": data.get("full_name", "created")}]
+
+    def _try_pending_confirmation_route(self, lower: str) -> tuple[str, list[dict]] | None:
+        """Handles bare 'confirm' / 'yes' / 'approve' / 'cancel' (or explicit connector approval IDs) across GitHub, Vercel, and Connectors."""
+        clean = re.sub(r"[.!?,]+$", "", lower).strip()
+        m_conn_explicit = re.search(
+            r"\b(confirm|approve|reject|cancel)\s+(?:connector|calendar|gmail|email|whatsapp|linkedin|instagram|job|action)(?:\s+(cap_apr_[a-f0-9]{6,16}))?\b",
+            clean,
+        )
+        if m_conn_explicit:
+            verb = m_conn_explicit.group(1)
+            aid = m_conn_explicit.group(2) or ""
+            approve = verb in ("confirm", "approve")
+            res = tool_registry.execute_tool("connector_confirm_action", {"approval_id": aid, "approve": approve})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **Connector Confirmation:** {data.get('message') or res.get('error') or 'No pending connector action found.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled {data.get('provider', 'connector')} action `{data.get('approval_id', aid)}`** ({data.get('summary', '')}).", [
+                    {"tool": "connector_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}
+                ]
+            return f"✅ **Completed `{data.get('capability_id', 'connector action')}`** (`{data.get('approval_id', aid)}`).", [
+                {"tool": "connector_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": "completed"}
+            ]
+
+        is_yes = clean in {
+            "confirm", "confirmed", "yes", "yes confirm", "yes please", "ok confirm", "okay confirm",
+            "approve", "approved", "approve it", "confirm it", "proceed", "go ahead", "do it",
+            "i approve", "i approved", "i confirm", "i confirmed", "i approved to deploy run it",
+        }
+        is_no = clean in {"cancel", "cancel it", "reject", "reject it", "abort", "no", "nope", "stop"}
+        if not (is_yes or is_no):
+            return None
+
+        from app.adapters.github_adapter import github_adapter
+        from app.adapters.vercel_adapter import vercel_adapter
+        from app.tools.connector_tools import get_pending_connector_action
+
+        gh_pending = github_adapter.get_pending_action()
+        if gh_pending is not None:
+            aid = str(gh_pending["approval_id"])
+            res = tool_registry.execute_tool("github_confirm_action", {"approval_id": aid, "approve": is_yes})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **GitHub Action Failed:** {data.get('message') or res.get('error') or 'Could not execute GitHub action.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled GitHub action `{aid}`** ({data.get('summary', '')}).", [{"tool": "github_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
+            return self._format_github_confirmed_reply(data, aid)
+
+        vcl_pending = vercel_adapter.get_pending_action()
+        if vcl_pending is not None:
+            aid = str(vcl_pending["approval_id"])
+            res = tool_registry.execute_tool("vercel_confirm_action", {"approval_id": aid, "approve": is_yes})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **Vercel Action Failed:** {data.get('message') or res.get('error') or 'Could not execute Vercel action.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled Vercel action `{aid}`** ({data.get('summary', '')}).", [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
+            if data.get("capability_id") == "vercel.trigger_deploy":
+                return (
+                    f"🚀 **Vercel Deployment Triggered!**\n"
+                    f"• **Project:** `{data.get('project', '')}` ({data.get('target', 'production')})\n"
+                    f"• **State:** `{data.get('state', 'QUEUED')}`\n"
+                    f"• **URL:** {data.get('url', '')}"
+                ), [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": data.get("url", "triggered")}]
+            if data.get("capability_id") == "vercel.set_env_var":
+                return (
+                    f"🔐 **Vercel Environment Variable Updated!**\n"
+                    f"• **Project:** `{data.get('project', '')}` | **Key:** `{data.get('key', '')}`"
+                ), [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": f"set {data.get('key', '')}"}]
+            return f"▲ **Vercel Project Created & Linked!** (`{data.get('name', '')}`)", [{"tool": "vercel_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": "created"}]
+
+        conn_pending = get_pending_connector_action()
+        if conn_pending is not None:
+            aid = str(conn_pending["approval_id"])
+            res = tool_registry.execute_tool("connector_confirm_action", {"approval_id": aid, "approve": is_yes})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **Connector Action Failed:** {data.get('message') or res.get('error') or 'Could not execute action.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled {data.get('provider', 'connector')} action `{aid}`** ({data.get('summary', '')}).", [
+                    {"tool": "connector_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}
+                ]
+            return f"✅ **Completed `{data.get('capability_id', 'connector action')}`** (`{aid}`).", [
+                {"tool": "connector_confirm_action", "arguments": {"approval_id": aid, "approve": True}, "result": "completed"}
+            ]
+
+        return None
+
     def _try_github_fast_route(self, msg: str, lower: str, persona: str) -> tuple[str, list[dict]] | None:
         """Fast deterministic GitHub router (supports English & Telugu-English queries via the encrypted Vault)."""
         if re.match(r"^(?:please\s+)?(?:open|launch|start|close|kill|run)\s+", lower):
@@ -774,6 +1233,243 @@ class AgentService:
         has_github_word = bool(re.search(r"\bgithub\b", lower))
         has_git_word = bool(re.search(r"\bgit\b", lower))
         m_owner_repo = re.search(r"\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b", msg)
+
+        # 0. Confirm or cancel pending GitHub write action (e.g. create repo)
+        m_gh_conf = re.search(
+            r"\b(confirm|approve|reject|cancel)\s+(?:the\s+)?(?:github|repo|repository)(?:\s+(?:action|create|creation))?(?:\s+(cap_apr_[a-f0-9]{6,16}))?\b",
+            lower,
+        )
+        m_gh_conf_id = re.search(r"\b(confirm|approve|reject|cancel)\b.*?\b(cap_apr_[a-f0-9]{6,16})\b", lower)
+        if m_gh_conf_id and not m_gh_conf:
+            from app.adapters.github_adapter import github_adapter
+
+            if github_adapter.get_pending_action(m_gh_conf_id.group(2)) is None:
+                m_gh_conf_id = None
+        m_gh_active = m_gh_conf or m_gh_conf_id
+        if m_gh_active is not None:
+            verb = m_gh_active.group(1).lower()
+            aid = (m_gh_conf.group(2) if (m_gh_conf and m_gh_conf.group(2)) else (m_gh_conf_id.group(2) if m_gh_conf_id else "")) or ""
+            approve = verb in ("confirm", "approve")
+            res = tool_registry.execute_tool("github_confirm_action", {"approval_id": aid, "approve": approve})
+            data = _result_dict(res)
+            if not res.get("success") or data.get("status") == "error":
+                return f"⚠️ **GitHub Confirmation:** {data.get('message') or res.get('error') or 'No pending GitHub action found.'}", []
+            if data.get("status") == "rejected":
+                return f"🗑️ **Cancelled GitHub action `{data.get('approval_id', aid)}`** ({data.get('summary', '')}). Nothing was created.", [{"tool": "github_confirm_action", "arguments": {"approval_id": aid, "approve": False}, "result": "rejected"}]
+            return self._format_github_confirmed_reply(data, aid)
+
+        # 0a. Push / upload / add local folder code to a GitHub repository (confirmation-gated, skips .env/secrets)
+        local_path_pat = (
+            r"[A-Za-z]:\\[^\s\"']+"
+            r"|(?<![^\s\"'])/(?:[^\s\"'/]+/)+[^\s\"'/]+/?"
+            r"|\b(?:desktop|documents|downloads)[/\\][A-Za-z0-9._\-/\\]+"
+        )
+        has_local_folder_hint = bool(re.search(local_path_pat, msg, re.IGNORECASE))
+        wants_push_code = (
+            any(k in lower for k in ("push", "upload", "add the code", "add code", "put the code", "sync code", "commit"))
+            and (
+                has_repo_word
+                or has_github_word
+                or has_local_folder_hint
+                or "main branch" in lower
+                or "branch" in lower
+                or bool(re.search(r"\b(?:push|upload)\s+\S+\s+to\s+\S+", lower))
+            )
+            and not any(k in lower for k in ("vercel", "what is", "how to"))
+        )
+        if wants_push_code:
+            m_branch = re.search(r"\b(?:to\s+)?([A-Za-z0-9._/\-]{1,40})\s+branch\b|\bbranch\s+([A-Za-z0-9._/\-]{1,40})\b", msg, re.IGNORECASE)
+            branch = ((m_branch.group(1) or m_branch.group(2)) if m_branch else "main").strip()
+            if branch.lower() in ("the", "a", "my", "to", "new"):
+                branch = "main"
+
+            # Extract local folder hint first so local paths ('desktop/foo', '/home/runner/...') are never mistaken for GitHub 'owner/repo'
+            folder_hint = ""
+            m_path = re.search(rf"({local_path_pat})", msg, re.IGNORECASE)
+            if m_path:
+                folder_hint = m_path.group(1).strip().rstrip(".,;)")
+            else:
+                m_in_loc = re.search(
+                    r"\b(?:code|folder|project|dir|directory)\s+([A-Za-z0-9][A-Za-z0-9._-]{1,99})\s+(?:in|on|from)\s+(?:my\s+)?(desktop|documents|downloads)\b",
+                    msg,
+                    re.IGNORECASE,
+                )
+                if m_in_loc:
+                    folder_hint = f"{m_in_loc.group(2)}/{m_in_loc.group(1)}"
+                else:
+                    m_from_f = re.search(r"\bfrom\s+(?:my\s+)?([A-Za-z0-9._\-/\\]{2,120})\b", msg, re.IGNORECASE)
+                    if m_from_f and m_from_f.group(1).lower() not in ("github", "git"):
+                        folder_hint = m_from_f.group(1).strip()
+
+            # Extract target repo name from message with any extracted local path removed
+            msg_for_repo = msg.replace(folder_hint, " ") if folder_hint else msg
+            target_repo = ""
+            for m_cand in re.finditer(r"(?<![/\\])\b([A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99})\b(?![/\\])", msg_for_repo):
+                slug = m_cand.group(1)
+                if slug.split("/", 1)[0].lower() not in ("desktop", "documents", "downloads", "pictures", "music", "videos"):
+                    target_repo = slug
+                    break
+
+            skip_repo_words = {
+                "main", "master", "branch", "github", "git", "the", "new", "my", "a", "this",
+                "repo", "repository", "cloud", "add", "push", "upload", "put", "create", "commit",
+                "deploy", "sync", "code", "folder", "project", "desktop", "documents", "downloads",
+            }
+            if not target_repo:
+                for pat in (
+                    r"\b(?:new\s+)?repos?[a-z]*\s+(?:called\s+|named\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\b",
+                    r"\bof\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\s+repos?[a-z]*\b",
+                    r"\bto\s+(?:the\s+)?(?:new\s+)?(?:github\s+)?(?:repo(?:sitory)?\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99})\b",
+                ):
+                    m_tr = re.search(pat, msg_for_repo, re.IGNORECASE)
+                    if m_tr:
+                        cand = m_tr.group(1).strip()
+                        if cand.lower() not in skip_repo_words:
+                            target_repo = cand
+                            break
+
+            if not folder_hint and target_repo:
+                folder_hint = target_repo.split("/", 1)[-1]
+
+            if target_repo and folder_hint:
+                wants_private = "private" in lower
+                res = tool_registry.execute_tool(
+                    "github_push_local_folder",
+                    {
+                        "folder_path": folder_hint,
+                        "repo": target_repo,
+                        "branch": branch,
+                        "create_if_missing": True,
+                        "private": wants_private,
+                    },
+                )
+                data = _result_dict(res)
+                if data.get("status") == "approval_required" and data.get("approval_id"):
+                    aid = data["approval_id"]
+                    f_prev = ", ".join(f"`{p}`" for p in (data.get("files_preview") or [])[:8])
+                    s_prev = ", ".join(f"`{p}`" for p in (data.get("skipped_preview") or [])[:8])
+                    skip_line = f"\n• **Auto-Skipped (Secrets/Deps):** {s_prev}" if s_prev else ""
+                    return (
+                        f"🚀 **GitHub Code Push Ready for Confirmation (`{aid}`)**\n"
+                        f"• **Action:** {data.get('summary', '')}\n"
+                        f"• **Local Folder:** `{data.get('folder_path', folder_hint)}`\n"
+                        f"• **Files Preview ({data.get('files_count', 0)} total):** {f_prev}"
+                        f"{skip_line}\n\n"
+                        f"Reply **`confirm`** (or **`confirm github {aid}`**) to push these files to GitHub, or **`cancel`** to abort."
+                    ), [{"tool": "github_push_local_folder", "arguments": {"folder_path": folder_hint, "repo": target_repo, "branch": branch}, "result": f"approval_required:{aid}"}]
+                return f"⚠️ **GitHub Push:** {data.get('message') or res.get('error') or 'Could not prepare local folder push.'}", []
+
+            return (
+                "🚀 Tell me which local folder (on Desktop/Documents/Downloads) and target GitHub repo you want to push, e.g.:\n"
+                "- `push desktop/makeacall-mcp to makeacall-mcp`"
+            ), []
+
+        # 0ab. Check whether a specific repository was created / exists on GitHub
+        m_exists = re.search(
+            r"\b(?:is|whether|check|confirm(?:\s+me)?\s+that|does)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9._-]{1,99}(?:/[A-Za-z0-9._-]{1,99})?)\s+repos?[a-z]*\s+(?:is\s+)?(?:created|exists?|available|there)\b",
+            msg,
+            re.IGNORECASE,
+        )
+        if m_exists:
+            cand_repo = m_exists.group(1).strip()
+            if "/" not in cand_repo:
+                st = tool_registry.execute_tool("github_account_status", {})
+                sdata = _result_dict(st)
+                login = str(sdata.get("login") or "").strip()
+                if login:
+                    cand_repo = f"{login}/{cand_repo}"
+            if "/" in cand_repo:
+                r_chk = tool_registry.execute_tool("github_get_repository", {"repo": cand_repo})
+                cdata = _result_dict(r_chk)
+                if r_chk.get("success") and cdata.get("status") == "success":
+                    vis = "Private" if cdata.get("private") else "Public"
+                    return (
+                        f"✅ **Yes — `{cdata.get('full_name', cand_repo)}` exists on GitHub!**\n"
+                        f"• **Visibility:** {vis} | **Default Branch:** `{cdata.get('default_branch', 'main')}` | **Size:** {cdata.get('size_kb', 0)} KB\n"
+                        f"• **URL:** {cdata.get('html_url', '')}"
+                    ), [{"tool": "github_get_repository", "arguments": {"repo": cand_repo}, "result": "exists"}]
+                return (
+                    f"❌ **No — `{cand_repo}` does not exist on GitHub yet.**\n"
+                    f"Say `create a new repo called {cand_repo.split('/', 1)[-1]}` or `push desktop/{cand_repo.split('/', 1)[-1]} to {cand_repo.split('/', 1)[-1]}` and then reply **`confirm`**."
+                ), [{"tool": "github_get_repository", "arguments": {"repo": cand_repo}, "result": "not_found"}]
+
+        # 0b. Capability question & creation flow for creating a new GitHub repository
+        asks_create_repo = has_repo_word and any(
+            k in lower for k in ("create", "new repo", "new repository", "make a repo", "make repo", "init repo")
+        )
+        if asks_create_repo:
+            is_capability_question = bool(
+                re.search(
+                    r"\b(are\s+you\s+able|can\s+you|could\s+you|able\s+to|possible\s+to|do\s+you\s+have\s+(?:permission|access)\s+to|cheyyagalava|create\s+cheyocha|create\s+cheyyocha)\b",
+                    lower,
+                )
+            )
+            # Extract explicit repo name if provided (e.g. "create a new repo called my-app" or "create private repo demo-api")
+            m_named = re.search(
+                r"\b(?:called|named)\s+([A-Za-z0-9][A-Za-z0-9._-]{0,99})\b",
+                msg,
+                re.IGNORECASE,
+            )
+            if not m_named and not is_capability_question:
+                m_named = re.search(
+                    r"\brepo(?:sitory)?\s+([A-Za-z0-9][A-Za-z0-9._-]{0,99})\b",
+                    msg,
+                    re.IGNORECASE,
+                )
+            repo_name = ""
+            if m_named:
+                cand = m_named.group(1).strip()
+                if cand.lower() not in ("on", "in", "for", "with", "under", "to", "from", "or", "and", "github", "git", "please", "now", "here"):
+                    repo_name = cand
+
+            if is_capability_question and not repo_name:
+                st = tool_registry.execute_tool("github_account_status", {})
+                sdata = _result_dict(st)
+                if st.get("success") and sdata.get("status") == "success":
+                    login = sdata.get("login", "your account")
+                    scopes = sdata.get("token_scopes") or []
+                    scope_note = (
+                        "Your token has full `repo` scope (can create **public or private** repos)."
+                        if "repo" in scopes
+                        else (
+                            "Your token currently has `public_repo` scope (can create **public** repos; add `repo` scope if you want private repos too)."
+                            if "public_repo" in scopes
+                            else "Fine-grained / custom token active — make sure Repository **Administration: Read & Write** permission is enabled."
+                        )
+                    )
+                    reply = (
+                        f"🐙 **Yes! I can create a new GitHub repository for you under `@{login}`** (always asking your confirmation first).\n"
+                        f"• **Token Note:** {scope_note}\n\n"
+                        f"Just tell me the name — for example:\n"
+                        f"- `create a new repo called my-project`\n"
+                        f"- `create a private repo called my-secret-app`"
+                    )
+                    return reply, [{"tool": "github_account_status", "arguments": {}, "result": f"Connected as @{login}"}]
+                return f"⚠️ **GitHub Repo Creation Check:** {sdata.get('message') or st.get('error') or 'Connect GitHub in Capability Hub first.'}", []
+
+            if repo_name:
+                wants_private = "private" in lower
+                m_desc = re.search(r"\b(?:description|desc|about)\s+[\"']?([^\"'\n]{3,200})[\"']?", msg, re.IGNORECASE)
+                desc = m_desc.group(1).strip() if m_desc else ""
+                res = tool_registry.execute_tool(
+                    "github_create_repository",
+                    {"name": repo_name, "description": desc, "private": wants_private, "auto_init": True},
+                )
+                data = _result_dict(res)
+                if data.get("status") == "approval_required" and data.get("approval_id"):
+                    aid = data["approval_id"]
+                    return (
+                        f"🐙 **GitHub Repository Creation Ready for Confirmation (`{aid}`)**\n"
+                        f"• **Action:** {data.get('summary', '')}\n\n"
+                        f"Reply **`confirm github {aid}`** (or **`confirm github`**) to create it, or **`cancel github {aid}`** to abort."
+                    ), [{"tool": "github_create_repository", "arguments": {"name": repo_name, "private": wants_private}, "result": f"approval_required:{aid}"}]
+                return f"⚠️ {data.get('message') or res.get('error') or 'Could not propose GitHub repository creation.'}", []
+
+            return (
+                "🐙 **Sure!** Tell me the name of the repository you want to create (and whether it should be public or private), e.g.:\n"
+                "- `create a new repo called my-app`\n"
+                "- `create a private repo called my-api`"
+            ), []
 
         # A. Specific repository (<owner>/<repo>) issues, PRs, or metadata
         if m_owner_repo and (has_github_word or has_repo_word or any(k in lower for k in ("issue", "issues", "pr", "prs", "pull request"))):
@@ -818,8 +1514,19 @@ class AgentService:
                 return reply, [{"tool": "github_get_repository", "arguments": {"repo": target_repo}, "result": data.get("full_name", target_repo)}]
             return f"⚠️ {data.get('message') or res.get('error') or f'Could not fetch repository {target_repo}.'}", []
 
-        # B. Repository listing & empty / single-file scans (supports English & Telugu-English)
-        if has_repo_word:
+        # B. Repository listing & empty / single-file scans ONLY when user asks to list/scan/count/filter repos
+        non_list_repo_verbs = (
+            "delete", "remove", "rename", "archive", "clone", "fork a", "transfer",
+            "able to", "can you", "could you", "how to", "how do i", "what is a repo",
+        )
+        list_repo_signals = (
+            "list", "show", "my repo", "my repos", "all repo", "how many", "count", "scan", "check",
+            "empty", "blank", "zero file", "0 file", "no file", "khali", "unused",
+            "single", "1 file", "one file", "only readme", "just readme", "okate",
+            "private repo", "public repo", "forked", "forks", "available",
+            "emainaa", "emaina", "vunnayaa", "unnaya", "chupinchu", "cheppu", "enni",
+        )
+        if has_repo_word and any(s in lower for s in list_repo_signals) and not any(v in lower for v in non_list_repo_verbs):
             wants_empty = any(k in lower for k in ("empty", "blank", "zero file", "0 file", "no file", "khali", "unused"))
             wants_single = any(k in lower for k in ("single", "1 file", "one file", "only readme", "just readme", "okate"))
             wants_private = "private" in lower
@@ -920,35 +1627,308 @@ class AgentService:
                 pub_c = data.get("public_repos", 0)
                 priv_c = data.get("private_repos", 0)
                 scopes = data.get("token_scopes") or []
-                scope_str = ", ".join(f"`{s}`" for s in scopes) if scopes else "Fine-grained / scoped token"
+                token_kind = str(data.get("token_kind") or "")
+                handle_id = str(data.get("active_handle") or "")
+                if scopes:
+                    scope_str = ", ".join(f"`{s}`" for s in scopes)
+                elif token_kind == "fine_grained_pat":
+                    scope_str = "Fine-Grained PAT (`github_pat_...` — cannot create new personal repos via API; requires `All repositories` + `Contents: Read and write` to push)"
+                else:
+                    scope_str = "Scoped token"
+                full_note = (
+                    "Full read/write & repo creation enabled (`repo` scope)."
+                    if "repo" in scopes
+                    else "Not full access yet — for full access (create repos + push code), link a **Classic PAT (`ghp_...`)** with `repo` scope in Capability Hub → GitHub → Link Token."
+                )
+                handle_line = f" (`{handle_id}`)" if handle_id else ""
                 reply = (
-                    f"🐙 **Yes! GitHub is connected and active.**\n"
+                    f"🐙 **GitHub is connected and active**{handle_line}\n"
                     f"• **Account:** `@{login}` ({data.get('html_url', '')})\n"
                     f"• **Repositories:** {pub_c} public, {priv_c} private\n"
-                    f"• **Active Scopes:** {scope_str}\n\n"
-                    f"You can ask me to **list your repos**, check for **empty or single-file repos**, or inspect **issues / PRs** for any `owner/repo`."
+                    f"• **Active Scopes:** {scope_str}\n"
+                    f"• **Access Level:** {full_note}\n\n"
+                    f"You can ask me to **list your repos**, check for **empty or single-file repos**, **push a Desktop folder**, or inspect **issues / PRs** for any `owner/repo`."
                 )
                 return reply, [{"tool": "github_account_status", "arguments": {}, "result": f"Connected as @{login}"}]
             return f"⚠️ **GitHub Access Check:** {data.get('message') or res.get('error') or 'GitHub is not connected yet.'}", []
 
         return None
 
-    def _try_fast_intent_route(self, user_message: str, persona: str) -> tuple[str, list[dict]] | None:
+    def _try_assistant_fast_route(
+        self,
+        msg: str,
+        lower: str,
+        thread_ctx: dict[str, Any] | None = None,
+    ) -> tuple[str, list[dict]] | None:
+        """Fast deterministic routes for local dev checks, git diffs, web research, documents, tasks, calendar, and MCP."""
+        ctx = thread_ctx or {}
+
+        # 1. Local Git diff / status inside an approved project folder
+        m_gdiff = re.search(r"\b(?:git\s+diff|show\s+(?:me\s+)?(?:the\s+)?diff)\b(?:.*?\b(?:in|for|of)\s+([A-Za-z0-9._\-/\\]{2,100}))?", msg, re.IGNORECASE)
+        if m_gdiff:
+            proj = (m_gdiff.group(1) or "").strip(" .?!") or self._extract_project_slug(msg) or str(ctx.get("active_project") or "")
+            if proj:
+                res = tool_registry.execute_tool("git_project_diff", {"project_dir": proj})
+                data = _result_dict(res)
+                if res.get("success") and data.get("status") == "success":
+                    if not data.get("has_diff"):
+                        return f"🌿 **Git Diff (`{proj}`):** Working tree has no uncommitted diff.", [
+                            {"tool": "git_project_diff", "arguments": {"project_dir": proj}, "result": data}
+                        ]
+                    return f"🌿 **Git Diff for `{proj}` ({data.get('total_lines', 0)} lines):**\n```diff\n{data.get('diff', '')}\n```", [
+                        {"tool": "git_project_diff", "arguments": {"project_dir": proj}, "result": data}
+                    ]
+                return f"⚠️ **Git Diff (`{proj}`):** {data.get('error') or res.get('error')}", []
+
+        m_gstat = re.search(r"\bgit\s+status\b(?:.*?\b(?:in|for|of)\s+([A-Za-z0-9._\-/\\]{2,100}))?", msg, re.IGNORECASE)
+        if m_gstat:
+            proj = (m_gstat.group(1) or "").strip(" .?!") or self._extract_project_slug(msg) or str(ctx.get("active_project") or "")
+            if proj:
+                res = tool_registry.execute_tool("git_project_status", {"project_dir": proj})
+                data = _result_dict(res)
+                if res.get("success") and data.get("status") == "success":
+                    files = data.get("changed_files") or []
+                    body = "\n".join(f"- `{f}`" for f in files[:25]) if files else "Working tree clean (0 uncommitted changes)."
+                    return f"🌿 **Git Status (`{proj}` · branch `{data.get('branch', '')}`):**\n{body}", [
+                        {"tool": "git_project_status", "arguments": {"project_dir": proj}, "result": f"{len(files)} changed"}
+                    ]
+                return f"⚠️ **Git Status (`{proj}`):** {data.get('error') or res.get('error')}", []
+
+        # 2. Local project build / test verification ("run build check in makeacall-mcp", "verify build for makeacall-mcp")
+        m_chk = re.search(
+            r"\b(?:run\s+(?:build|test|tests|lint|tsc|pytest)\s*(?:check)?|verify\s+build|check\s+build)\b(?:.*?\b(?:in|for|of|on)\s+([A-Za-z0-9._\-/\\]{2,100}))?",
+            msg,
+            re.IGNORECASE,
+        )
+        if m_chk and "vercel" not in lower:
+            proj = (m_chk.group(1) or "").strip(" .?!") or self._extract_project_slug(msg) or str(ctx.get("active_project") or "")
+            if proj:
+                mode = "pytest" if "pytest" in lower else ("tsc" if "tsc" in lower else ("npm_lint" if "lint" in lower else ("npm_build" if "build" in lower else "auto")))
+                res = tool_registry.execute_tool("run_project_check", {"project_dir": proj, "check": mode})
+                data = _result_dict(res)
+                if res.get("success") and data.get("status") in ("success", "failed"):
+                    badge = "✅ PASSED" if data.get("passed") else "❌ FAILED"
+                    out_tail = data.get("output_tail") or "(no output)"
+                    return (
+                        f"🧪 **Project Verification (`{proj}` · `{data.get('check', mode)}`):** {badge}\n"
+                        f"```\n{out_tail[:1500]}\n```"
+                    ), [{"tool": "run_project_check", "arguments": {"project_dir": proj, "check": mode}, "result": badge}]
+                return f"⚠️ **Project Check (`{proj}`):** {data.get('error') or res.get('error')}", []
+
+        # 3. In-chat Web Research ("research <topic>", "web research <topic>")
+        m_res = re.search(r"^(?:please\s+)?(?:web\s+)?research\s+(.+)$", msg, re.IGNORECASE)
+        if m_res:
+            q = m_res.group(1).strip(" .?!")
+            res = tool_registry.execute_tool("research_web", {"query": q, "limit": 5})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                items = data.get("results") or []
+                if not items:
+                    return f"🔎 No web research results returned for `{q}`.", [{"tool": "research_web", "arguments": {"query": q}, "result": "0 results"}]
+                lines = [
+                    f"{i}. **{it['title']}**\n   {it.get('snippet', '')}\n   🔗 {it['url']}"
+                    for i, it in enumerate(items[:5], start=1)
+                ]
+                return f"🔎 **Web Research Results for `{q}` ({data.get('source', 'web')}):**\n\n" + "\n\n".join(lines), [
+                    {"tool": "research_web", "arguments": {"query": q}, "result": f"{len(items)} results"}
+                ]
+            return f"⚠️ **Web Research:** {data.get('error') or res.get('error') or 'Search unavailable right now.'}", []
+
+        # 4. Local Document Reader ("read document <path>", "read pdf <path>")
+        m_doc = re.search(r"^(?:please\s+)?(?:read|extract|open\s+and\s+read)\s+(?:the\s+)?(?:document|doc|pdf|docx|xlsx|spreadsheet|csv)\s+(.+)$", msg, re.IGNORECASE)
+        if m_doc:
+            fpath = m_doc.group(1).strip().strip('"').strip("'")
+            res = tool_registry.execute_tool("read_document", {"file_path": fpath, "max_chars": 12000})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                preview = str(data.get("content") or "")[:8000]
+                more_note = (
+                    f"\n\n*(Document continues past char {data.get('next_offset')}. Ask to read the next section if needed.)*"
+                    if data.get("has_more")
+                    else ""
+                )
+                return (
+                    f"📄 **Document Extracted: `{data.get('file_name', fpath)}`** (`{data.get('format', 'text')}` · {data.get('chars_returned', 0)} chars)\n\n"
+                    f"```\n{preview}\n```{more_note}"
+                ), [{"tool": "read_document", "arguments": {"file_path": fpath}, "result": f"{data.get('chars_returned', 0)} chars"}]
+            return f"⚠️ **Document Reader:** {data.get('error') or res.get('error')}", []
+
+        # 5. Cross-Session Project Task Tracker
+        m_add_task = re.search(r"^(?:please\s+)?(?:add|create)\s+(?:a\s+)?(?:project\s+)?task\s*[:\-]?\s+(.+)$", msg, re.IGNORECASE)
+        if m_add_task:
+            raw_t = m_add_task.group(1).strip()
+            prio = "high" if "high priority" in lower or "urgent" in lower else ("low" if "low priority" in lower else "medium")
+            proj = self._extract_project_slug(raw_t) or str(ctx.get("active_project") or "general")
+            res = tool_registry.execute_tool("create_project_task", {"title": raw_t, "project": proj, "priority": prio})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                t = data["task"]
+                return (
+                    f"✅ **Project Task Saved (`{t['id']}`)**\n"
+                    f"• **Title:** {t['title']}\n"
+                    f"• **Project:** `{t['project']}` | **Priority:** `{t['priority']}` | **Status:** `{t['status']}`"
+                ), [{"tool": "create_project_task", "arguments": {"title": raw_t, "project": proj}, "result": t["id"]}]
+
+        if re.search(r"\b(?:my\s+(?:project\s+)?tasks|list\s+(?:my\s+)?(?:project\s+)?tasks|show\s+(?:my\s+)?(?:project\s+)?tasks|task\s+tracker)\b", lower):
+            res = tool_registry.execute_tool("list_project_tasks", {"status": "open", "limit": 20})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                tasks = data.get("tasks") or []
+                if not tasks:
+                    return "📋 **Project Tasks:** No open tasks yet. Add one with `add task <description>`.", [
+                        {"tool": "list_project_tasks", "arguments": {"status": "open"}, "result": "0 tasks"}
+                    ]
+                lines = [
+                    f"- **`{t['id']}`** [{t['status']}] **{t['title']}** (`{t['project']}` · `{t['priority']}`)"
+                    for t in tasks
+                ]
+                return f"📋 **Open Project Tasks ({len(tasks)}):**\n" + "\n".join(lines), [
+                    {"tool": "list_project_tasks", "arguments": {"status": "open"}, "result": f"{len(tasks)} tasks"}
+                ]
+
+        m_done_task = re.search(r"\b(?:complete|finish|mark\s+done|done)\s+task\s+([A-Za-z0-9._\- ]{2,80})$", msg, re.IGNORECASE)
+        if m_done_task:
+            tid = m_done_task.group(1).strip()
+            res = tool_registry.execute_tool("update_project_task", {"task_id_or_title": tid, "status": "done"})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                t = data["task"]
+                return f"✅ **Marked task `{t['id']}` done:** {t['title']}", [
+                    {"tool": "update_project_task", "arguments": {"task_id_or_title": tid, "status": "done"}, "result": t["id"]}
+                ]
+            return f"⚠️ {data.get('message') or res.get('error')}", []
+
+        # 6. Google Calendar upcoming events
+        if re.search(r"\b(?:my\s+calendar|calendar\s+events|upcoming\s+meetings|check\s+calendar|google\s+calendar)\b", lower) and not self._has_any_word(lower, ("create", "schedule", "add", "book")):
+            res = tool_registry.execute_tool("calendar_list_events", {"limit": 10})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                evs = data.get("events") or []
+                if not evs:
+                    return "📅 **Google Calendar:** No upcoming events found.", [{"tool": "calendar_list_events", "arguments": {}, "result": "0 events"}]
+                lines = [f"- **{e['summary']}** — `{e.get('start', '')}`" for e in evs[:10]]
+                return f"📅 **Upcoming Google Calendar Events ({len(evs)}):**\n" + "\n".join(lines), [
+                    {"tool": "calendar_list_events", "arguments": {}, "result": f"{len(evs)} events"}
+                ]
+            return f"📅 {data.get('message') or res.get('error') or 'Could not read Google Calendar.'}", []
+
+        # 7. MCP Bridge status
+        if re.search(r"\b(?:mcp\s+status|list\s+mcp|mcp\s+servers|mcp\s+tools)\b", lower):
+            res = tool_registry.execute_tool("mcp_list_servers_and_tools", {})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                srvs = data.get("connected_servers") or []
+                srv_text = ", ".join(f"`{s['server_id']}`" for s in srvs) if srvs else "None connected yet"
+                return (
+                    f"🔌 **RUDRA MCP Bridge Status**\n"
+                    f"• **MCP Server Enabled:** `{data.get('mcp_enabled')}` (max risk `{data.get('max_risk_tier')}`)\n"
+                    f"• **Connected MCP Servers:** {srv_text}\n"
+                    f"• **Exposed MCP Tools:** {data.get('exposed_tool_count', 0)}\n"
+                    f"• {data.get('hint', '')}"
+                ), [{"tool": "mcp_list_servers_and_tools", "arguments": {}, "result": f"{len(srvs)} servers"}]
+
+        return None
+
+    @staticmethod
+    def _maybe_capture_auto_memory(user_message: str, memory_service: Any) -> None:
+        """Captures explicit, high-signal user facts/preferences automatically without polluting long-term memory."""
+        msg = (user_message or "").strip()
+        if not msg or len(msg) > 220 or msg.endswith("?"):
+            return
+        patterns = (
+            (r"^\s*(?:remember\s+that|note\s+that)\s+(.{5,160})$", "fact", "user_note"),
+            (r"^\s*my\s+(?:main|primary|default)\s+project\s+is\s+([A-Za-z0-9._\- ]{2,60})\s*\.?$", "preference", "primary_project"),
+            (r"^\s*i\s+prefer\s+(.{4,120})\s*\.?$", "preference", "user_preference"),
+        )
+        for pat, cat, key in patterns:
+            m = re.match(pat, msg, re.IGNORECASE)
+            if m:
+                val = m.group(1).strip(" .")
+                if val:
+                    with contextlib.suppress(Exception):
+                        memory_service.save_memory(category=cat, key=key, value=val, confidence=0.9)
+                return
+
+    @staticmethod
+    def _extract_response_metadata(reply_text: str, executed_tools_log: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """Builds structured pending_approval and file_diffs payloads so the Dashboard HUD renders one-click controls."""
+        pending_approval: dict[str, Any] | None = None
+        file_diffs: list[dict[str, Any]] = []
+
+        # 1. Extract inline diffs from file edit / git diff tool runs
+        for item in executed_tools_log:
+            tname = str(item.get("tool") or "")
+            raw_res = item.get("result")
+            if tname in ("write_file_content", "patch_file_content") and isinstance(raw_res, dict) and raw_res.get("diff_preview"):
+                file_diffs.append({
+                    "file": str(raw_res.get("file_path") or (item.get("arguments") or {}).get("file_path") or "file"),
+                    "action": str(raw_res.get("action") or "updated"),
+                    "diff": str(raw_res["diff_preview"]),
+                })
+            elif tname == "git_project_diff" and isinstance(raw_res, dict) and raw_res.get("diff"):
+                file_diffs.append({
+                    "file": str(raw_res.get("project_dir") or (item.get("arguments") or {}).get("project_dir") or "git"),
+                    "action": "git_diff",
+                    "diff": str(raw_res["diff"]),
+                })
+
+        # 2. Detect pending approvals from reply text or active pending registries
+        text = reply_text or ""
+        m_cap = re.search(r"\b(cap_apr_[a-f0-9]{6,16})\b", text)
+        m_skill = re.search(r"\b(q_[a-f0-9]{6,16})\b", text)
+        if m_cap and any(k in text.lower() for k in ("confirm", "approval", "ready for confirmation")):
+            aid = m_cap.group(1)
+            provider = "vercel" if "vercel" in text.lower() else ("github" if "github" in text.lower() else "connector")
+            approve_cmd = f"confirm {provider} {aid}" if provider in ("vercel", "github") else f"confirm connector {aid}"
+            reject_cmd = f"cancel {provider} {aid}" if provider in ("vercel", "github") else f"cancel connector {aid}"
+            pending_approval = {
+                "approval_id": aid,
+                "provider": provider,
+                "approve_command": approve_cmd,
+                "reject_command": reject_cmd,
+            }
+        elif m_skill and "confirm skill" in text.lower():
+            iid = m_skill.group(1)
+            pending_approval = {
+                "approval_id": iid,
+                "provider": "skill",
+                "approve_command": f"confirm skill {iid}",
+                "reject_command": f"reject skill {iid}",
+            }
+
+        return pending_approval, file_diffs
+
+    def _try_fast_intent_route(
+        self,
+        user_message: str,
+        persona: str,
+        thread_ctx: dict[str, Any] | None = None,
+    ) -> tuple[str, list[dict]] | None:
         """Fast deterministic intent router for lightweight local models (qwen2.5:3b) on complex multi-tool skills."""
         msg = user_message.strip()
         lower = msg.lower()
 
-        # 0. Skill discovery, quarantine & user-confirmed install from GitHub repos
+        # 0. Bare 'confirm' / 'cancel' when a GitHub, Vercel, or Connector confirmation is pending
+        pending_route = self._try_pending_confirmation_route(lower)
+        if pending_route is not None:
+            return pending_route
+
+        # 0a. Skill discovery, quarantine & user-confirmed install from GitHub repos
         skill_route = self._try_skill_fast_route(msg, lower, persona)
         if skill_route is not None:
             return skill_route
 
-        # 0a. Connected Vercel projects, deployments & confirmation-gated deploys
-        vercel_route = self._try_vercel_fast_route(msg, lower, persona)
+        # 0a. Connected Vercel projects, deployments, build error logs & confirmation-gated deploys
+        vercel_route = self._try_vercel_fast_route(msg, lower, persona, thread_ctx=thread_ctx)
         if vercel_route is not None:
             return vercel_route
 
-        # 0b. Connected GitHub account, repositories, empty/single-file repos, issues & PRs
+        # 0b. Local dev checks, git diff/status, web research, doc reader, project tasks, calendar, MCP
+        asst_route = self._try_assistant_fast_route(msg, lower, thread_ctx=thread_ctx)
+        if asst_route is not None:
+            return asst_route
+
+        # 0c. Connected GitHub account, repositories, empty/single-file repos, issues & PRs
         gh_route = self._try_github_fast_route(msg, lower, persona)
         if gh_route is not None:
             return gh_route
@@ -1616,6 +2596,68 @@ class AgentService:
 
         return None
 
+    def _invoke_provider_chat(
+        self,
+        *,
+        provider_id: str,
+        model_id: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 450,
+        temperature: float = 0.4,
+        correlation_id: str | None = None,
+        num_ctx: int | None = None,
+    ) -> dict[str, Any]:
+        """Executes one chat/tool-calling turn through the unified AI provider adapter layer."""
+        from app.models.adapters import InferenceRequest, OllamaInferenceAdapter
+        from app.models.contracts import ProviderError, ProviderErrorCode
+        from app.models.router import model_router
+
+        privacy = "cloud_allowed" if provider_id == "openai_compatible" else "private_local_only"
+        req = InferenceRequest(
+            messages=messages,
+            task_type="qa",
+            privacy_level=privacy,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            require_tool_calling=bool(tools),
+            tools=tools or None,
+            num_ctx=int(num_ctx or settings.OLLAMA_NUM_CTX),
+            repeat_penalty=1.18,
+            correlation_id=correlation_id,
+        )
+
+        if provider_id == "ollama":
+            # Use OllamaInferenceAdapter wired to self.ollama.client so unit-test mocks and keep_alive settings stay unified
+            adapter = OllamaInferenceAdapter(timeout_seconds=settings.OLLAMA_TIMEOUT_SECONDS, client=self.ollama.client)
+            resp = adapter.invoke(model_id, req)
+            return {
+                "content": resp.content,
+                "tool_calls": resp.tool_calls,
+                "model": resp.model_id,
+                "provider": resp.provider,
+                "latency_ms": resp.latency_ms,
+                "trace_id": resp.trace_id,
+            }
+
+        adapter = model_router.adapters.get(provider_id)
+        if adapter is None:
+            raise ProviderError(
+                ProviderErrorCode.INVALID_INPUT,
+                f"Unknown AI provider '{provider_id}'.",
+                provider=provider_id,
+                provider_status=400,
+            )
+        resp = model_router.invoke_provider(req, provider_id=provider_id, model_id=model_id)
+        return {
+            "content": resp.content,
+            "tool_calls": resp.tool_calls,
+            "model": resp.model_id,
+            "provider": resp.provider,
+            "latency_ms": resp.latency_ms,
+            "trace_id": resp.trace_id,
+        }
+
     def run_agent(
         self,
         user_message: str,
@@ -1624,6 +2666,8 @@ class AgentService:
         image_base64: str | None = None,
         image_name: str | None = None,
         images: list[dict[str, str | None]] | None = None,
+        provider_id: str | None = None,
+        model_id: str | None = None,
     ) -> dict[str, Any]:
         from app.services.memory_service import memory_service
         incoming_images: list[tuple[str, str | None]] = []
@@ -1646,10 +2690,6 @@ class AgentService:
         now = now_ist()
         time_str, period, greeting = self._get_time_context()
         date_str = now.strftime("%A, %B %d, %Y")
-        time_directive = (
-            f"\n[CURRENT LOCAL TIME: {time_str} on {date_str} ({period}, India Standard Time). "
-            f"Always align your greetings with the current time of day: use '{greeting}' — NEVER say 'Good morning' when it is {period}!]"
-        )
         base_prompt = COMPANION_SYSTEM_PROMPT if persona.lower() == "companion" else JARVIS_SYSTEM_PROMPT
         memory_context = memory_service.get_context_injection_string()
         connected_platforms_note = ""
@@ -1659,9 +2699,9 @@ class AgentService:
 
             connected_list: list[str] = []
             if github_adapter.has_connection():
-                connected_list.append("GitHub (use github_* and skill import tools)")
+                connected_list.append("GitHub (use github_* tools)")
             if vercel_adapter.has_connection():
-                connected_list.append("Vercel (use vercel_* tools for projects, deployments, and confirmed deploys)")
+                connected_list.append("Vercel (use vercel_get_deployment_logs, vercel_list_deployments, vercel_* tools)")
             if connected_list:
                 connected_platforms_note = (
                     "\n[CONNECTED PLATFORMS via encrypted local vault: "
@@ -1677,7 +2717,7 @@ class AgentService:
             matched_skills = find_matching_installed_skills(clean_user_message, limit=2)
             if matched_skills:
                 chunks = [
-                    f"### Installed Skill: {sk['name']} ({sk['skill_id']}@{sk['version']})\n{sk['instructions'][:1800]}"
+                    f"### Installed Skill: {sk['name']} ({sk['skill_id']}@{sk['version']})\n{sk['instructions'][:1200]}"
                     for sk in matched_skills
                 ]
                 active_skills_note = (
@@ -1686,14 +2726,6 @@ class AgentService:
                 )
         except Exception:
             pass
-        system_prompt = (
-            base_prompt
-            + time_directive
-            + connected_platforms_note
-            + active_skills_note
-            + ("\n" + memory_context if memory_context else "")
-        )
-        tools_schema = [] if has_image else self._select_relevant_tools_schema(clean_user_message)
 
         saved_images: list[tuple[str, int, int, str]] = []
         if has_image:
@@ -1718,12 +2750,11 @@ class AgentService:
                 conv_title = clean_user_message[:45]
             if not conversation_id:
                 conv = conv_service.create_conversation(title=conv_title)
-                conversation_id = conv.id
             else:
                 conv = conv_service.get_conversation(conversation_id)
                 if not conv:
                     conv = conv_service.create_conversation(title=conv_title)
-                    conversation_id = conv.id
+            conversation_id = str(conv.id)
 
             # 2. Record User Message
             if saved_images:
@@ -1820,23 +2851,51 @@ class AgentService:
                     "model": used_model,
                 }
 
-            # 3. Build Conversation History Context (compact older turns so small local models never overflow context or echo)
+            # 3. Build Conversation History & Thread Context BEFORE selecting tools or fast-routing
             history_messages = msg_service.get_conversation_messages(conversation_id)
-            messages = [{"role": "system", "content": system_prompt}]
+            thread_ctx = self._extract_thread_context(history_messages)
+
+            if len(history_messages) <= 1:
+                time_directive = (
+                    f"\n[CURRENT LOCAL TIME: {time_str} on {date_str} ({period}, India Standard Time). "
+                    f"If greeting on this first turn, use '{greeting}' — NEVER say 'Good morning' when it is {period}.]"
+                )
+            else:
+                time_directive = (
+                    f"\n[CURRENT LOCAL TIME: {time_str} on {date_str} ({period}, IST). "
+                    f"ONGOING CONVERSATION (turn {len(history_messages)}): DO NOT greet again (no 'Good evening/morning/hello'); "
+                    "continue directly from the prior messages.]"
+                )
+
+            system_prompt = (
+                base_prompt
+                + time_directive
+                + thread_ctx["summary_line"]
+                + connected_platforms_note
+                + active_skills_note
+                + ("\n" + memory_context if memory_context else "")
+            )
+            tools_schema = self._select_relevant_tools_schema(
+                clean_user_message,
+                recent_history_text=thread_ctx["recent_text"],
+            )
+
+            messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
 
             recent = history_messages[-8:]
             for idx, item in enumerate(recent):
                 is_latest = idx == len(recent) - 1
-                text_val = item.content if is_latest else (item.content[:550] + ("..." if len(item.content) > 550 else ""))
+                text_val = item.content if is_latest else (item.content[:1000] + ("..." if len(item.content) > 1000 else ""))
                 messages.append({
                     "role": item.role,
                     "content": text_val,
                 })
 
             executed_tools_log = []
+            self._maybe_capture_auto_memory(clean_user_message, memory_service)
 
-            # 4. Check for Fast Deterministic Intent Route (News, Stocks, Alarms, Ideas, Learning, Night Shift)
-            fast_route = self._try_fast_intent_route(clean_user_message, persona)
+            # 4. Check for Fast Deterministic Intent Route (News, Stocks, Alarms, Vercel, GitHub, Skills, Laptop Control)
+            fast_route = self._try_fast_intent_route(clean_user_message, persona, thread_ctx=thread_ctx)
             if fast_route:
                 final_content, executed_tools_log = fast_route
                 msg_service.create_message(
@@ -1844,14 +2903,86 @@ class AgentService:
                     role="assistant",
                     content=final_content,
                 )
+                pending_approval, file_diffs = self._extract_response_metadata(final_content, executed_tools_log)
                 return {
                     "conversation_id": conversation_id,
                     "response": final_content,
                     "tools_executed": executed_tools_log,
                     "model": settings.OLLAMA_TEXT_MODEL,
+                    "pending_approval": pending_approval,
+                    "file_diffs": file_diffs,
                 }
 
-            active_model = self.ollama.get_active_model()
+            # 4b. Pre-fetch live Vercel error logs + local project directory for multi-step Vercel+local-fix turns
+            #     so lightweight local models immediately act on REAL errors and REAL files instead of guessing/looping.
+            lower_msg = clean_user_message.lower()
+            target_proj = self._extract_project_slug(clean_user_message) or str(thread_ctx.get("active_project") or "")
+            is_vercel_local_workflow = bool(
+                target_proj
+                and (
+                    ("vercel" in lower_msg or thread_ctx.get("has_vercel_error"))
+                    and self._has_any_word(lower_msg, ("local", "folder", "fix", "resolve", "changes", "change", "edit", "update", "issue", "error"))
+                )
+            )
+            if is_vercel_local_workflow:
+                prefetched_notes: list[str] = []
+                # Fetch real Vercel logs if not already present in the recent thread
+                if "build error / log excerpt" not in thread_ctx["recent_text"].lower():
+                    v_res = tool_registry.execute_tool("vercel_get_deployment_logs", {"project": target_proj, "limit": 60})
+                    v_data = _result_dict(v_res)
+                    if v_res.get("success") and v_data.get("status") == "success":
+                        v_err_count = len(v_data.get("error_lines") or [])
+                        v_err_summary = v_data.get("error_message") or f"{v_err_count} error lines"
+                        executed_tools_log.append({
+                            "tool": "vercel_get_deployment_logs",
+                            "arguments": {"project": target_proj},
+                            "result": f"{v_data.get('state', '')}: {v_err_summary}",
+                        })
+                        prefetched_notes.append(self._format_vercel_deployment_logs(v_data)[:1400])
+
+                # Locate & list the local project folder so the model knows exact file paths
+                dir_res = tool_registry.execute_tool("list_directory", {"dir_path": target_proj, "limit": 40})
+                dir_data = _result_dict(dir_res)
+                if dir_res.get("success") and dir_data.get("status") == "success":
+                    entries = dir_data.get("entries") or []
+                    entry_names = ", ".join(
+                        f"{e['name']}/" if e.get("kind") == "dir" else str(e.get("name", ""))
+                        for e in entries[:30]
+                    )
+                    executed_tools_log.append({
+                        "tool": "list_directory",
+                        "arguments": {"dir_path": target_proj},
+                        "result": f"{dir_data.get('dir_path', target_proj)} ({len(entries)} items)",
+                    })
+                    prefetched_notes.append(
+                        f"Local folder `{dir_data.get('dir_path', target_proj)}` contains: {entry_names}"
+                    )
+
+                if prefetched_notes:
+                    messages.append({
+                        "role": "system",
+                        "content": (
+                            "[VERIFIED LIVE DIAGNOSTIC CONTEXT — already fetched for this turn; use `read_file_content` "
+                            "and `write_file_content` to inspect/fix the exact files and report concrete facts:]\n"
+                            + "\n\n".join(prefetched_notes)
+                        ),
+                    })
+
+            # Resolve active provider & model cleanly (supports explicit UI selection or default local Ollama)
+            selected_provider = (provider_id or "").strip() or "ollama"
+            if (model_id or "").strip():
+                active_model = (model_id or "").strip()
+            elif selected_provider == "ollama":
+                active_model = self.ollama.get_active_model()
+            elif selected_provider == "openai_compatible":
+                active_model = (os.environ.get("CLOUD_LLM_MODEL") or settings.CLOUD_LLM_MODEL or "gpt-4o-mini").strip()
+            else:
+                from app.models.router import model_router
+
+                adapter_for_models = model_router.adapters.get(selected_provider)
+                avail_models = adapter_for_models.list_available_models() if adapter_for_models else []
+                active_model = avail_models[0] if avail_models else settings.OLLAMA_TEXT_MODEL
+            run_trace_id = f"tr_{uuid.uuid4().hex[:12]}"
 
             # 5. Check for Direct Screen Vision Intent
             screen_keywords = [
@@ -1954,55 +3085,88 @@ class AgentService:
             max_iterations = 5
             iteration = 0
             final_content = ""
+            used_provider = selected_provider
 
             while iteration < max_iterations:
                 iteration += 1
+                # Adaptive context sizing: fast 4096 for normal turns, auto-expand to 8192 when reading large files/docs
+                raw_prompt_chars = sum(len(str(m.get("content", ""))) for m in messages) + (
+                    len(json.dumps(tools_schema)) if tools_schema else 0
+                )
+                effective_ctx = (
+                    max(int(settings.OLLAMA_NUM_CTX), int(getattr(settings, "OLLAMA_LARGE_NUM_CTX", 8192)))
+                    if raw_prompt_chars > 6500
+                    else int(settings.OLLAMA_NUM_CTX)
+                )
+                messages_to_send, tools_to_send = self._fit_context_budget(
+                    messages,
+                    tools_schema,
+                    num_ctx=effective_ctx,
+                    reserve_reply_tokens=480,
+                )
                 try:
-                    logger.info(f"Agent turn {iteration} sending to Ollama model '{active_model}' with {len(tools_schema)} tools (num_ctx={settings.OLLAMA_NUM_CTX}).")
-                    chat_kwargs: dict[str, Any] = {
-                        "model": active_model,
-                        "messages": messages,
-                        "options": {
-                            "num_ctx": settings.OLLAMA_NUM_CTX,
-                            "num_predict": 220,
-                            "repeat_penalty": 1.18,
-                            "temperature": 0.6,
-                        },
-                        "keep_alive": settings.OLLAMA_TEXT_KEEP_ALIVE,
-                        **self.ollama.extra_chat_kwargs(active_model),
-                    }
-                    if tools_schema:
-                        chat_kwargs["tools"] = tools_schema
-                    response = self.ollama.client.chat(**chat_kwargs)
+                    logger.info(
+                        f"Agent turn {iteration} [{run_trace_id}] via provider='{selected_provider}' model='{active_model}' "
+                        f"with {len(tools_to_send)}/{len(tools_schema)} tools (num_ctx={effective_ctx})."
+                    )
+                    adapter_out = self._invoke_provider_chat(
+                        provider_id=selected_provider,
+                        model_id=active_model,
+                        messages=messages_to_send,
+                        tools=tools_to_send or None,
+                        max_tokens=450,
+                        temperature=0.3 if tools_to_send else 0.55,
+                        correlation_id=run_trace_id,
+                        num_ctx=effective_ctx,
+                    )
+                    active_model = adapter_out.get("model") or active_model
+                    used_provider = adapter_out.get("provider") or selected_provider
+                    if adapter_out.get("trace_id"):
+                        run_trace_id = str(adapter_out["trace_id"])
                 except Exception as e:
+                    from app.models.contracts import ProviderError, ProviderErrorCode
+
+                    is_retryable_or_fatal = isinstance(e, ProviderError) and e.code in (
+                        ProviderErrorCode.TIMEOUT.value,
+                        ProviderErrorCode.PROVIDER_UNAVAILABLE.value,
+                        ProviderErrorCode.AUTH_FAILED.value,
+                        ProviderErrorCode.RATE_LIMITED.value,
+                    )
                     err_low = str(e).lower()
-                    is_timeout_or_conn = any(k in err_low for k in ("timed out", "timeout", "connection", "refused", "connect"))
-                    if is_timeout_or_conn or not tools_schema:
-                        logger.warning(f"Ollama chat unavailable/timed out: {e}")
-                        final_content = _format_ollama_error_reply(active_model, e)
+                    is_timeout_or_conn = is_retryable_or_fatal or any(
+                        k in err_low for k in ("timed out", "timeout", "connection", "refused", "connect")
+                    )
+                    if is_timeout_or_conn or not tools_to_send:
+                        logger.warning(f"Provider '{selected_provider}' chat failed [{run_trace_id}]: {e}")
+                        if selected_provider == "ollama":
+                            final_content = _format_ollama_error_reply(active_model, e)
+                        elif isinstance(e, ProviderError):
+                            final_content = f"⚠️ Provider `{selected_provider}` error (`{e.code}`): {e.safe_message}"
+                        else:
+                            final_content = f"⚠️ Provider `{selected_provider}` error: {e}"
                         break
-                    logger.warning(f"Ollama native tool calling failed: {e}. Retrying without tools parameter.")
+                    logger.warning(f"Provider '{selected_provider}' tool calling failed: {e}. Retrying without tools.")
                     try:
-                        response = self.ollama.client.chat(
-                            model=active_model,
-                            messages=messages,
-                            options={
-                                "num_ctx": settings.OLLAMA_NUM_CTX,
-                                "num_predict": 220,
-                                "repeat_penalty": 1.18,
-                                "temperature": 0.6,
-                            },
-                            keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                            **self.ollama.extra_chat_kwargs(active_model),
+                        adapter_out = self._invoke_provider_chat(
+                            provider_id=selected_provider,
+                            model_id=active_model,
+                            messages=messages_to_send,
+                            tools=None,
+                            max_tokens=450,
+                            temperature=0.5,
+                            correlation_id=run_trace_id,
                         )
                     except Exception as e2:
-                        logger.warning(f"Ollama retry failed: {e2}")
-                        final_content = _format_ollama_error_reply(active_model, e2)
+                        logger.warning(f"Provider '{selected_provider}' retry failed: {e2}")
+                        final_content = (
+                            _format_ollama_error_reply(active_model, e2)
+                            if selected_provider == "ollama"
+                            else f"⚠️ Provider `{selected_provider}` error: {e2}"
+                        )
                         break
 
-                response_message = response.get("message", {})
-                content = response_message.get("content", "") or ""
-                tool_calls = response_message.get("tool_calls", [])
+                content = adapter_out.get("content", "") or ""
+                tool_calls = adapter_out.get("tool_calls") or []
 
                 # Check fallback if no native tool calls
                 if not tool_calls and "{" in content and "tool" in content:
@@ -2015,24 +3179,29 @@ class AgentService:
                     if not content.strip() and not executed_tools_log:
                         # Small local model returned empty string when tools were attached; retry plain chat without tools
                         try:
-                            plain_resp = self.ollama.client.chat(
-                                model=active_model,
-                                messages=messages,
-                                options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 400},
-                                keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                                **self.ollama.extra_chat_kwargs(active_model),
+                            plain_out = self._invoke_provider_chat(
+                                provider_id=selected_provider,
+                                model_id=active_model,
+                                messages=messages_to_send,
+                                tools=None,
+                                max_tokens=450,
+                                temperature=0.5,
+                                correlation_id=run_trace_id,
                             )
-                            content = plain_resp.get("message", {}).get("content", "") or ""
+                            content = plain_out.get("content", "") or ""
                         except Exception:
                             pass
                     final_content = content
                     break
 
-                # Otherwise, execute tools
-                messages.append({
+                # Otherwise, preserve tool_calls on the assistant turn and execute tools
+                assistant_turn: dict[str, Any] = {
                     "role": "assistant",
                     "content": content,
-                })
+                }
+                if tool_calls:
+                    assistant_turn["tool_calls"] = tool_calls
+                messages.append(assistant_turn)
 
                 for call in tool_calls:
                     func_info = call.get("function", {})
@@ -2056,8 +3225,10 @@ class AgentService:
                         "result": exec_result.get("result") if exec_result.get("success") else exec_result.get("error"),
                     })
 
-                    # Supply tool result back to the model
+                    # Supply tool result back to the model (generous 6000-char cap guarded by _fit_context_budget)
                     tool_result_str = json.dumps(exec_result)
+                    if len(tool_result_str) > 6000:
+                        tool_result_str = tool_result_str[:6000] + '..."}'
                     messages.append({
                         "role": "tool",
                         "content": tool_result_str,
@@ -2067,17 +3238,25 @@ class AgentService:
             if not final_content and iteration >= max_iterations:
                 final_content = "Action completed."
 
-            # If we still have an empty response after tool executions, ask model for a summary
+            # If we still have an empty response after tool executions, ask provider for a summary
             if not final_content.strip() and executed_tools_log:
                 try:
-                    summary_resp = self.ollama.client.chat(
-                        model=active_model,
-                        messages=messages,
-                        options={"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 400},
-                        keep_alive=settings.OLLAMA_TEXT_KEEP_ALIVE,
-                        **self.ollama.extra_chat_kwargs(active_model),
+                    sum_msgs, _ = self._fit_context_budget(
+                        messages,
+                        [],
+                        num_ctx=settings.OLLAMA_NUM_CTX,
+                        reserve_reply_tokens=500,
                     )
-                    final_content = summary_resp.get("message", {}).get("content", "I have executed the requested operations for you.")
+                    summary_out = self._invoke_provider_chat(
+                        provider_id=selected_provider,
+                        model_id=active_model,
+                        messages=sum_msgs,
+                        tools=None,
+                        max_tokens=500,
+                        temperature=0.4,
+                        correlation_id=run_trace_id,
+                    )
+                    final_content = summary_out.get("content") or "I have executed the requested operations for you."
                 except Exception:
                     final_content = "I have successfully executed the requested operations."
 
@@ -2087,12 +3266,17 @@ class AgentService:
                 role="assistant",
                 content=final_content,
             )
+            pending_approval, file_diffs = self._extract_response_metadata(final_content, executed_tools_log)
 
             return {
                 "conversation_id": conversation_id,
                 "response": final_content,
                 "tools_executed": executed_tools_log,
                 "model": active_model,
+                "provider": used_provider,
+                "trace_id": run_trace_id,
+                "pending_approval": pending_approval,
+                "file_diffs": file_diffs,
             }
 
 

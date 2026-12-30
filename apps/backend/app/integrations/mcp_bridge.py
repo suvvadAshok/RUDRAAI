@@ -104,6 +104,10 @@ class ScopedMCPServer:
             )
         return items
 
+    def list_tools(self, granted_scopes: list[str] | None = None) -> list[dict[str, Any]]:
+        """Public helper returning MCP-eligible tools for status inspection."""
+        return self._eligible_tools(granted_scopes=granted_scopes)
+
     def handle_rpc(
         self,
         *,

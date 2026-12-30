@@ -7,13 +7,14 @@ from app.db.models.capability import (
     WorkflowRunRecord,
 )
 from app.db.models.conversation import Conversation
-from app.db.models.message import Message
-from app.db.models.memory import Memory
-from app.db.models.planner import Alarm, ScheduleItem, IdeaNote, LearningTopic, NightTask
 from app.db.models.device import Device, PairingChallengeRecord
 from app.db.models.diagnostics import CrashReportRecord
+from app.db.models.execution_job import ExecutionJobRecord
+from app.db.models.memory import Memory
 from app.db.models.memory_v2 import MemoryRecord
+from app.db.models.message import Message
 from app.db.models.model_trace import ModelTraceRecord
+from app.db.models.planner import Alarm, IdeaNote, LearningTopic, NightTask, ScheduleItem
 from app.db.models.proactive import ProactivePreferenceRecord, ProactiveSuggestionRecord
 from app.db.models.specialists import ContentProjectRecord, PaperTradeRecord
 from app.db.models.task import (
@@ -25,32 +26,33 @@ from app.db.models.task import (
 )
 
 __all__ = [
+    "ActionEventRecord",
+    "Alarm",
+    "ApprovalRecord",
+    "CapabilityApprovalRecord",
+    "CapabilityRecord",
+    "CareerProfileRecord",
+    "ContentProjectRecord",
     "Conversation",
-    "Message",
+    "CrashReportRecord",
+    "CredentialReferenceRecord",
+    "Device",
+    "ExecutionJobRecord",
+    "IdeaNote",
+    "JobApplicationRecord",
+    "LearningTopic",
     "Memory",
     "MemoryRecord",
+    "Message",
     "ModelTraceRecord",
+    "NightTask",
+    "ObservationSessionRecord",
+    "PairingChallengeRecord",
+    "PaperTradeRecord",
     "ProactivePreferenceRecord",
     "ProactiveSuggestionRecord",
-    "PaperTradeRecord",
-    "ContentProjectRecord",
-    "Alarm",
     "ScheduleItem",
-    "IdeaNote",
-    "LearningTopic",
-    "NightTask",
-    "Device",
-    "PairingChallengeRecord",
-    "CrashReportRecord",
     "TaskRecord",
     "TaskStepRecord",
-    "ApprovalRecord",
-    "ActionEventRecord",
-    "ObservationSessionRecord",
-    "CapabilityRecord",
-    "CredentialReferenceRecord",
-    "CapabilityApprovalRecord",
     "WorkflowRunRecord",
-    "CareerProfileRecord",
-    "JobApplicationRecord",
 ]
