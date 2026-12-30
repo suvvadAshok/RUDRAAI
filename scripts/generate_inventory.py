@@ -42,6 +42,7 @@ ENDPOINT_CLASSIFICATIONS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/api/v1/agent/chat"): {"caller": "HUD / Android / API", "data": "Personal", "side_effects": "LLM + Tool Orchestration", "scope": "agent:chat", "risk": "R2"},
     ("GET", "/api/v1/agent/conversations"): {"caller": "HUD / Android / API", "data": "Personal/Chat", "side_effects": "Read-only Saved Conversation History List", "scope": "agent:read", "risk": "R0"},
     ("GET", "/api/v1/agent/conversations/{conversation_id}"): {"caller": "HUD / Android / API", "data": "Personal/Chat", "side_effects": "Read-only Saved Conversation Message Thread", "scope": "agent:read", "risk": "R0"},
+    ("PATCH", "/api/v1/agent/conversations/{conversation_id}"): {"caller": "HUD / Android / API", "data": "Personal/Chat", "side_effects": "Renames Saved Conversation or Toggles Pinned State", "scope": "agent:write", "risk": "R1"},
     ("GET", "/api/v1/agent/conversations/{conversation_id}/export"): {"caller": "HUD / Android / API", "data": "Personal/Chat", "side_effects": "Read-only Redacted Markdown/JSON Conversation Download", "scope": "agent:read", "risk": "R0"},
     ("DELETE", "/api/v1/agent/conversations/{conversation_id}"): {"caller": "HUD / API", "data": "Personal/Chat", "side_effects": "Deletes Saved Conversation & Messages", "scope": "agent:write", "risk": "R1"},
     ("GET", "/api/v1/agent/tools"): {"caller": "HUD / Android / API", "data": "System", "side_effects": "Read-only", "scope": "tools:read", "risk": "R0"},

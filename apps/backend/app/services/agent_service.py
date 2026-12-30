@@ -1734,13 +1734,18 @@ class AgentService:
         m_doc = re.search(r"^(?:please\s+)?(?:read|extract|open\s+and\s+read)\s+(?:the\s+)?(?:document|doc|pdf|docx|xlsx|spreadsheet|csv)\s+(.+)$", msg, re.IGNORECASE)
         if m_doc:
             fpath = m_doc.group(1).strip().strip('"').strip("'")
-            res = tool_registry.execute_tool("read_document", {"file_path": fpath, "max_chars": 4000})
+            res = tool_registry.execute_tool("read_document", {"file_path": fpath, "max_chars": 12000})
             data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
-                preview = str(data.get("content") or "")[:2200]
+                preview = str(data.get("content") or "")[:8000]
+                more_note = (
+                    f"\n\n*(Document continues past char {data.get('next_offset')}. Ask to read the next section if needed.)*"
+                    if data.get("has_more")
+                    else ""
+                )
                 return (
                     f"📄 **Document Extracted: `{data.get('file_name', fpath)}`** (`{data.get('format', 'text')}` · {data.get('chars_returned', 0)} chars)\n\n"
-                    f"```\n{preview}\n```"
+                    f"```\n{preview}\n```{more_note}"
                 ), [{"tool": "read_document", "arguments": {"file_path": fpath}, "result": f"{data.get('chars_returned', 0)} chars"}]
             return f"⚠️ **Document Reader:** {data.get('error') or res.get('error')}", []
 
@@ -2875,7 +2880,7 @@ class AgentService:
             recent = history_messages[-8:]
             for idx, item in enumerate(recent):
                 is_latest = idx == len(recent) - 1
-                text_val = item.content if is_latest else (item.content[:650] + ("..." if len(item.content) > 650 else ""))
+                text_val = item.content if is_latest else (item.content[:1000] + ("..." if len(item.content) > 1000 else ""))
                 messages.append({
                     "role": item.role,
                     "content": text_val,
@@ -3205,10 +3210,10 @@ class AgentService:
                         "result": exec_result.get("result") if exec_result.get("success") else exec_result.get("error"),
                     })
 
-                    # Supply compact tool result back to the model so history stays within budget
+                    # Supply tool result back to the model (generous 6000-char cap guarded by _fit_context_budget)
                     tool_result_str = json.dumps(exec_result)
-                    if len(tool_result_str) > 2200:
-                        tool_result_str = tool_result_str[:2200] + '..."}'
+                    if len(tool_result_str) > 6000:
+                        tool_result_str = tool_result_str[:6000] + '..."}'
                     messages.append({
                         "role": "tool",
                         "content": tool_result_str,

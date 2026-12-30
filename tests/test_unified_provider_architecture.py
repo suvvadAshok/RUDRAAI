@@ -382,3 +382,81 @@ def test_orchestrator_and_api_work_with_fake_adapter_and_job_lifecycle(monkeypat
         cap_chat.providers = orig_providers
         for pname in ("fake_provider", "retry_provider", "fatal_provider"):
             model_router.adapters.pop(pname, None)
+
+
+def test_conversation_pin_rename_and_paginated_content_reading(monkeypatch):
+    import shutil
+
+    from app.core.config import ROOT_DIR
+    from app.db.models.conversation import Conversation
+    from app.db.session import SessionLocal
+    from app.tools.registry import tool_registry
+
+    app = create_app(include_voice=False, include_telegram=False, enable_lifespan=False, enforce_auth=False)
+    client = TestClient(app)
+
+    # Create two conversations and verify pin + rename + pinned-first sorting
+    with SessionLocal() as db:
+        c1 = Conversation(title=f"Older Thread {uuid.uuid4().hex[:6]}")
+        c2 = Conversation(title=f"Newer Thread {uuid.uuid4().hex[:6]}")
+        db.add_all([c1, c2])
+        db.commit()
+        db.refresh(c1)
+        db.refresh(c2)
+        c1_id, c2_id = c1.id, c2.id
+
+    try:
+        r_upd = client.patch(
+            f"/api/v1/agent/conversations/{c1_id}",
+            json={"title": "Pinned MakeACall Debug", "is_pinned": True},
+        )
+        assert r_upd.status_code == 200
+        assert r_upd.json()["title"] == "Pinned MakeACall Debug"
+        assert r_upd.json()["is_pinned"] is True
+
+        # Reject blank rename
+        r_bad = client.patch(f"/api/v1/agent/conversations/{c1_id}", json={"title": "   "})
+        assert r_bad.status_code == 400
+
+        # Pinned thread appears before unpinned threads
+        r_list = client.get("/api/v1/agent/conversations?limit=50")
+        assert r_list.status_code == 200
+        convs = r_list.json()["conversations"]
+        idx_c1 = next(i for i, item in enumerate(convs) if item["id"] == c1_id)
+        idx_c2 = next(i for i, item in enumerate(convs) if item["id"] == c2_id)
+        assert idx_c1 < idx_c2
+    finally:
+        client.delete(f"/api/v1/agent/conversations/{c1_id}")
+        client.delete(f"/api/v1/agent/conversations/{c2_id}")
+
+    # Paginated full-content reading for files and documents
+    sandbox = ROOT_DIR / "projects" / f"_test_page_{uuid.uuid4().hex[:8]}"
+    sandbox.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("RUDRA_APPROVED_ROOTS", str(sandbox))
+    try:
+        big_txt = sandbox / "big.txt"
+        big_txt.write_text("\n".join(f"line-{i}" for i in range(1, 26)), encoding="utf-8")
+        p1 = tool_registry.execute_tool("read_file_content", {"file_path": str(big_txt), "start_line": 1, "max_lines": 10})
+        assert p1["success"] is True
+        assert p1["result"]["has_more"] is True
+        assert p1["result"]["next_start_line"] == 11
+        assert "line-10" in p1["result"]["content"]
+
+        p2 = tool_registry.execute_tool("read_file_content", {"file_path": str(big_txt), "start_line": 11, "max_lines": 20})
+        assert p2["success"] is True
+        assert p2["result"]["has_more"] is False
+        assert "line-25" in p2["result"]["content"]
+
+        doc_p = sandbox / "notes.md"
+        doc_p.write_text("A" * 600 + "B" * 600, encoding="utf-8")
+        d1 = tool_registry.execute_tool("read_document", {"file_path": str(doc_p), "max_chars": 600, "char_offset": 0})
+        assert d1["success"] is True
+        assert d1["result"]["has_more"] is True
+        assert d1["result"]["next_offset"] == 600
+        d2 = tool_registry.execute_tool("read_document", {"file_path": str(doc_p), "max_chars": 600, "char_offset": 600})
+        assert d2["success"] is True
+        assert d2["result"]["has_more"] is False
+        assert d2["result"]["content"].startswith("B" * 10)
+    finally:
+        shutil.rmtree(sandbox, ignore_errors=True)
+

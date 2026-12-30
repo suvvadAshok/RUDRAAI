@@ -49,6 +49,16 @@ def _m0005_execution_jobs_table(bind: Engine) -> None:
     Base.metadata.create_all(bind=bind)
 
 
+def _m0006_conversation_pinning(bind: Engine) -> None:
+    import app.db.models  # noqa: F401
+
+    Base.metadata.create_all(bind=bind)
+    with bind.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(conversations)")).fetchall()}
+        if "is_pinned" not in cols:
+            conn.execute(text("ALTER TABLE conversations ADD COLUMN is_pinned BOOLEAN NOT NULL DEFAULT 0"))
+
+
 MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
     ("0001_initial_schema", "Create core RUDRA v1 and v2 SQLite tables", _m0001_initial_schema),
     (
@@ -70,6 +80,11 @@ MIGRATIONS: list[tuple[str, str, Callable[[Engine], None]]] = [
         "0005_execution_jobs_table",
         "Add durable execution_jobs table for Unified AI Provider Architecture",
         _m0005_execution_jobs_table,
+    ),
+    (
+        "0006_conversation_pinning",
+        "Add conversations.is_pinned column for pinned thread continuation",
+        _m0006_conversation_pinning,
     ),
 ]
 

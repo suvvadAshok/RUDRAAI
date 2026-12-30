@@ -45,6 +45,11 @@ class AgentChatResponse(BaseModel):
     file_diffs: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class ConversationUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200, description="New conversation title.")
+    is_pinned: bool | None = Field(default=None, description="Pin or unpin the conversation at the top of the sidebar.")
+
+
 class DirectToolExecuteRequest(BaseModel):
     tool_name: str
     arguments: dict[str, Any] = Field(default_factory=dict)

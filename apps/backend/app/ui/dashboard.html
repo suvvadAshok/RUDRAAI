@@ -262,6 +262,16 @@
       cursor: pointer; outline: none; max-width: 210px;
     }
     .model-select option { background: #0e1118; color: #e2e8f0; }
+    .history-section-label {
+      font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--amber); padding: 4px 4px 2px; margin-top: 2px;
+    }
+    .history-section-label.recent { color: var(--muted); margin-top: 6px; }
+    .history-item.pinned {
+      border-color: rgba(251, 191, 36, 0.28);
+      background: rgba(251, 191, 36, 0.06);
+    }
+    .icon-btn.pinned { color: var(--amber); }
 
     /* Single-row clean scrollable Quick Actions Bar */
     .quick-bar {
@@ -701,7 +711,7 @@
       </div>
     </div>
 
-    <div class="card history-card">
+    <div class="card history-card" style="flex:1;min-height:220px;">
       <div class="card-title">
         <span>Conversations</span>
         <button class="mini-btn" style="flex:0;padding:2px 7px;" id="refreshHistoryBtn" title="Refresh conversation history">↻</button>
@@ -709,23 +719,6 @@
       <input type="text" class="history-search" id="historySearchInput" placeholder="Filter conversations..." />
       <div class="history-list" id="historyList">
         <div style="font-size:11.5px;color:var(--muted);">No saved conversations yet.</div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">
-        <span>Laptop Vitals</span>
-        <button class="mini-btn" style="flex:0;padding:2px 7px;" id="refreshVitalsBtn">↻</button>
-      </div>
-      <div class="vitals-grid">
-        <div class="vital"><div class="k">CPU</div><div class="v" id="vCpu">--</div></div>
-        <div class="vital"><div class="k">RAM</div><div class="v" id="vRam">--</div></div>
-        <div class="vital"><div class="k">Disk Free</div><div class="v" id="vDisk">--</div></div>
-        <div class="vital"><div class="k">Battery</div><div class="v" id="vBatt">--</div></div>
-      </div>
-      <div class="model-badge">
-        <span>Active LLM</span>
-        <strong id="vModel">qwen3:1.7b</strong>
       </div>
     </div>
 
@@ -1292,10 +1285,8 @@
       try {
         const h = await fetch("/api/v1/health");
         if (h.ok) {
-          const d = await h.json();
           $("statusPill").textContent = "ONLINE";
           $("statusPill").classList.remove("offline");
-          $("vModel").textContent = (d.ollama && d.ollama.text_model) ? d.ollama.text_model : "local";
         } else {
           $("statusPill").textContent = "OFFLINE";
           $("statusPill").classList.add("offline");
@@ -1313,24 +1304,10 @@
       loadProviderOptions();
 
       try {
-        const r = await fetch("/api/v1/agent/execute", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ tool_name: "get_system_status", arguments: {} }),
-        });
+        const r = await fetch("/api/v1/providers", { headers: authHeaders() });
         if (r.ok) {
           $("authState").textContent = "CONNECTED";
           $("authState").style.color = "var(--emerald)";
-          const payload = await r.json();
-          const s = payload.result || {};
-          if (s.cpu_usage_percent !== undefined) $("vCpu").textContent = s.cpu_usage_percent + "%";
-          if (s.ram_percent !== undefined) $("vRam").textContent = s.ram_percent + "%";
-          if (s.disk_free_gb !== undefined) $("vDisk").textContent = s.disk_free_gb + " GB";
-          if (s.battery && s.battery.percent !== undefined) {
-            $("vBatt").textContent = s.battery.percent + "%" + (s.battery.power_plugged ? " ⚡" : "");
-          } else {
-            $("vBatt").textContent = "AC";
-          }
         } else if (r.status === 401 || r.status === 403) {
           $("authState").textContent = "TOKEN NEEDED";
           $("authState").style.color = "var(--amber)";
@@ -1375,9 +1352,6 @@
         sel.value = targetVal;
         sel.addEventListener("change", () => {
           localStorage.setItem("rudra_provider_model", sel.value);
-          if (sel.value.includes("::")) {
-            $("vModel").textContent = sel.value.split("::", 2)[1];
-          }
         });
         providersLoaded = true;
       } catch {}
@@ -1580,46 +1554,89 @@
           return;
         }
         box.innerHTML = "";
-        items.forEach((c) => {
-          const row = document.createElement("div");
-          row.className = "history-item" + (c.id === conversationId ? " active" : "");
-          const dt = c.updated_at ? new Date(c.updated_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-          row.innerHTML = `
-            <div class="history-info" title="${escapeHtml(c.title || 'Untitled')}">
-              <div class="history-title">${escapeHtml(c.title || "Untitled chat")}</div>
-              <div class="history-meta">${c.message_count || 0} msgs${dt ? " • " + escapeHtml(dt) : ""}</div>
-            </div>
-            <div class="history-actions">
-              <button type="button" class="icon-btn" data-dl="${escapeHtml(c.id)}" title="Download this conversation as Markdown (.md)">⬇</button>
-              <button type="button" class="icon-btn del" data-del="${escapeHtml(c.id)}" title="Delete conversation">×</button>
-            </div>
-          `;
-          row.addEventListener("click", (ev) => {
-            if (ev.target.closest("button")) return;
-            openConversation(c.id);
-          });
-          row.querySelector("[data-dl]").addEventListener("click", (ev) => {
-            ev.stopPropagation();
-            downloadConversation(c.id, c.title || "conversation", "md");
-          });
-          row.querySelector("[data-del]").addEventListener("click", async (ev) => {
-            ev.stopPropagation();
-            if (!confirm(`Delete conversation "${c.title || c.id}"?`)) return;
-            await fetch(`/api/v1/agent/conversations/${encodeURIComponent(c.id)}`, {
-              method: "DELETE",
-              headers: authHeaders(),
+        const pinnedItems = items.filter((c) => !!c.is_pinned);
+        const regularItems = items.filter((c) => !c.is_pinned);
+
+        const renderGroup = (list, heading, isRecent) => {
+          if (!list.length) return;
+          if (heading) {
+            const lbl = document.createElement("div");
+            lbl.className = "history-section-label" + (isRecent ? " recent" : "");
+            lbl.textContent = heading;
+            box.appendChild(lbl);
+          }
+          list.forEach((c) => {
+            const row = document.createElement("div");
+            row.className = "history-item" + (c.id === conversationId ? " active" : "") + (c.is_pinned ? " pinned" : "");
+            const dt = c.updated_at ? new Date(c.updated_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+            row.innerHTML = `
+              <div class="history-info" title="${escapeHtml(c.title || 'Untitled')}">
+                <div class="history-title">${c.is_pinned ? "📌 " : ""}${escapeHtml(c.title || "Untitled chat")}</div>
+                <div class="history-meta">${c.message_count || 0} msgs${dt ? " • " + escapeHtml(dt) : ""}</div>
+              </div>
+              <div class="history-actions">
+                <button type="button" class="icon-btn${c.is_pinned ? " pinned" : ""}" data-pin="${escapeHtml(c.id)}" title="${c.is_pinned ? "Unpin conversation" : "Pin conversation to top"}">📌</button>
+                <button type="button" class="icon-btn" data-rename="${escapeHtml(c.id)}" title="Rename conversation">✏️</button>
+                <button type="button" class="icon-btn" data-dl="${escapeHtml(c.id)}" title="Download this conversation as Markdown (.md)">⬇</button>
+                <button type="button" class="icon-btn del" data-del="${escapeHtml(c.id)}" title="Delete conversation">×</button>
+              </div>
+            `;
+            row.addEventListener("click", (ev) => {
+              if (ev.target.closest("button")) return;
+              openConversation(c.id);
             });
-            if (conversationId === c.id) {
-              conversationId = null;
-              localStorage.removeItem(CONV_KEY);
-              sessionStorage.removeItem(CONV_KEY);
-              chatFeed.innerHTML = "";
-              appendMessage("assistant", "✨ Conversation deleted. Ready for a new chat!");
-            }
-            loadConversationHistory();
+            row.querySelector("[data-pin]").addEventListener("click", async (ev) => {
+              ev.stopPropagation();
+              await fetch(`/api/v1/agent/conversations/${encodeURIComponent(c.id)}`, {
+                method: "PATCH",
+                headers: authHeaders(),
+                body: JSON.stringify({ is_pinned: !c.is_pinned }),
+              });
+              loadConversationHistory();
+            });
+            row.querySelector("[data-rename]").addEventListener("click", async (ev) => {
+              ev.stopPropagation();
+              const nextTitle = prompt("Rename conversation:", c.title || "");
+              if (nextTitle === null) return;
+              const trimmed = nextTitle.trim();
+              if (!trimmed) return;
+              await fetch(`/api/v1/agent/conversations/${encodeURIComponent(c.id)}`, {
+                method: "PATCH",
+                headers: authHeaders(),
+                body: JSON.stringify({ title: trimmed }),
+              });
+              loadConversationHistory();
+            });
+            row.querySelector("[data-dl]").addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              downloadConversation(c.id, c.title || "conversation", "md");
+            });
+            row.querySelector("[data-del]").addEventListener("click", async (ev) => {
+              ev.stopPropagation();
+              if (!confirm(`Delete conversation "${c.title || c.id}"?`)) return;
+              await fetch(`/api/v1/agent/conversations/${encodeURIComponent(c.id)}`, {
+                method: "DELETE",
+                headers: authHeaders(),
+              });
+              if (conversationId === c.id) {
+                conversationId = null;
+                localStorage.removeItem(CONV_KEY);
+                sessionStorage.removeItem(CONV_KEY);
+                chatFeed.innerHTML = "";
+                appendMessage("assistant", "✨ Conversation deleted. Ready for a new chat!");
+              }
+              loadConversationHistory();
+            });
+            box.appendChild(row);
           });
-          box.appendChild(row);
-        });
+        };
+
+        if (pinnedItems.length) {
+          renderGroup(pinnedItems, "📌 Pinned Threads", false);
+          renderGroup(regularItems, "Recent", true);
+        } else {
+          renderGroup(regularItems, "", false);
+        }
       } catch {}
     }
 
@@ -1652,7 +1669,6 @@
       await fetch("/api/v2/emergency-stop", { method: "POST", headers: authHeaders(), body: JSON.stringify({ reason: "hud_emergency_stop" }) }).catch(() => {});
       appendMessage("assistant", "⛔ **Emergency Stop activated.** Active tasks have been cancelled.");
     });
-    $("refreshVitalsBtn").addEventListener("click", refreshHealthAndVitals);
     $("saveTokenBtn").addEventListener("click", () => {
       const val = $("tokenInput").value.trim();
       if (val) {

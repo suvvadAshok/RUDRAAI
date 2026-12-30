@@ -12,6 +12,7 @@ from app.observability.redaction import redact_secrets
 from app.schemas.agent import (
     AgentChatRequest,
     AgentChatResponse,
+    ConversationUpdateRequest,
     DirectToolExecuteRequest,
     DirectToolExecuteResponse,
 )
@@ -114,11 +115,11 @@ def execute_tool_directly(request: DirectToolExecuteRequest):
 
 @router.get("/conversations")
 def list_conversations(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
-    """Lists saved chat conversations ordered by most recently active."""
+    """Lists saved chat conversations with pinned threads first, then most recently active."""
     with SessionLocal() as db:
         convs = (
             db.query(Conversation)
-            .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+            .order_by(Conversation.is_pinned.desc(), Conversation.updated_at.desc(), Conversation.created_at.desc())
             .limit(limit)
             .all()
         )
@@ -137,14 +138,43 @@ def list_conversations(limit: int = Query(default=50, ge=1, le=200)) -> dict[str
                 {
                     "id": c.id,
                     "title": c.title,
+                    "is_pinned": bool(getattr(c, "is_pinned", False)),
                     "created_at": c.created_at.isoformat() if c.created_at else None,
                     "updated_at": last_activity.isoformat() if last_activity else None,
                     "message_count": len(msgs),
                     "preview": preview,
                 }
             )
-        items.sort(key=lambda item: item.get("updated_at") or item.get("created_at") or "", reverse=True)
+        items.sort(
+            key=lambda item: (1 if item.get("is_pinned") else 0, item.get("updated_at") or item.get("created_at") or ""),
+            reverse=True,
+        )
         return {"count": len(items), "conversations": items}
+
+
+@router.patch("/conversations/{conversation_id}")
+def update_conversation(conversation_id: str, request: ConversationUpdateRequest) -> dict[str, Any]:
+    """Renames a saved conversation and/or toggles its pinned state."""
+    with SessionLocal() as db:
+        conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+        if not conv:
+            raise HTTPException(status_code=404, detail=f"Conversation '{conversation_id}' not found.")
+        if request.title is not None:
+            clean_title = request.title.strip()
+            if not clean_title:
+                raise HTTPException(status_code=400, detail="Conversation title cannot be empty.")
+            conv.title = clean_title[:200]
+        if request.is_pinned is not None:
+            conv.is_pinned = bool(request.is_pinned)
+        db.commit()
+        db.refresh(conv)
+        return {
+            "status": "updated",
+            "id": conv.id,
+            "title": conv.title,
+            "is_pinned": bool(conv.is_pinned),
+            "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
+        }
 
 
 @router.get("/conversations/{conversation_id}")
@@ -163,6 +193,7 @@ def get_conversation_history(conversation_id: str) -> dict[str, Any]:
         return {
             "id": conv.id,
             "title": conv.title,
+            "is_pinned": bool(getattr(conv, "is_pinned", False)),
             "created_at": conv.created_at.isoformat() if conv.created_at else None,
             "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
             "message_count": len(msgs),

@@ -199,9 +199,12 @@ def _resolve_approved_path(raw_path: str, *, for_write: bool = False) -> str:
 
 @tool_registry.register(
     name="read_file_content",
-    description="Reads text content of a non-sensitive file within approved filesystem roots (supports shorthand like 'makeacall-mcp/package.json' or full path).",
+    description=(
+        "Reads text content of a non-sensitive file within approved filesystem roots "
+        "(supports shorthand like 'makeacall-mcp/package.json' and start_line/max_lines pagination for large files)."
+    ),
 )
-def read_file_content(file_path: str, max_lines: int = 150) -> dict:
+def read_file_content(file_path: str, max_lines: int = 300, start_line: int = 1) -> dict:
     resolved_input = _resolve_approved_path(file_path, for_write=False)
     ok, path, reason = validate_filesystem_path(resolved_input)
     if not ok or path is None:
@@ -213,20 +216,25 @@ def read_file_content(file_path: str, max_lines: int = 150) -> dict:
     if path.stat().st_size > MAX_READ_BYTES:
         return {"status": "error", "message": f"File exceeds max readable size ({MAX_READ_BYTES // 1024} KB)."}
 
-    safe_lines = max(1, min(int(max_lines), 500))
+    safe_start = max(1, int(start_line))
+    safe_lines = max(1, min(int(max_lines), 1000))
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
-            lines = []
-            for _ in range(safe_lines):
-                line = f.readline()
-                if not line:
-                    break
-                lines.append(line)
+            all_lines = f.readlines()
+        total_lines = len(all_lines)
+        slice_lines = all_lines[safe_start - 1 : safe_start - 1 + safe_lines]
+        end_line = safe_start - 1 + len(slice_lines)
+        has_more = end_line < total_lines
         return {
             "status": "success",
             "file_path": str(path),
-            "total_lines_read": len(lines),
-            "content": "".join(lines),
+            "start_line": safe_start,
+            "end_line": end_line,
+            "total_lines": total_lines,
+            "total_lines_read": len(slice_lines),
+            "has_more": has_more,
+            "next_start_line": (end_line + 1) if has_more else None,
+            "content": "".join(slice_lines),
         }
     except Exception as e:
         return {"status": "error", "message": f"Failed to read file: {e!s}"}

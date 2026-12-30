@@ -4,7 +4,7 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 148 total (`R0`: 70, `R1`: 36, `R2`: 40, `R3`: 2)
+- **HTTP Endpoints:** 149 total (`R0`: 70, `R1`: 37, `R2`: 40, `R3`: 2)
 - **Registered Tools:** 129 total (`R0`: 55, `R1`: 32, `R2`: 37, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
@@ -22,6 +22,7 @@
 | `GET` | `/api/v1/agent/conversations` | HUD / Android / API | Personal/Chat | Read-only Saved Conversation History List | `agent:read` | **R0** |
 | `DELETE` | `/api/v1/agent/conversations/{conversation_id}` | HUD / API | Personal/Chat | Deletes Saved Conversation & Messages | `agent:write` | **R1** |
 | `GET` | `/api/v1/agent/conversations/{conversation_id}` | HUD / Android / API | Personal/Chat | Read-only Saved Conversation Message Thread | `agent:read` | **R0** |
+| `PATCH` | `/api/v1/agent/conversations/{conversation_id}` | HUD / Android / API | Personal/Chat | Renames Saved Conversation or Toggles Pinned State | `agent:write` | **R1** |
 | `GET` | `/api/v1/agent/conversations/{conversation_id}/export` | HUD / Android / API | Personal/Chat | Read-only Redacted Markdown/JSON Conversation Download | `agent:read` | **R0** |
 | `POST` | `/api/v1/agent/execute` | Trusted API Only | System/Personal | Direct Tool Execution | `agent:execute` | **R3** |
 | `GET` | `/api/v1/agent/tools` | HUD / Android / API | System | Read-only | `tools:read` | **R0** |

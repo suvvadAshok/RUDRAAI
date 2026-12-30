@@ -112,10 +112,10 @@ def _extract_csv_text(path: Path, max_chars: int) -> tuple[str, dict[str, Any]]:
     name="read_document",
     description=(
         "Reads and extracts text from local PDF, DOCX, XLSX, CSV, Markdown, JSON, or TXT documents "
-        "within approved folders (Desktop, Documents, Downloads, workspace)."
+        "within approved folders (supports char_offset and max_chars pagination to read full multi-page documents)."
     ),
 )
-def read_document(file_path: str, max_chars: int = 6000) -> dict[str, Any]:
+def read_document(file_path: str, max_chars: int = 12000, char_offset: int = 0) -> dict[str, Any]:
     resolved_input = _resolve_approved_path(file_path, for_write=False)
     ok, path, reason = validate_filesystem_path(resolved_input)
     if not ok or path is None:
@@ -126,31 +126,38 @@ def read_document(file_path: str, max_chars: int = 6000) -> dict[str, Any]:
     if size_bytes > MAX_DOCUMENT_BYTES:
         return {"status": "blocked", "error": f"Document exceeds max readable size ({MAX_DOCUMENT_BYTES // (1024 * 1024)} MB)."}
 
-    cap = max(500, min(int(max_chars), 16000))
+    offset = max(0, int(char_offset))
+    cap = max(500, min(int(max_chars), 32000))
+    extract_limit = min(200_000, offset + cap + 1)
     ext = path.suffix.lower()
     try:
         if ext == ".pdf":
-            text, meta = _extract_pdf_text(path, cap)
+            full_text, meta = _extract_pdf_text(path, extract_limit)
         elif ext == ".docx":
-            text, meta = _extract_docx_text(path, cap)
+            full_text, meta = _extract_docx_text(path, extract_limit)
         elif ext == ".xlsx":
-            text, meta = _extract_xlsx_text(path, cap)
+            full_text, meta = _extract_xlsx_text(path, extract_limit)
         elif ext == ".csv":
-            text, meta = _extract_csv_text(path, cap)
+            full_text, meta = _extract_csv_text(path, extract_limit)
         else:
             raw = path.read_text(encoding="utf-8", errors="ignore")
-            text = raw[:cap]
+            full_text = raw[:extract_limit]
             meta = {"format": ext.lstrip(".") or "text", "total_chars": len(raw)}
     except Exception as exc:
         return {"status": "error", "file_path": str(path), "error": f"Failed to parse document: {exc}"}
 
-    clean_text = redact_secrets(text)
+    clean_full = redact_secrets(full_text)
+    slice_text = clean_full[offset : offset + cap]
+    has_more = (offset + len(slice_text)) < len(clean_full)
     return {
         "status": "success",
         "file_path": str(path),
         "file_name": path.name,
         "size_bytes": size_bytes,
-        "chars_returned": len(clean_text),
+        "char_offset": offset,
+        "chars_returned": len(slice_text),
+        "has_more": has_more,
+        "next_offset": (offset + len(slice_text)) if has_more else None,
         **meta,
-        "content": clean_text,
+        "content": slice_text,
     }
