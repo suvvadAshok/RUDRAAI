@@ -89,7 +89,7 @@ DEFAULT_MASTER_PROFILE: dict[str, Any] = {
             "role": "Software Developer (Full-Stack & Web Platform)",
             "company": "Advait Labs",
             "location": "Hyderabad, India / Remote",
-            "period": "March 2024 – Present",
+            "period": "March 2024 - Present",
             "bullets": [
                 "Build and ship full-stack production web applications using React, Next.js (App Router), TypeScript, Node.js, and Python across client and internal products.",
                 "TrialNest / Decentrialz: Engineered clinical-trial search, condition navigation, ISR/SSR SEO architecture, and ClinicalTrials.gov API v2 integrations over ~500,000 AWS OpenSearch documents & PostgreSQL workflows.",
@@ -101,7 +101,7 @@ DEFAULT_MASTER_PROFILE: dict[str, Any] = {
             "role": "Software Developer Trainee (Web & Frontend)",
             "company": "Technoidentity",
             "location": "Hyderabad, India",
-            "period": "March 2023 – February 2024",
+            "period": "March 2023 - February 2024",
             "bullets": [
                 "Developed modules for TIoS, an internal records management web platform using TypeScript, React, Material UI, Tailwind CSS, and Jest.",
                 "Built a document-grounded AI Q&A Chatbot in Next.js, TypeScript, and Tailwind CSS for querying uploaded company documents.",
@@ -146,7 +146,7 @@ DEFAULT_MASTER_PROFILE: dict[str, Any] = {
         {
             "degree": "Bachelor of Technology (B.Tech) in Mechanical Engineering",
             "institution": "Yogi Vemana University (YSR Engineering College)",
-            "year": "2018 – 2022",
+            "year": "2018 - 2022",
             "details": "CGPA: 7.52 | Java 5-Star Gold & SQL Silver (HackerRank)",
         }
     ],

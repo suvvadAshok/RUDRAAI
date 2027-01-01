@@ -84,7 +84,7 @@ CURRICULUM_SECTIONS: list[dict[str, Any]] = [
             "SMA 20 (20-Day Simple Moving Average): Average price of last ~1 month — shows short-term trend.",
             "SMA 50 & SMA 200: Medium-term (~2.5 months) and long-term (~1 year) trend lines. Price ABOVE rising SMA 50/200 = healthy uptrend.",
             "Golden Cross vs Death Cross: SMA 50 crossing ABOVE SMA 200 = bullish long-term shift. Below = bearish warning.",
-            "RSI (Relative Strength Index, 0–100): Speedometer of the stock. Above 70 = overheated/overbought. Below 30 = heavily sold/oversold. 45–68 in an uptrend = sweet spot.",
+            "RSI (Relative Strength Index, 0-100): Speedometer of the stock. Above 70 = overheated/overbought. Below 30 = heavily sold/oversold. 45-68 in an uptrend = sweet spot.",
             "MACD: Momentum gauge showing whether buying energy is accelerating or fading.",
             "Volume Bars: Think of volume as fuel in a car. A breakout on 2x normal volume has real fuel; a breakout on tiny volume often fakes out.",
             "Key Patterns: Breakout above Resistance (strong), Pullback to Support/SMA20 (smart entry), Hammer at Support (buyers defending floor), Double Top (warning ceiling).",
@@ -106,7 +106,7 @@ CURRICULUM_SECTIONS: list[dict[str, Any]] = [
         ),
         "key_points": [
             "Engine 1 — Fundamentals (WHAT to buy): Growing revenue (10%+ YoY), positive/expanding profit margins, manageable debt, strong competitive moat, consistent cash flow.",
-            "Engine 2 — Technicals (WHEN to buy): Price in uptrend (above SMA 50), healthy RSI (40–68, not wildly overbought), clear Support level for placing a tight Stop-Loss.",
+            "Engine 2 — Technicals (WHEN to buy): Price in uptrend (above SMA 50), healthy RSI (40-68, not wildly overbought), clear Support level for placing a tight Stop-Loss.",
             "Catalyst & News Check: Check recent earnings (10-Q / quarterly results) and major news. Never enter blindly right before an uncertain earnings gambling event without a plan.",
             "Risk-Reward Math: Entry = 100, Stop-Loss = 94 (risk = 6), Target = 115 (reward = 15) -> R:R = 1:2.5 (GOOD business trade).",
         ],
@@ -131,7 +131,7 @@ CURRICULUM_SECTIONS: list[dict[str, Any]] = [
             "Expectancy Formula: (Win% x Avg Win) - (Loss% x Avg Loss). Even winning only 45% of trades makes serious money if winners are +18% and losers are cut at -6%!",
             "Zero Attachment: Never say 'I love this company' or 'It owes me my money back.' Judge strictly by today's numbers.",
             "Pre-Defined Exit: Decide your Stop-Loss and Target BEFORE clicking Buy. Once money is live, emotions distort judgment.",
-            "Position Sizing = Survival: Never risk more than 1%–2% of your total capital on a single trade's stop-loss. One bad trade must NEVER blow up your account.",
+            "Position Sizing = Survival: Never risk more than 1%-2% of your total capital on a single trade's stop-loss. One bad trade must NEVER blow up your account.",
             "Cash Is a Position: When setups are weak or market is crashing, sitting in cash is a smart, active business decision.",
         ],
         "action_rule": "Write a 1-sentence business thesis + Stop-Loss + Target before every trade. If the stop hits, exit like a robot — zero debate.",
@@ -149,14 +149,14 @@ CURRICULUM_SECTIONS: list[dict[str, Any]] = [
             "Consistency beats brilliance. Boring, repeatable discipline outperforms impulsive genius every decade."
         ),
         "key_points": [
-            "DO paper trade first for 20–30 documented trades until your process is calm and consistent.",
-            "DO keep a 10%–20% cash buffer for crashes and high-conviction opportunities.",
-            "DO diversify intelligently (e.g., max 15%–25% in any single stock, spread across 4–8 uncorrelated businesses/sectors).",
+            "DO paper trade first for 20-30 documented trades until your process is calm and consistent.",
+            "DO keep a 10%-20% cash buffer for crashes and high-conviction opportunities.",
+            "DO diversify intelligently (e.g., max 15%-25% in any single stock, spread across 4-8 uncorrelated businesses/sectors).",
             "DO check Risk-to-Reward (>= 1:2) and set a hard Stop-Loss on every swing/active trade.",
             "DO log every trade in a journal: Entry, Exit, Thesis, Mistake, Lesson.",
             "DO review your portfolio weekly/monthly on a schedule — NOT every 5 minutes.",
         ],
-        "action_rule": "Keep a compact customized watchlist (5–10 quality stocks you actually track) instead of staring at 500 random tickers.",
+        "action_rule": "Keep a compact customized watchlist (5-10 quality stocks you actually track) instead of staring at 500 random tickers.",
         "trap_to_avoid": "Skipping the journal because you 'remember why you bought it.' Memory lies to protect our ego; written logs tell the truth.",
     },
     {
@@ -175,7 +175,7 @@ CURRICULUM_SECTIONS: list[dict[str, Any]] = [
             "DON'T use leverage, margin loans, or naked options as a beginner (they multiply losses fast and can wipe out 100%).",
             "DON'T average down blindly on a crashing stock ('it fell 40%, let me put MORE money in!'). Only add to winners or verified quality at planned levels.",
             "DON'T FOMO-buy a stock that already spiked +25% in 3 days straight.",
-            "DON'T invest rent money, emergency savings, or money you need within the next 1–2 years.",
+            "DON'T invest rent money, emergency savings, or money you need within the next 1-2 years.",
             "DON'T move your Stop-Loss LOWER just to avoid booking a small planned loss.",
         ],
         "action_rule": "If someone promises 'guaranteed 10% every month' in stocks, treat it as a 100% scam or hidden blow-up risk.",
@@ -200,7 +200,7 @@ CURRICULUM_SECTIONS: list[dict[str, Any]] = [
             "Gate 5 — Math Works: Is potential Reward at least 2x my Risk (R:R >= 2.0)? (Yes / No)",
             "Gate 6 — Position Cap: Does this keep single-stock exposure <= 20% and account risk <= 1.5%? (Yes / No)",
         ],
-        "action_rule": "6/6 Green = Execute according to plan. 4–5/6 = Put on Watchlist and wait for better price. <=3/6 = HARD PASS.",
+        "action_rule": "6/6 Green = Execute according to plan. 4-5/6 = Put on Watchlist and wait for better price. <=3/6 = HARD PASS.",
         "trap_to_avoid": "Bending your own rules 'just this once.' Every broken rule trains a bad habit.",
     },
 ]
@@ -228,7 +228,7 @@ GLOSSARY_TERMS: dict[str, dict[str, str]] = {
     },
     "rsi": {
         "term": "RSI (Relative Strength Index)",
-        "kid_version": "A 0-to-100 speedometer. Above 70 = running too hot; below 30 = heavily beaten down; 45–68 = healthy cruise speed.",
+        "kid_version": "A 0-to-100 speedometer. Above 70 = running too hot; below 30 = heavily beaten down; 45-68 = healthy cruise speed.",
         "business_note": "Never use RSI alone; combine it with trend (SMA 50) and support levels.",
     },
     "sma": {
@@ -269,7 +269,7 @@ GLOSSARY_TERMS: dict[str, dict[str, str]] = {
     "risk reward": {
         "term": "Risk-to-Reward Ratio (R:R)",
         "kid_version": "Never risk Rs. 100 just to win Rs. 50. Risk Rs. 100 only when the realistic upside is Rs. 200+.",
-        "business_note": "Minimum 1:2 R:R lets you stay profitable even if only 40%–45% of your trades succeed.",
+        "business_note": "Minimum 1:2 R:R lets you stay profitable even if only 40%-45% of your trades succeed.",
     },
     "paper trading": {
         "term": "Paper Trading",

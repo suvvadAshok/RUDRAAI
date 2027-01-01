@@ -7,6 +7,6 @@ from job_search_tool.resume.pdf_generator import generate_resume_pdf
 __all__ = [
     "build_all_resumes",
     "export_resume_markdown",
-    "tailor_resume_for_job",
     "generate_resume_pdf",
+    "tailor_resume_for_job",
 ]

@@ -72,7 +72,7 @@ async def _fetch_greenhouse_board(client: httpx.AsyncClient, slug: str) -> list[
                 "category": "remote",
                 "source": f"Greenhouse ({slug})",
                 "source_url": str(j.get("absolute_url") or ""),
-                "date_found": updated or datetime.date.today().isoformat(),
+                "date_found": updated or datetime.datetime.now(tz=datetime.timezone.utc).date().isoformat(),
                 "salary": "",
                 "tags": [],
                 "description": _clean_html(j.get("content") or ""),
@@ -107,7 +107,7 @@ async def _fetch_ashby_board(client: httpx.AsyncClient, slug: str) -> list[dict[
                 "category": cat,
                 "source": f"Ashby ({slug})",
                 "source_url": str(j.get("jobUrl") or j.get("applyUrl") or ""),
-                "date_found": str(j.get("publishedAt") or datetime.date.today().isoformat())[:10],
+                "date_found": str(j.get("publishedAt") or datetime.datetime.now(tz=datetime.timezone.utc).date().isoformat())[:10],
                 "salary": "",
                 "tags": [],
                 "description": _clean_html(j.get("descriptionHtml") or j.get("descriptionPlain") or ""),
@@ -140,7 +140,7 @@ async def _fetch_lever_board(client: httpx.AsyncClient, slug: str) -> list[dict[
             dt = (
                 datetime.datetime.fromtimestamp(int(created) / 1000.0, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
                 if isinstance(created, (int, float))
-                else datetime.date.today().isoformat()
+                else datetime.datetime.now(tz=datetime.timezone.utc).date().isoformat()
             )
             out.append({
                 "title": str(j.get("text") or "").strip(),

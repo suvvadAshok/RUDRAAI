@@ -10,13 +10,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from stock_market_tool.config import load_preferences, update_preferences
-from stock_market_tool.learning.curriculum import get_lesson, list_lessons
-from stock_market_tool.learning.pdf_generator import generate_learning_pdf
-from stock_market_tool.market_tools.advisor import analyze_single_stock_complete, run_customized_dashboard
-from stock_market_tool.paper_trading.engine import paper_engine
-from stock_market_tool.paper_trading.pdf_generator import generate_paper_trading_pdf
-from stock_market_tool.paper_trading.stock_selector import evaluate_stock_for_paper_trade
+from stock_market_tool.config import update_preferences  # noqa: E402
+from stock_market_tool.learning.curriculum import get_lesson, list_lessons  # noqa: E402
+from stock_market_tool.learning.pdf_generator import generate_learning_pdf  # noqa: E402
+from stock_market_tool.market_tools.advisor import analyze_single_stock_complete, run_customized_dashboard  # noqa: E402
+from stock_market_tool.paper_trading.engine import paper_engine  # noqa: E402
+from stock_market_tool.paper_trading.pdf_generator import generate_paper_trading_pdf  # noqa: E402
+from stock_market_tool.paper_trading.stock_selector import evaluate_stock_for_paper_trade  # noqa: E402
 
 
 def main() -> None:

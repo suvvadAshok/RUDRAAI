@@ -6,6 +6,6 @@ from stock_market_tool.paper_trading.stock_selector import evaluate_stock_for_pa
 
 __all__ = [
     "PaperTradingEngine",
-    "paper_engine",
     "evaluate_stock_for_paper_trade",
+    "paper_engine",
 ]

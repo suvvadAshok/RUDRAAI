@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import datetime
 import json
-from pathlib import Path
 from typing import Any
 
 from reportlab.lib import colors
@@ -87,7 +86,7 @@ def run_live_job_and_freelance_scout(
     for i, f in enumerate(freelance_top, 1):
         f["id"] = f"FRL-{i:02d}"
 
-    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    now_str = datetime.datetime.now(tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     remote_payload = {
         "updated_at": now_str,
         "source_counts": raw["source_counts"],
@@ -139,7 +138,7 @@ def generate_morning_briefing(
     freelance_payload: dict[str, Any],
 ) -> tuple[str, str]:
     """Generates clean Markdown + PDF Morning Review Briefing separating Remote Jobs & Freelancing Jobs."""
-    now_str = remote_payload.get("updated_at") or datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    now_str = remote_payload.get("updated_at") or datetime.datetime.now(tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     rem_jobs = remote_payload.get("jobs") or []
     frl_jobs = freelance_payload.get("live_gigs") or []
     channels = freelance_payload.get("curated_freelance_channels") or CURATED_FREELANCE_CHANNELS
@@ -147,7 +146,7 @@ def generate_morning_briefing(
     # --- 1. Markdown Briefing ---
     md = [
         "# RUDRA Morning Career Briefing — Ashok Kumar Suvvada",
-        f"**Target Focus:** Full-Stack Software Engineer (Next.js / React / TypeScript / Node.js / Python FastAPI / AWS / AI)",
+        "**Target Focus:** Full-Stack Software Engineer (Next.js / React / TypeScript / Node.js / Python FastAPI / AWS / AI)",
         f"**Generated:** {now_str}  |  **Sources Surfaced:** {remote_payload.get('source_counts', {})}",
         "",
         "---",

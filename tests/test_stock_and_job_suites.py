@@ -56,13 +56,13 @@ def test_stock_patterns_advisor_chart_and_paper_engine(tmp_path: Path):
         o = px
         c = round(px + (0.9 if i % 3 != 0 else -0.35), 2)
         h = round(max(o, c) + 0.8, 2)
-        l = round(min(o, c) - 0.6, 2)
+        low = round(min(o, c) - 0.6, 2)
         candles.append({
             "date": f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}",
             "timestamp": 1767225600 + i * 86400,
             "open": o,
             "high": h,
-            "low": l,
+            "low": low,
             "close": c,
             "volume": 1_200_000 + i * 15_000,
         })
@@ -139,7 +139,7 @@ def test_job_search_resume_matcher_and_prep(tmp_path: Path):
 
 
 def test_rudra_tools_and_api_routes_registered():
-    import app.tools  # noqa: F401
+    import app.tools
     from app.factory import create_app
     from app.safety.policy import TOOL_POLICY_MAP
     from app.tools.registry import tool_registry

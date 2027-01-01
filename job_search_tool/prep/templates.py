@@ -1,8 +1,6 @@
 """High-Converting Cover Note & Freelance Proposal Templates Grounded Strictly in Verified Projects."""
 from __future__ import annotations
 
-from typing import Any
-
 from job_search_tool.profile import load_profile
 
 
@@ -36,7 +34,7 @@ def generate_freelance_proposal(
     *,
     client_or_project: str,
     project_scope: str = "Full-Stack Web App / AI Integration",
-    rate_hint: str = "$40–$55/hr (or fixed milestone)",
+    rate_hint: str = "$40-$55/hr (or fixed milestone)",
 ) -> str:
     prof = load_profile()
     return (

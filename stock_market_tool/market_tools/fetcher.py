@@ -63,8 +63,8 @@ def fetch_stock_history(
                 volumes = quote.get("volume") or []
 
                 candles: list[dict[str, Any]] = []
-                for ts, o, h, l, c, v in zip(timestamps, opens, highs, lows, closes, volumes):
-                    if c is None or o is None or h is None or l is None:
+                for ts, o, h, low, c, v in zip(timestamps, opens, highs, lows, closes, volumes, strict=False):
+                    if c is None or o is None or h is None or low is None:
                         continue
                     dt = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
                     candles.append(
@@ -73,7 +73,7 @@ def fetch_stock_history(
                             "timestamp": int(ts),
                             "open": round(float(o), 2),
                             "high": round(float(h), 2),
-                            "low": round(float(l), 2),
+                            "low": round(float(low), 2),
                             "close": round(float(c), 2),
                             "volume": int(v or 0),
                         }
@@ -189,6 +189,7 @@ def fetch_vendor_fundamentals(ticker: str, quarters: int = 4) -> str:
             encoding="utf-8",
             errors="replace",
             timeout=25,
+            check=False,
         )
         return (proc.stdout or "").strip()[:1600]
     except Exception:

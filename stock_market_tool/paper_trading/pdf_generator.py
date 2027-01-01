@@ -49,7 +49,7 @@ def generate_paper_trading_pdf(output_path: Path = DEFAULT_PLAYBOOK_PATH) -> str
     banner = Table(
         [
             [Paragraph("PAPER TRADING, GRAPH READING & STOCK SELECTION PLAYBOOK", styles["title"])],
-            [Paragraph(f"RUDRA Stock Studio  |  Pure Business Execution System  |  {datetime.date.today().isoformat()}", styles["sub"])],
+            [Paragraph(f"RUDRA Stock Studio  |  Pure Business Execution System  |  {datetime.datetime.now(tz=datetime.timezone.utc).date().isoformat()}", styles["sub"])],
         ],
         colWidths=[174 * mm],
     )
@@ -88,7 +88,7 @@ def generate_paper_trading_pdf(output_path: Path = DEFAULT_PLAYBOOK_PATH) -> str
         ["2. Levels", "40-Day Support & Resistance", "Bouncing off Support or breaking Resistance", "Stuck right under heavy ceiling"],
         ["3. Speed", "RSI (14) Panel", "45 to 68 (healthy cruise momentum)", "> 75 (overbought FOMO) or free-fall"],
         ["4. Fuel", "Volume Bars", "Green up-days have 1.5x+ avg volume", "Breakout on tiny weak volume"],
-        ["5. Candle", "Last 1–2 Candlesticks", "Bullish Engulfing / Hammer at support", "Shooting Star / Bearish Engulfing"],
+        ["5. Candle", "Last 1-2 Candlesticks", "Bullish Engulfing / Hammer at support", "Shooting Star / Bearish Engulfing"],
     ]
     c_tbl = Table(chart_steps, colWidths=[22 * mm, 42 * mm, 56 * mm, 54 * mm])
     c_tbl.setStyle(TableStyle([
@@ -112,9 +112,9 @@ def generate_paper_trading_pdf(output_path: Path = DEFAULT_PLAYBOOK_PATH) -> str
     rubric = [
         ["Pillar", "Max Pts", "Exact Measurement Criteria"],
         ["1. Trend Alignment", "25 pts", "Price above SMA 50 (+15), above SMA 20 (+5), SMA 20 > SMA 50 (+5)"],
-        ["2. Momentum Health", "20 pts", "RSI(14) in 45–65 sweet spot (+20); overbought >74 penalized (+4)"],
+        ["2. Momentum Health", "20 pts", "RSI(14) in 45-65 sweet spot (+20); overbought >74 penalized (+4)"],
         ["3. Liquidity & Volume", "15 pts", "Average daily volume >= 500k shares + strong up-day volume confirmation"],
-        ["4. Risk Tightness", "20 pts", "Clean stop-loss within 4%–7.5% of entry (tight controllable downside)"],
+        ["4. Risk Tightness", "20 pts", "Clean stop-loss within 4%-7.5% of entry (tight controllable downside)"],
         ["5. Structure & MACD", "20 pts", "Price close to support floor (<=7%) + positive MACD histogram"],
     ]
     r_tbl = Table(rubric, colWidths=[42 * mm, 20 * mm, 112 * mm])
@@ -132,7 +132,7 @@ def generate_paper_trading_pdf(output_path: Path = DEFAULT_PLAYBOOK_PATH) -> str
     story.append(r_tbl)
     story.append(Spacer(1, 3 * mm))
     story.append(Paragraph(
-        "<b>Scoring Rule:</b> <b>78–100 = Grade A (Execute on Plan)</b>  |  <b>62–77 = Grade B (Watchlist / Wait for Pullback)</b>  |  <b>Below 62 = SKIP (Protect Capital)</b>.",
+        "<b>Scoring Rule:</b> <b>78-100 = Grade A (Execute on Plan)</b>  |  <b>62-77 = Grade B (Watchlist / Wait for Pullback)</b>  |  <b>Below 62 = SKIP (Protect Capital)</b>.",
         styles["body"],
     ))
 
@@ -141,7 +141,7 @@ def generate_paper_trading_pdf(output_path: Path = DEFAULT_PLAYBOOK_PATH) -> str
     story.append(HRFlowable(width="100%", thickness=1, color=GREEN, spaceAfter=4))
     for w in [
         "<b>Week 1 (Observation):</b> Customize your 5-stock watchlist in RUDRA. Read 1 chart per day and note Support, Resistance, SMA50, and RSI without trading.",
-        "<b>Week 2 (Small Planned Paper Trades):</b> Take 3–5 Grade-A paper buys ONLY with written thesis, stop-loss, and target.",
+        "<b>Week 2 (Small Planned Paper Trades):</b> Take 3-5 Grade-A paper buys ONLY with written thesis, stop-loss, and target.",
         "<b>Week 3 (Stop-Loss Discipline):</b> Practice exiting instantly when a stop hits and booking profits at Target 1 — zero hesitation.",
         "<b>Week 4 (Audit Expectancy):</b> Review RUDRA's Business Scorecard (Win Rate, Avg Win vs Avg Loss, Expectancy). Fix your #1 recurring mistake.",
     ]:

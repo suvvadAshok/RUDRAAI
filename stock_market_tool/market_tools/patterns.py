@@ -66,9 +66,9 @@ def _compute_atr(candles: list[dict[str, Any]], period: int = 14) -> float:
     trs: list[float] = []
     for i in range(1, len(candles)):
         h = candles[i]["high"]
-        l = candles[i]["low"]
+        low = candles[i]["low"]
         pc = candles[i - 1]["close"]
-        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        trs.append(max(h - low, abs(h - pc), abs(low - pc)))
     recent = trs[-period:]
     return round(sum(recent) / max(1, len(recent)), 2)
 
@@ -103,7 +103,7 @@ def analyze_technicals_and_patterns(history: dict[str, Any]) -> dict[str, Any]:
     # MACD (12, 26, 9)
     ema12 = _ema(closes, 12)
     ema26 = _ema(closes, 26)
-    macd_line = [a - b for a, b in zip(ema12, ema26)]
+    macd_line = [a - b for a, b in zip(ema12, ema26, strict=False)]
     signal_line = _ema(macd_line, 9)
     macd_val = round(macd_line[-1], 3)
     macd_sig = round(signal_line[-1], 3)

@@ -64,7 +64,7 @@ COUNTRY_LOCK_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         re.IGNORECASE,
     )),
     ("WWR/Title Hidden Non-India Country", re.compile(
-        r"(?:Headquarters:\s*(?:Remote\s*[-–,;]\s*)?(?:United\s+States|US\b|USA\b|Canada|Brazil|UK\b|United\s+Kingdom|Germany|France|Spain|Mexico|Europe|Australia))|"
+        r"(?:Headquarters:\s*(?:Remote\s*[-\u2013,;]\s*)?(?:United\s+States|US\b|USA\b|Canada|Brazil|UK\b|United\s+Kingdom|Germany|France|Spain|Mexico|Europe|Australia))|"
         r"(?:Headquarters:\s*(?:Canada|United\s+States|US|UK|Brazil|Germany)\s+Remote)|"
         r"(?:\|\s*(?:US|USA|Canada|UK|EU|Europe|EMEA|LATAM|Japan|Singapore)\s*\|)|"
         r"(?:\((?:US|USA|Canada|UK|EU|Europe|EMEA|LATAM|Japan|Singapore|Japan,\s*Singapore|San\s+Francisco|New\s+York|London|Berlin)\))",

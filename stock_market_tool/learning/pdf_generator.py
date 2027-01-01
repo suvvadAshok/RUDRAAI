@@ -166,7 +166,7 @@ def generate_learning_pdf(output_path: Path = DEFAULT_PDF_PATH) -> str:
             Paragraph("STOCK MARKET MASTERY GUIDE<br/><font size='11' color='#93c5fd'>Step-by-Step • Kid-Simple Explanations • Pure Business Mindset</font>", styles["cover_title"]),
         ], [
             Paragraph(
-                f"Prepared by RUDRA Stock Studio for Ashok  |  Generated: {datetime.date.today().isoformat()}<br/>"
+                f"Prepared by RUDRA Stock Studio for Ashok  |  Generated: {datetime.datetime.now(tz=datetime.timezone.utc).date().isoformat()}<br/>"
                 "Zero sentiments. Zero heart feelings. Zero hype. Just clear business logic, charts, risk math, and repeatable rules.",
                 styles["cover_sub"],
             )
@@ -197,7 +197,7 @@ def generate_learning_pdf(output_path: Path = DEFAULT_PDF_PATH) -> str:
         "The 6 deadly mistakes that wipe out beginners",
         "Your 60-second 6-gate Green-Light pre-trade filter",
     ]
-    for sec, desc in zip(CURRICULUM_SECTIONS, toc_desc):
+    for sec, desc in zip(CURRICULUM_SECTIONS, toc_desc, strict=False):
         toc_rows.append([
             Paragraph(f"<b>{sec['id']}</b>", styles["small"]),
             Paragraph(f"<b>{sec['title'].split(': ', 1)[-1]}</b>", styles["small"]),
@@ -271,10 +271,10 @@ def generate_learning_pdf(output_path: Path = DEFAULT_PDF_PATH) -> str:
     story.append(Paragraph("Quick Reference: Business DOs vs Emotional DON'Ts", styles["h1"]))
     do_dont_rows = [
         ["DO (Pure Business Mindset)", "DON'T (Emotional Account Destroyers)"],
-        ["Paper trade 20–30 planned trades first", "Jump in with real money after 1 YouTube video"],
+        ["Paper trade 20-30 planned trades first", "Jump in with real money after 1 YouTube video"],
         ["Set hard Stop-Loss BEFORE entering", "Hold losing stocks hoping 'it will come back'"],
         ["Check Trend (SMA 50) + RSI + Support", "FOMO-buy after a +25% vertical spike"],
-        ["Risk max 1%–1.5% of account per trade", "Put 80% of savings into one 'hot tip'"],
+        ["Risk max 1%-1.5% of account per trade", "Put 80% of savings into one 'hot tip'"],
         ["Keep 15% cash buffer for real opportunities", "Use margin loans or naked options as a beginner"],
         ["Keep a clean trade journal & review weekly", "Stare at 1-minute candles every 5 minutes"],
     ]

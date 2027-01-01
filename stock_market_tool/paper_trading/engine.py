@@ -175,7 +175,7 @@ class PaperTradingEngine:
                     "stop_loss": sl_val,
                     "target_1": t1_val,
                     "thesis": clean_thesis,
-                    "opened_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    "opened_at": datetime.datetime.now(tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                 }
             acct["cash"] = round(float(acct["cash"]) - notional, 2)
             realized_pnl = None
@@ -198,7 +198,7 @@ class PaperTradingEngine:
                 0,
                 {
                     "id": f"cl_{uuid.uuid4().hex[:8]}",
-                    "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    "timestamp": datetime.datetime.now(tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                     "symbol": sym,
                     "currency": currency,
                     "qty": quantity,
@@ -213,7 +213,7 @@ class PaperTradingEngine:
 
         entry = {
             "id": f"pt_{uuid.uuid4().hex[:8]}",
-            "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "timestamp": datetime.datetime.now(tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "side": clean_side,
             "symbol": sym,
             "qty": quantity,

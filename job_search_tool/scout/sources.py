@@ -32,7 +32,7 @@ CURATED_FREELANCE_CHANNELS: list[dict[str, Any]] = [
         "url": "https://weworkremotely.com/categories/remote-full-stack-programming-jobs",
         "best_for": "Global startups hiring remote full-stack engineers (full-time & contract)",
         "target_stack": ["Next.js", "React", "TypeScript", "Node.js", "Python", "AWS"],
-        "typical_rate": "$30–$65/hr or $3k–$7k/mo (India-remote friendly roles)",
+        "typical_rate": "$30-$65/hr or $3k-$7k/mo (India-remote friendly roles)",
         "action_tip": "Filter for 'Anywhere in the World' & 'Contract' tags; apply directly with TrialNest + AdManager + MakeACall MCP links.",
     },
     {
@@ -40,7 +40,7 @@ CURATED_FREELANCE_CHANNELS: list[dict[str, Any]] = [
         "url": "https://arc.dev/remote-jobs/full-stack",
         "best_for": "US/EU startups hiring vetted India/global full-stack & AI engineers",
         "target_stack": ["React", "Next.js", "TypeScript", "Node.js", "Python/FastAPI"],
-        "typical_rate": "$35–$75/hr contract | $50k–$95k/yr remote",
+        "typical_rate": "$35-$75/hr contract | $50k-$95k/yr remote",
         "action_tip": "Complete developer profile highlighting production TrialNest (~500k docs) + AI/MCP builds.",
     },
     {
@@ -48,7 +48,7 @@ CURATED_FREELANCE_CHANNELS: list[dict[str, Any]] = [
         "url": "https://contra.com/discover/projects",
         "best_for": "Zero-commission SaaS MVP, Next.js web app, and AI integration projects",
         "target_stack": ["Next.js", "Tailwind", "Prisma", "AI Integrations", "Stripe/APIs"],
-        "typical_rate": "$1,500–$8,000 fixed MVP | $40–$75/hr",
+        "typical_rate": "$1,500-$8,000 fixed MVP | $40-$75/hr",
         "action_tip": "Publish 3 visual case studies: AdManager (AI SaaS), TrialNest (500k Search), MakeACall MCP (AI Voice).",
     },
     {
@@ -56,7 +56,7 @@ CURATED_FREELANCE_CHANNELS: list[dict[str, Any]] = [
         "url": "https://www.upwork.com/nx/search/jobs/?q=next.js+python+full+stack+ai&sort=recency",
         "best_for": "Immediate weekly freelance cashflow — SaaS MVPs, AI wrappers, MCP servers, Next.js migrations",
         "target_stack": ["Next.js", "TypeScript", "Node.js", "FastAPI", "OpenAI/Gemini", "MCP"],
-        "typical_rate": "$25–$55/hr starter -> $60–$85/hr after 3 reviews",
+        "typical_rate": "$25-$55/hr starter -> $60-$85/hr after 3 reviews",
         "action_tip": "Target jobs posted <2 hrs ago with <10 proposals; send 60-second Loom + working demo of AdManager/MakeACall.",
     },
     {
@@ -64,15 +64,15 @@ CURATED_FREELANCE_CHANNELS: list[dict[str, Any]] = [
         "url": "https://wellfound.com/role/r/full-stack-engineer",
         "best_for": "Seed/Series-A AI startups looking for fast-moving full-stack engineers",
         "target_stack": ["Next.js", "React", "TypeScript", "Python", "LLMs"],
-        "typical_rate": "$45k–$90k/yr remote or $35–$65/hr contract",
+        "typical_rate": "$45k-$90k/yr remote or $35-$65/hr contract",
         "action_tip": "Message founders directly with a 4-line note referencing their product + your RUDRA/AdManager architecture.",
     },
     {
         "platform": "Lemon.io & Gun.io (Vetted Remote Contractors)",
         "url": "https://lemon.io/for-developers/",
-        "best_for": "Long-term 3–12 month startup contracts with zero client hunting",
+        "best_for": "Long-term 3-12 month startup contracts with zero client hunting",
         "target_stack": ["React", "Next.js", "Node.js", "TypeScript", "Python"],
-        "typical_rate": "$40–$70/hr steady monthly retainer",
+        "typical_rate": "$40-$70/hr steady monthly retainer",
         "action_tip": "Apply with 3+ years full-stack profile; emphasize end-to-end ownership from UI to AWS/DB.",
     },
     {
@@ -80,7 +80,7 @@ CURATED_FREELANCE_CHANNELS: list[dict[str, Any]] = [
         "url": "https://cutshort.io/jobs/remote-full-stack-developer-jobs",
         "best_for": "Fast-response remote full-stack & contract roles specifically open to India timezone",
         "target_stack": ["React", "Next.js", "Node.js", "Python", "AWS"],
-        "typical_rate": "₹14–₹28 LPA remote full-time | ₹1.5L–₹3L/mo contract",
+        "typical_rate": "₹14-₹28 LPA remote full-time | ₹1.5L-₹3L/mo contract",
         "action_tip": "Great parallel backup track while interviewing for USD remote roles.",
     },
 ]
@@ -104,7 +104,7 @@ def _fetch_weworkremotely_rss() -> list[dict[str, Any]]:
         ("https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss", "Front-End"),
     ]
     out: list[dict[str, Any]] = []
-    today = datetime.date.today().isoformat()
+    today = datetime.datetime.now(tz=datetime.timezone.utc).date().isoformat()
     headers = {"User-Agent": USER_AGENT}
     for url, cat in feeds:
         try:
@@ -201,7 +201,7 @@ def _fetch_remoteok() -> list[dict[str, Any]]:
                 jtype = "Contract / Freelance" if any(t.lower() in FREELANCE_KEYWORDS for t in tags) else "Full-Time"
                 sal_min = j.get("salary_min") or 0
                 sal_max = j.get("salary_max") or 0
-                sal = f"${sal_min:,}–${sal_max:,}/yr" if sal_min and sal_max else ""
+                sal = f"${sal_min:,}-${sal_max:,}/yr" if sal_min and sal_max else ""
                 out.append({
                     "title": title,
                     "company": str(j.get("company") or "").strip(),
@@ -237,7 +237,7 @@ def _fetch_jobicy() -> list[dict[str, Any]]:
                     sal_min = j.get("annualSalaryMin")
                     sal_max = j.get("annualSalaryMax")
                     curr = j.get("salaryCurrency") or "USD"
-                    sal = f"{curr} {sal_min}–{sal_max}" if sal_min and sal_max else ""
+                    sal = f"{curr} {sal_min}-{sal_max}" if sal_min and sal_max else ""
                     out.append({
                         "title": title,
                         "company": html.unescape(str(j.get("companyName") or "").strip()),
@@ -248,7 +248,7 @@ def _fetch_jobicy() -> list[dict[str, Any]]:
                         "source_url": str(j.get("url") or ""),
                         "date_found": str(j.get("pubDate") or "")[:10],
                         "salary": sal,
-                        "tags": [tag] + (j.get("jobIndustry") or [])[:4],
+                        "tags": [tag, *(j.get("jobIndustry") or [])[:4]],
                         "description": desc,
                     })
         except Exception:
@@ -314,7 +314,7 @@ def _fetch_himalayas() -> list[dict[str, Any]]:
                         "source": "Himalayas",
                         "source_url": str(j.get("applicationLink") or j.get("guid") or ""),
                         "date_found": datetime.datetime.fromtimestamp(int(j["pubDate"]), tz=datetime.timezone.utc).strftime("%Y-%m-%d") if str(j.get("pubDate", "")).isdigit() else str(j.get("pubDate") or "")[:10],
-                        "salary": f"{j.get('currency', 'USD')} {j.get('minSalary')}–{j.get('maxSalary')}" if j.get("minSalary") and j.get("maxSalary") else "",
+                        "salary": f"{j.get('currency', 'USD')} {j.get('minSalary')}-{j.get('maxSalary')}" if j.get("minSalary") and j.get("maxSalary") else "",
                         "tags": list(j.get("categories") or [])[:8],
                         "description": desc,
                     })

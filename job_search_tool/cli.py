@@ -9,9 +9,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from job_search_tool.prep.coach import analyze_candidate_readiness, build_interview_prep_kit
-from job_search_tool.resume.builder import build_all_resumes, tailor_resume_for_job
-from job_search_tool.scout.briefing import run_live_job_and_freelance_scout
+from job_search_tool.prep.coach import analyze_candidate_readiness, build_interview_prep_kit  # noqa: E402
+from job_search_tool.resume.builder import build_all_resumes, tailor_resume_for_job  # noqa: E402
+from job_search_tool.scout.briefing import run_live_job_and_freelance_scout  # noqa: E402
 
 
 def main() -> None:

@@ -65,10 +65,10 @@ def render_stock_chart(
 
     # Panel 1: Candlesticks
     bar_w = 0.62
-    for i, (o, h, l, c) in enumerate(zip(opens, highs, lows, closes)):
+    for i, (o, h, low, c) in enumerate(zip(opens, highs, lows, closes, strict=False)):
         up = c >= o
         color = "#22c55e" if up else "#ef4444"
-        ax_price.plot([i, i], [l, h], color=color, linewidth=1.0, zorder=2)
+        ax_price.plot([i, i], [low, h], color=color, linewidth=1.0, zorder=2)
         body_bottom = min(o, c)
         body_height = max(abs(c - o), (max(highs) - min(lows)) * 0.0025)
         rect = Rectangle((i - bar_w / 2, body_bottom), bar_w, body_height, facecolor=color, edgecolor=color, zorder=3)
@@ -114,7 +114,7 @@ def render_stock_chart(
         )
 
     # Panel 2: Volume
-    vol_colors = ["#22c55e" if c >= o else "#ef4444" for o, c in zip(opens, closes)]
+    vol_colors = ["#22c55e" if c >= o else "#ef4444" for o, c in zip(opens, closes, strict=False)]
     ax_vol.bar(xs, vols, color=vol_colors, width=0.65, alpha=0.8)
     ax_vol.set_ylabel("Volume", fontsize=8.5)
     ax_vol.grid(True, alpha=0.4)
@@ -144,7 +144,7 @@ def render_stock_chart(
 
     fig.text(
         0.5, 0.01,
-        f"RUDRA Stock Studio — Pure Business Analysis (Generated {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}) | Educational only, not financial advice.",
+        f"RUDRA Stock Studio — Pure Business Analysis (Generated {datetime.datetime.now(tz=datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}) | Educational only, not financial advice.",
         ha="center", fontsize=8, color="#64748b",
     )
 
