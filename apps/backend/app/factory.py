@@ -15,11 +15,13 @@ from app.api.v1.chat import router as chat_router
 from app.api.v1.email import router as email_router
 from app.api.v1.health import router as health_router
 from app.api.v1.health_monitor import router as health_monitor_router
+from app.api.v1.job_hunter import router as job_hunter_router
 from app.api.v1.memory import router as memory_router
 from app.api.v1.models import router as models_router
 from app.api.v1.organizer import router as organizer_router
 from app.api.v1.phone import router as phone_router
 from app.api.v1.providers import router as providers_router
+from app.api.v1.stock_studio import router as stock_studio_router
 from app.api.v1.telegram import router as telegram_router
 from app.api.v1.trader import router as trader_router
 from app.api.v1.voice import router as voice_router
@@ -133,6 +135,8 @@ def create_app(
         email_router,
         organizer_router,
         trader_router,
+        stock_studio_router,
+        job_hunter_router,
         phone_router,
     ]
     if include_voice:

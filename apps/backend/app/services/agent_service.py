@@ -492,8 +492,8 @@ class AgentService:
             _add("whatsapp_draft_message", "whatsapp_send_message", "connector_confirm_action")
         if has_w(msg, ("linkedin", "instagram", "social post")):
             _add("linkedin_get_profile", "linkedin_publish_post", "instagram_get_account", "instagram_publish_media", "connector_confirm_action")
-        if has_w(msg, ("job", "jobs", "career", "hiring", "cover letter", "application", "apply")):
-            _add("jobs_search_matches", "jobs_draft_application", "jobs_record_submission", "connector_confirm_action")
+        if has_w(msg, ("job", "jobs", "career", "hiring", "cover letter", "application", "apply", "resume", "cv", "freelance", "freelancing", "remote", "interview", "prep", "weworkremotely")):
+            _add("job_scout_remote_and_freelance", "job_build_or_tailor_resume", "job_prepare_for_role", "job_analyze_my_fit", "jobs_search_matches", "jobs_draft_application", "jobs_record_submission", "connector_confirm_action")
         if has_w(msg, ("vidora", "summarize video", "video summary", "video notes")):
             _add("vidora_submit_video", "vidora_get_summary", "vidora_ask_video")
         if has_w(msg, ("mcp", "mcp server", "mcp tools")):
@@ -512,8 +512,8 @@ class AgentService:
             _add("build_test_and_deploy_code", "write_or_edit_code_file", "deploy_workspace_to_cloud")
 
         # 6. Stocks / Investing
-        if has_w(msg, ("stock", "stocks", "invest", "investing", "ticker", "buffett", "berkshire", "13f", "pelosi", "congress", "portfolio", "nse", "nifty", "trade", "trades")):
-            _add("discover_top_stocks", "analyze_stock", "copycat_superinvestor_13f", "track_congress_pelosi_trades", "size_and_risk_check_portfolio", "get_portfolio_summary")
+        if has_w(msg, ("stock", "stocks", "invest", "investing", "ticker", "buffett", "berkshire", "13f", "pelosi", "congress", "portfolio", "nse", "nifty", "trade", "trades", "paper", "candlestick", "rsi", "sma", "chart", "pattern", "watchlist")):
+            _add("stock_customized_dashboard", "stock_customize_view", "stock_analyze_with_chart", "stock_learn_lesson", "stock_paper_trade", "discover_top_stocks", "analyze_stock", "copycat_superinvestor_13f", "track_congress_pelosi_trades", "size_and_risk_check_portfolio", "get_portfolio_summary")
 
         # 7. News
         if has_w(msg, ("news", "headline", "headlines", "current affairs", "breaking")):
@@ -2096,6 +2096,58 @@ class AgentService:
             res = tool_registry.execute_tool("build_test_and_deploy_code", {"task_description": task_desc, "auto_deploy": "deploy" in lower})
             if res.get("success"):
                 return res["result"].get("display_text", "Done."), [{"tool": "build_test_and_deploy_code", "arguments": {"task_description": task_desc[:50]}, "result": "Built & Tested"}]
+
+        # 0. Stock Studio (Learning, Paper Trading, Customized Stock Desk) & Job Hunter fast-paths
+        if any(k in lower for k in ["learn stock", "teach me stock", "stock market guide", "stock learning", "stock pdf", "what is rsi", "what is candlestick", "what is stop loss", "stock terms"]):
+            topic = "1"
+            for term in ("rsi", "candlestick", "stop loss", "support", "resistance", "pe", "eps", "sma", "macd", "volume", "paper trading", "market cap"):
+                if term in lower:
+                    topic = term
+                    break
+            res = tool_registry.execute_tool("stock_learn_lesson", {"topic": topic})
+            if res.get("success"):
+                data = _result_dict(res)
+                return data.get("display_text", "Done."), [{"tool": "stock_learn_lesson", "arguments": {"topic": topic}, "result": f"Served stock lesson ({topic})"}]
+
+        if any(k in lower for k in ["my stock desk", "custom stock", "my watchlist", "customized stock"]):
+            res = tool_registry.execute_tool("stock_customized_dashboard", {})
+            if res.get("success"):
+                data = _result_dict(res)
+                return data.get("display_text", "Done."), [{"tool": "stock_customized_dashboard", "arguments": {}, "result": "Loaded customized stock desk"}]
+
+        if any(k in lower for k in ["paper trading status", "paper portfolio", "paper trade status", "my paper trades"]):
+            res = tool_registry.execute_tool("stock_paper_trade", {"action": "status"})
+            if res.get("success"):
+                data = _result_dict(res)
+                return data.get("display_text", "Done."), [{"tool": "stock_paper_trade", "arguments": {"action": "status"}, "result": "Loaded paper trading portfolio"}]
+
+        if any(k in lower for k in ["remote jobs", "freelance jobs", "freelancing jobs", "job briefing", "scout jobs", "find remote job", "find freelance"]):
+            cat = "freelance" if ("freelanc" in lower and "remote" not in lower) else ("remote" if ("remote" in lower and "freelanc" not in lower) else "both")
+            refresh_flag = any(w in lower for w in ("refresh", "latest", "live", "surf", "update"))
+            res = tool_registry.execute_tool("job_scout_remote_and_freelance", {"category": cat, "refresh": refresh_flag, "top_n": 10})
+            if res.get("success"):
+                data = _result_dict(res)
+                return data.get("display_text", "Done."), [{"tool": "job_scout_remote_and_freelance", "arguments": {"category": cat, "refresh": refresh_flag}, "result": "Loaded ranked remote & freelance jobs"}]
+
+        if any(k in lower for k in ["build my resume", "generate resume", "my fullstack resume", "update my resume", "show my resume"]):
+            res = tool_registry.execute_tool("job_build_or_tailor_resume", {})
+            if res.get("success"):
+                data = _result_dict(res)
+                return data.get("display_text", "Done."), [{"tool": "job_build_or_tailor_resume", "arguments": {}, "result": "Built Full-Stack & Freelance Resume PDFs"}]
+
+        m_prep = re.search(r"\b(?:prepare|prep)\s+(?:me\s+)?for\s+(REM-\d+|FRL-\d+)\b", msg, re.IGNORECASE)
+        if m_prep:
+            jid = m_prep.group(1).upper()
+            res = tool_registry.execute_tool("job_prepare_for_role", {"job_id": jid})
+            if res.get("success"):
+                data = _result_dict(res)
+                return data.get("display_text", "Done."), [{"tool": "job_prepare_for_role", "arguments": {"job_id": jid}, "result": f"Generated prep kit for {jid}"}]
+
+        if any(k in lower for k in ["analyze my career", "analyze my skills", "analyze me for job", "am i ready for remote"]):
+            res = tool_registry.execute_tool("job_analyze_my_fit", {})
+            if res.get("success"):
+                data = _result_dict(res)
+                return data.get("display_text", "Done."), [{"tool": "job_analyze_my_fit", "arguments": {}, "result": "Analyzed Ashok's full-stack readiness"}]
 
         # 1. Analyze specific stock ticker (e.g. "Analyze stock NVDA", "Analyze RELIANCE.NS", "Check AAPL stock")
         non_ticker_words = {
