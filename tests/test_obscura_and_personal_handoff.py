@@ -192,7 +192,33 @@ def test_new_tools_registered_and_agent_fast_paths(tmp_path: Path, monkeypatch: 
     assert "Personal LinkedIn Composer Opened" in reply_li
     assert steps_li[0]["tool"] == "linkedin_personal_compose"
 
-    # Fast path 4: Obscura status
+    # Fast path 4: Natural "send <msg> to <number>" even without repeating "whatsapp"
+    res_wa_num = svc._try_assistant_fast_route("send hi to 6305749515", "send hi to 6305749515")
+    assert res_wa_num is not None
+    reply_num, steps_num = res_wa_num
+    assert "+916305749515" in reply_num
+    assert steps_num[0]["tool"] == "whatsapp_personal_compose"
+
+    # Fast path 5: Natural follow-up "send hi to Annayya" when WhatsApp is active in thread_ctx
+    res_wa_ctx = svc._try_assistant_fast_route(
+        "send hi to Annayya",
+        "send hi to annayya",
+        thread_ctx={"has_whatsapp": True},
+    )
+    assert res_wa_ctx is not None
+    reply_ctx, steps_ctx = res_wa_ctx
+    assert "Annayya" in reply_ctx
+    assert steps_ctx[0]["tool"] == "whatsapp_personal_compose"
+
+    # Fast path 6: Email prompt must NOT be hijacked by WhatsApp fast path
+    res_email = svc._try_assistant_fast_route(
+        "send email hi to test@example.com",
+        "send email hi to test@example.com",
+        thread_ctx={"has_whatsapp": True},
+    )
+    assert res_email is None
+
+    # Fast path 7: Obscura status
     res_obs = svc._try_assistant_fast_route("obscura status", "obscura status")
     assert res_obs is not None
     reply_obs, steps_obs = res_obs

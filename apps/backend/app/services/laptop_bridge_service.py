@@ -41,6 +41,8 @@ LAPTOP_REMOTE_TOOLS = frozenset({
     "upload_file",
     "open_url",
     "search_web",
+    "whatsapp_personal_compose",
+    "linkedin_personal_compose",
     "get_open_browser_tabs",
     "switch_browser_tab",
     "close_browser_tab",

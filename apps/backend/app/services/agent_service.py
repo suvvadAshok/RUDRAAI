@@ -313,6 +313,8 @@ class AgentService:
             recent_lower,
             ("folder", "local", "directory", "code", "codebase", "project", "file", "files", "edit", "fix", "resolve"),
         )
+        has_whatsapp = bool(re.search(r"\b(?:whatsapp|wa\.me)\b", recent_lower))
+        has_linkedin = "linkedin" in recent_lower
 
         facts: list[str] = []
         if active_project:
@@ -323,6 +325,10 @@ class AgentService:
             facts.append("platform=GitHub")
         if has_local_code:
             facts.append("scope=local folder inspection/edits")
+        if has_whatsapp:
+            facts.append("channel=Personal WhatsApp (use whatsapp_personal_compose / manage_personal_contact)")
+        if has_linkedin:
+            facts.append("channel=Personal LinkedIn (use linkedin_personal_compose)")
 
         summary_line = (
             f"\n[ACTIVE THREAD CONTEXT (ongoing conversation, turn {len(history_messages)}): "
@@ -339,6 +345,8 @@ class AgentService:
             "has_vercel_error": has_vercel_error,
             "has_github": has_github,
             "has_local_code": has_local_code,
+            "has_whatsapp": has_whatsapp,
+            "has_linkedin": has_linkedin,
             "summary_line": summary_line,
         }
 
@@ -580,6 +588,10 @@ class AgentService:
                     _add("list_directory", "read_file_content", "patch_file_content", "write_file_content", "grep_in_files", "run_project_check")
                 if has_w(hist, ("github", "push", "main", "repo")) and has_w(msg, ("push", "main", "branch", "repo", "github")):
                     _add("github_push_local_folder", "github_confirm_action")
+                if has_w(hist, ("whatsapp", "wa")):
+                    _add("whatsapp_personal_compose", "manage_personal_contact", "call_or_message_on_phone")
+                if has_w(hist, ("linkedin",)):
+                    _add("linkedin_personal_compose", "linkedin_publish_post")
 
         return [by_name[name] for name in ordered[:max_tools]]
 
@@ -1783,15 +1795,54 @@ class AgentService:
             return f"⚠️ **Personal Contacts:** {data.get('error') or res.get('error')}", []
 
         # 3d. Personal WhatsApp Handoff (existing personal WhatsApp Desktop/Web — no Meta Business needed!)
-        m_wa = re.search(
-            r"^(?:please\s+)?(?:send\s+(?:a\s+)?)?whatsapp(?:\s+message)?\s+(?:to\s+)?([^\n:]+?)\s*(?:saying|:|-)\s+(.+)$",
-            msg,
-            re.IGNORECASE | re.DOTALL,
-        )
-        if m_wa:
-            recip = m_wa.group(1).strip()
-            body = m_wa.group(2).strip()
-            res = tool_registry.execute_tool("whatsapp_personal_compose", {"recipient": recip, "message": body})
+        # Supports natural phrasing:
+        #   - "whatsapp Mom saying Reaching in 15 mins"
+        #   - "send hi to 6305749515" / "send hi to 6305749515 on whatsapp"
+        #   - "send hi to Annayya" (when WhatsApp is active in the conversation thread)
+        #   - "text Mom saying On my way" (when WhatsApp is active or phone number given)
+        wa_recip = ""
+        wa_body = ""
+        is_email_intent = bool(re.search(r"\b(email|gmail|mail)\b", lower))
+        if not is_email_intent:
+            m_wa_direct = re.search(
+                r"^(?:please\s+)?(?:send\s+(?:a\s+)?)?(?:whatsapp|wa)(?:\s+message)?\s+(?:to\s+)?([^\n:]+?)\s*(?:saying|:|-)\s+(.+)$",
+                msg,
+                re.IGNORECASE | re.DOTALL,
+            )
+            m_wa_send_to = re.search(
+                r"^(?:please\s+)?(?:send|text|message|msg)\s+(?:a\s+(?:whatsapp\s+)?message\s+)?(.+?)\s+to\s+([^\n@]+?)(?:\s+(?:on|via|in|through)\s+(?:whatsapp|wa))?\s*$",
+                msg,
+                re.IGNORECASE | re.DOTALL,
+            )
+            m_wa_text_saying = re.search(
+                r"^(?:please\s+)?(?:text|message|msg)\s+([^\n:@]+?)\s+(?:saying|:|-)\s+(.+?)(?:\s+(?:on|via|in|through)\s+(?:whatsapp|wa))?\s*$",
+                msg,
+                re.IGNORECASE | re.DOTALL,
+            )
+            if m_wa_direct:
+                wa_recip = m_wa_direct.group(1).strip()
+                wa_body = m_wa_direct.group(2).strip()
+            elif m_wa_send_to:
+                cand_body = m_wa_send_to.group(1).strip().strip('"').strip("'")
+                cand_recip = m_wa_send_to.group(2).strip(" .?!")
+                is_phone_recip = bool(re.fullmatch(r"\+?[0-9][0-9\s\-()]{7,18}", cand_recip))
+                explicit_wa = bool(re.search(r"\b(?:whatsapp|wa)\b", lower))
+                if (explicit_wa or ctx.get("has_whatsapp") or is_phone_recip) and cand_body and cand_recip:
+                    # Clean leading filler like "saying" or "hi"
+                    cand_body = re.sub(r"^(?:saying\s+|message\s+)", "", cand_body, flags=re.IGNORECASE).strip()
+                    wa_recip = cand_recip
+                    wa_body = cand_body
+            elif m_wa_text_saying:
+                cand_recip = m_wa_text_saying.group(1).strip(" .?!")
+                cand_body = m_wa_text_saying.group(2).strip().strip('"').strip("'")
+                is_phone_recip = bool(re.fullmatch(r"\+?[0-9][0-9\s\-()]{7,18}", cand_recip))
+                explicit_wa = bool(re.search(r"\b(?:whatsapp|wa)\b", lower))
+                if (explicit_wa or ctx.get("has_whatsapp") or is_phone_recip) and cand_body and cand_recip:
+                    wa_recip = cand_recip
+                    wa_body = cand_body
+
+        if wa_recip and wa_body:
+            res = tool_registry.execute_tool("whatsapp_personal_compose", {"recipient": wa_recip, "message": wa_body})
             data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 phone_tag = f" ({data['phone']})" if data.get("phone") else ""
@@ -1800,12 +1851,12 @@ class AgentService:
                     f"• **To:** {data.get('recipient')}{phone_tag}\n"
                     f"• **Draft:** {data.get('message')}\n"
                     f"• **Next Step:** {data.get('next_step')}"
-                ), [{"tool": "whatsapp_personal_compose", "arguments": {"recipient": recip}, "result": str(data.get("channel"))}]
+                ), [{"tool": "whatsapp_personal_compose", "arguments": {"recipient": wa_recip}, "result": str(data.get("channel"))}]
             return f"⚠️ **Personal WhatsApp:** {data.get('error') or res.get('error')}", []
 
         # 3e. Personal LinkedIn Composer Handoff (existing logged-in LinkedIn browser — no business account needed!)
         m_li = re.search(
-            r"^(?:please\s+)?(?:draft|compose|open|post)\s+(?:a\s+)?(?:personal\s+)?linkedin(?:\s+post)?\s*(?::|saying|about|-)\s+(.+)$",
+            r"^(?:please\s+)?(?:draft|compose|open|post|share)\s+(?:(?:a|this)\s+)?(?:(?:personal\s+)?linkedin(?:\s+post)?|(?:on|to)\s+linkedin)\s*(?::|saying|about|-)\s*(.+)$",
             msg,
             re.IGNORECASE | re.DOTALL,
         )
