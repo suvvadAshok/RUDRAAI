@@ -4,8 +4,8 @@
 > Verified by automated tests so no new endpoint or tool can be added without risk/scope classification.
 
 ## Summary
-- **HTTP Endpoints:** 149 total (`R0`: 70, `R1`: 37, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 129 total (`R0`: 55, `R1`: 32, `R2`: 37, `R3`: 5)
+- **HTTP Endpoints:** 167 total (`R0`: 84, `R1`: 41, `R2`: 40, `R3`: 2)
+- **Registered Tools:** 138 total (`R0`: 61, `R1`: 35, `R2`: 37, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -39,6 +39,13 @@
 | `POST` | `/api/v1/health_monitor/config` | HUD / Android / API | Personal | Config Change | `wellness:write` | **R1** |
 | `POST` | `/api/v1/health_monitor/dismiss/{alert_id}` | HUD / Android / API | Personal | State Update | `wellness:write` | **R1** |
 | `GET` | `/api/v1/health_monitor/status` | HUD / Android / API | Personal | Read-only | `wellness:read` | **R0** |
+| `GET` | `/api/v1/job-hunter/analyze-me` | HUD / Android / API | Personal/Career | Read-only Candidate Readiness & Positioning Analysis | `jobs:read` | **R0** |
+| `GET` | `/api/v1/job-hunter/download/{doc_name}` | HUD / Android / API | Personal/Career | Serves Generated Career Resume or Briefing PDF | `jobs:read` | **R0** |
+| `POST` | `/api/v1/job-hunter/prep` | HUD / Android / API | Personal/Career | Builds Role-Specific Interview Prep Kit | `jobs:read` | **R0** |
+| `GET` | `/api/v1/job-hunter/profile` | HUD / Android / API | Personal/Career | Read-only Master Career Profile | `jobs:read` | **R0** |
+| `POST` | `/api/v1/job-hunter/resume/build` | HUD / Android / API | Personal/Career | Generates Full-Stack & Freelance ATS Resume PDFs | `jobs:draft` | **R1** |
+| `POST` | `/api/v1/job-hunter/resume/tailor` | HUD / Android / API | Personal/Career | Generates Role-Tailored Resume PDF & Cover Note | `jobs:draft` | **R1** |
+| `GET` | `/api/v1/job-hunter/scout` | HUD / Android / API | External/Career | External HTTP Job Feed Read & Local Cache/Briefing | `jobs:read` | **R0** |
 | `GET` | `/api/v1/jobs` | HUD / Android / API | Personal/AI | Read-only Recent Execution Jobs Listing | `jobs:read` | **R0** |
 | `POST` | `/api/v1/jobs` | HUD / Android / API | Personal/AI | Submits Idempotent Sync/Async AI Capability Execution Job | `jobs:write` | **R1** |
 | `GET` | `/api/v1/jobs/{job_id}` | HUD / Android / API | Personal/AI | Read-only Normalized Job Status & Result | `jobs:read` | **R0** |
@@ -73,6 +80,17 @@
 | `POST` | `/api/v1/phone/result` | Termux Phone Agent | Device | Records Command Result | `phone:bridge` | **R1** |
 | `GET` | `/api/v1/phone/status` | HUD / Android / API | System | Read-only | `phone:read` | **R0** |
 | `GET` | `/api/v1/providers` | HUD / Android / API | System | Read-only Live AI Provider Availability & Models (Zero Secrets) | `providers:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/analyze/{ticker}` | HUD / Android / API | External/Market | External HTTP Read + Optional Local Chart PNG | `trader:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/chart/{filename}` | HUD / Android / API | Local/Media | Serves Generated Stock Chart PNG | `trader:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/dashboard` | HUD / Android / API | External/Market | External HTTP Read + Technical Analysis | `trader:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/learning/lesson/{topic}` | HUD / Android / API | Public/Education | Read-only Stock Lesson or Glossary Term | `trader:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/learning/lessons` | HUD / Android / API | Public/Education | Read-only Stock Curriculum Index | `trader:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/learning/pdf/{doc_type}` | HUD / Android / API | Public/Education | Generates/Serves Stock Learning or Paper Trading PDF | `trader:read` | **R0** |
+| `POST` | `/api/v1/stock-studio/paper/order` | HUD / Android / API | Personal/Simulated | Records Simulated Virtual Paper Trade in Local Ledger | `trader:paper` | **R1** |
+| `GET` | `/api/v1/stock-studio/paper/pick/{ticker}` | HUD / Android / API | External/Market | External HTTP Read + 100-Point Paper Trade Evaluation | `trader:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/paper/status` | HUD / Android / API | Personal/Simulated | Read-only Simulated Paper Portfolio & Scorecard | `trader:read` | **R0** |
+| `GET` | `/api/v1/stock-studio/preferences` | HUD / Android / API | Personal/Market | Read-only Stock Studio Watchlist & Display Preferences | `trader:read` | **R0** |
+| `POST` | `/api/v1/stock-studio/preferences` | HUD / Android / API | Personal/Market | Updates Local Stock Studio Preferences | `trader:write` | **R1** |
 | `POST` | `/api/v1/telegram/config` | Admin Only | Credentials/Secret | Modifies Bot Config/Daemon | `telegram:admin` | **R3** |
 | `POST` | `/api/v1/telegram/notify` | Trusted API Only | Personal/External | Sends External Message | `telegram:send` | **R2** |
 | `GET` | `/api/v1/telegram/status` | HUD / API | System | Read-only | `telegram:read` | **R0** |
@@ -232,6 +250,10 @@
 | `inspect_web_page` | External | Read-only Domain-Checked Page Inspection & Prompt-Injection Scan | `browser:read` | **R0** |
 | `instagram_get_account` | Personal/Social | Read-only Instagram Business Account Metadata via Vault | `instagram:read` | **R0** |
 | `instagram_publish_media` | Personal/Social | Approval-Gated Instagram Media Publishing | `instagram:write` | **R2** |
+| `job_analyze_my_fit` | Personal/Career | Read-only Candidate Readiness & Positioning Analysis | `jobs:read` | **R0** |
+| `job_build_or_tailor_resume` | Personal/Career | Generates Local ATS Resume Markdown/PDF & Tailored Cover Note | `jobs:draft` | **R1** |
+| `job_prepare_for_role` | Personal/Career | Read-only Role-Specific Interview Prep & Pitch Generation | `jobs:read` | **R0** |
+| `job_scout_remote_and_freelance` | External/Career | External HTTP Job Feed Read & Local Morning Briefing Generation | `jobs:read` | **R0** |
 | `jobs_draft_application` | Personal/Career | Drafts Verified-Facts-Only Cover Note in Local Tracker | `jobs:draft` | **R1** |
 | `jobs_record_submission` | Personal/Career | Approval-Gated Job Application Submission Recording | `jobs:apply` | **R2** |
 | `jobs_search_matches` | Personal/Career | Read-only Permitted Public Job Feed Search & Explainable Scoring | `jobs:read` | **R0** |
@@ -278,6 +300,11 @@
 | `size_and_risk_check_portfolio` | External/Market | Proposal Calculation | `trader:read` | **R0** |
 | `sleep_laptop` | System | Confirmation-Gated Laptop Sleep (No Force Power-Off) | `system:power` | **R2** |
 | `speak_aloud` | Personal | Local TTS Audio Output | `voice:speak` | **R1** |
+| `stock_analyze_with_chart` | External/Market | External HTTP Read + Technical Analysis & Local Chart PNG | `trader:read` | **R0** |
+| `stock_customize_view` | Personal/Market | Updates Local Stock Studio Watchlist & Display Preferences | `trader:write` | **R1** |
+| `stock_customized_dashboard` | External/Market | External HTTP Read + Customized Watchlist Technical Analysis | `trader:read` | **R0** |
+| `stock_learn_lesson` | Public/Education | Read-only Stock Lesson Lookup & Optional Learning PDF Generation | `trader:read` | **R0** |
+| `stock_paper_trade` | Personal/Simulated | Simulated Virtual Paper Trading Status, Grading & Local Ledger Orders | `trader:paper` | **R1** |
 | `switch_browser_tab` | Personal/Browser | Switches Chrome/Edge to Matching Tab via UIA | `browser:control` | **R1** |
 | `switch_to_window` | System/Desktop | Restores & Focuses Visible Window | `apps:focus` | **R1** |
 | `track_congress_pelosi_trades` | External/Market | House Clerk Read | `trader:read` | **R0** |

@@ -200,6 +200,16 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "update_project_task": ToolPolicySpec(RiskTier.R1, "tasks:write", 15),
     "mcp_list_servers_and_tools": ToolPolicySpec(RiskTier.R0, "mcp:read", 15),
     "mcp_connect_server": ToolPolicySpec(RiskTier.R2, "mcp:connect", 20),
+    # Standalone Stock Analysis Studio & Job Hunter Suite tools
+    "stock_customized_dashboard": ToolPolicySpec(RiskTier.R0, "trader:read", 30),
+    "stock_customize_view": ToolPolicySpec(RiskTier.R1, "trader:write", 15),
+    "stock_analyze_with_chart": ToolPolicySpec(RiskTier.R0, "trader:read", 30),
+    "stock_learn_lesson": ToolPolicySpec(RiskTier.R0, "trader:read", 25),
+    "stock_paper_trade": ToolPolicySpec(RiskTier.R1, "trader:paper", 25),
+    "job_scout_remote_and_freelance": ToolPolicySpec(RiskTier.R0, "jobs:read", 35),
+    "job_build_or_tailor_resume": ToolPolicySpec(RiskTier.R1, "jobs:draft", 25),
+    "job_prepare_for_role": ToolPolicySpec(RiskTier.R0, "jobs:read", 20),
+    "job_analyze_my_fit": ToolPolicySpec(RiskTier.R0, "jobs:read", 15),
 }
 
 
