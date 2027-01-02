@@ -7,6 +7,7 @@ import webbrowser
 
 import httpx
 
+from app.integrations.obscura_client import find_obscura_binary, get_obscura_status, is_obscura_enabled, obscura_fetch
 from app.tools.registry import tool_registry
 
 _BLOCKED_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "0.0.0.0"})
@@ -161,14 +162,55 @@ def search_web(query: str, platform: str = "google") -> dict:
         return {"status": "error", "message": f"Failed to search web: {e!s}"}
 
 
+def _parse_ddg_html_results(raw_html: str, cap: int) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    blocks = re.findall(
+        r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=<a[^>]*class="result__a"|\Z)',
+        raw_html or "",
+        re.IGNORECASE | re.DOTALL,
+    )
+    for raw_href, raw_title, tail in blocks:
+        url = html.unescape(raw_href).strip()
+        if "uddg=" in url:
+            parsed_q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            if parsed_q.get("uddg"):
+                url = parsed_q["uddg"][0]
+        if url.startswith("//"):
+            url = "https:" + url
+        ok_url, safe_url, _ = validate_browser_url(url)
+        if not ok_url:
+            continue
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw_title))).strip()[:180]
+        m_snip = re.search(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>', tail, re.IGNORECASE | re.DOTALL)
+        snippet = (
+            re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m_snip.group(1)))).strip()[:320]
+            if m_snip
+            else ""
+        )
+        if title:
+            results.append({"title": title, "url": safe_url, "snippet": snippet})
+        if len(results) >= cap:
+            break
+    return results
+
+
+@tool_registry.register(
+    name="obscura_browser_status",
+    description="Checks whether the local Obscura lightweight Rust headless browser engine is installed and ready for fast JS web research.",
+)
+def obscura_browser_status() -> dict:
+    return get_obscura_status()
+
+
 @tool_registry.register(
     name="research_web",
     description=(
         "Searches the web in-chat (without opening Chrome) and returns top cited results with titles, URLs, "
-        "and clean snippets scanned for prompt injection."
+        "and clean snippets scanned for prompt injection. Set deep_read=True to also extract rendered Markdown "
+        "excerpts from top results using the fast Obscura headless engine when installed."
     ),
 )
-def research_web(query: str, limit: int = 5) -> dict:
+def research_web(query: str, limit: int = 5, deep_read: bool = False) -> dict:
     clean_q = (query or "").strip()
     if not clean_q:
         return {"status": "error", "error": "Research query is required.", "results": []}
@@ -176,8 +218,9 @@ def research_web(query: str, limit: int = 5) -> dict:
     cap = max(1, min(int(limit), 8))
     results: list[dict[str, str]] = []
     source_used = "duckduckgo"
+    obscura_ready = is_obscura_enabled() and bool(find_obscura_binary()) and not os.environ.get("PYTEST_CURRENT_TEST")
 
-    # 1. Primary: DuckDuckGo lightweight HTML search
+    # 1. Primary: DuckDuckGo lightweight HTML search via httpx
     try:
         resp = httpx.get(
             "https://html.duckduckgo.com/html/",
@@ -187,35 +230,18 @@ def research_web(query: str, limit: int = 5) -> dict:
             follow_redirects=True,
         )
         if resp.status_code == 200 and resp.text:
-            blocks = re.findall(
-                r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=<a[^>]*class="result__a"|\Z)',
-                resp.text,
-                re.IGNORECASE | re.DOTALL,
-            )
-            for raw_href, raw_title, tail in blocks:
-                url = html.unescape(raw_href).strip()
-                if "uddg=" in url:
-                    parsed_q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-                    if parsed_q.get("uddg"):
-                        url = parsed_q["uddg"][0]
-                if url.startswith("//"):
-                    url = "https:" + url
-                ok_url, safe_url, _ = validate_browser_url(url)
-                if not ok_url:
-                    continue
-                title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw_title))).strip()[:180]
-                m_snip = re.search(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>', tail, re.IGNORECASE | re.DOTALL)
-                snippet = (
-                    re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m_snip.group(1)))).strip()[:320]
-                    if m_snip
-                    else ""
-                )
-                if title:
-                    results.append({"title": title, "url": safe_url, "snippet": snippet})
-                if len(results) >= cap:
-                    break
+            results = _parse_ddg_html_results(resp.text, cap)
     except Exception:
         pass
+
+    # 1b. Secondary: Obscura headless fetch of DuckDuckGo HTML if httpx got rate-limited/empty
+    if not results and obscura_ready:
+        ddg_url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(clean_q)}"
+        obs = obscura_fetch(ddg_url, dump="html", timeout=12, wait_seconds=1, max_chars=200_000)
+        if obs.get("ok") and obs.get("content"):
+            results = _parse_ddg_html_results(str(obs["content"]), cap)
+            if results:
+                source_used = "duckduckgo+obscura"
 
     # 2. Fallback: Wikipedia OpenSearch API (fast, reliable, structured)
     if not results:
@@ -236,11 +262,23 @@ def research_web(query: str, limit: int = 5) -> dict:
         except Exception as exc:
             return {"status": "error", "query": clean_q, "error": f"Web research failed: {exc}", "results": []}
 
-    combined_text = " ".join(f"{r['title']} {r['snippet']}" for r in results)
+    # Optional deep read of top 2 results via Obscura (~30 MB RAM JS rendering -> clean Markdown)
+    deep_read_count = 0
+    if deep_read and results and is_obscura_enabled() and find_obscura_binary():
+        for item in results[:2]:
+            obs = obscura_fetch(item["url"], dump="markdown", timeout=12, wait_seconds=2, max_chars=2500)
+            if obs.get("ok") and obs.get("content"):
+                item["page_excerpt"] = str(obs["content"])[:1500]
+                deep_read_count += 1
+
+    combined_text = " ".join(
+        f"{r['title']} {r['snippet']} {r.get('page_excerpt', '')}" for r in results
+    )
     return {
         "status": "success",
         "query": clean_q,
         "source": source_used,
+        "obscura_accelerated": bool(deep_read_count > 0 or "obscura" in source_used),
         "count": len(results),
         "results": results,
         "security": scan_web_prompt_injection(combined_text),
@@ -249,15 +287,53 @@ def research_web(query: str, limit: int = 5) -> dict:
 
 @tool_registry.register(
     name="inspect_web_page",
-    description="Inspects an approved web page under domain policy and scans extracted text for prompt injection.",
+    description=(
+        "Inspects an approved web page under domain policy and scans extracted text for prompt injection. "
+        "Automatically uses the lightweight Obscura JS-rendering engine when installed for React/Next.js/SPA pages."
+    ),
 )
-def inspect_web_page(url: str, html_override: str = "") -> dict:
+def inspect_web_page(
+    url: str,
+    html_override: str = "",
+    render_js: bool = True,
+    output_format: str = "markdown",
+) -> dict:
     ok, safe_url, reason = validate_browser_url(url)
     if not ok:
         return {"status": "blocked", "error": reason}
 
     raw_html = html_override
     engine_used = "html_override" if raw_html else "httpx_readonly"
+
+    # Prefer Obscura for real JS-rendered SPA/Markdown extraction when available
+    if not raw_html and render_js and is_obscura_enabled() and find_obscura_binary():
+        fmt = output_format if output_format in ("markdown", "text", "html", "links") else "markdown"
+        obs = obscura_fetch(safe_url, dump=fmt, timeout=15, wait_seconds=2, max_chars=12000)
+        if obs.get("ok") and obs.get("content"):
+            content = str(obs["content"])
+            title = ""
+            fields: list[str] = []
+            if fmt == "html":
+                title_m = re.search(r"<title[^>]*>(.*?)</title>", content, re.IGNORECASE | re.DOTALL)
+                title = html.unescape(title_m.group(1).strip())[:200] if title_m else ""
+                fields = list(dict.fromkeys(re.findall(r"<(?:input|textarea|select)[^>]*name=['\"]([^'\"]+)['\"]", content, re.IGNORECASE)))[:30]
+                stripped = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", content, flags=re.IGNORECASE | re.DOTALL)
+                text_preview = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", stripped))).strip()[:4000]
+            else:
+                first_heading = re.search(r"^#\s+(.+)$", content, re.MULTILINE)
+                title = first_heading.group(1).strip()[:200] if first_heading else ""
+                text_preview = content[:4000]
+            return {
+                "status": "success",
+                "url": safe_url,
+                "engine": f"obscura_{fmt}",
+                "elapsed_ms": obs.get("elapsed_ms", 0),
+                "title": title,
+                "text_preview": text_preview,
+                "detected_form_fields": fields,
+                "security": scan_web_prompt_injection(f"{title} {text_preview}"),
+            }
+
     if not raw_html:
         try:
             resp = httpx.get(

@@ -488,10 +488,24 @@ class AgentService:
             _add("calendar_list_events", "calendar_create_event", "connector_confirm_action")
         if has_w(msg, ("email", "emails", "gmail", "inbox", "mail")):
             _add("gmail_search_messages", "gmail_create_draft", "gmail_send_message", "check_unread_emails", "get_inbox_summary", "connector_confirm_action")
-        if has_w(msg, ("whatsapp", "wa")):
-            _add("whatsapp_draft_message", "whatsapp_send_message", "connector_confirm_action")
+        if has_w(msg, ("whatsapp", "wa", "contact", "contacts")):
+            _add(
+                "whatsapp_personal_compose",
+                "manage_personal_contact",
+                "call_or_message_on_phone",
+                "whatsapp_draft_message",
+                "whatsapp_send_message",
+                "connector_confirm_action",
+            )
         if has_w(msg, ("linkedin", "instagram", "social post")):
-            _add("linkedin_get_profile", "linkedin_publish_post", "instagram_get_account", "instagram_publish_media", "connector_confirm_action")
+            _add(
+                "linkedin_personal_compose",
+                "linkedin_get_profile",
+                "linkedin_publish_post",
+                "instagram_get_account",
+                "instagram_publish_media",
+                "connector_confirm_action",
+            )
         if has_w(msg, ("job", "jobs", "career", "hiring", "cover letter", "application", "apply", "resume", "cv", "freelance", "freelancing", "remote", "interview", "prep", "weworkremotely")):
             _add("job_scout_remote_and_freelance", "job_build_or_tailor_resume", "job_prepare_for_role", "job_analyze_my_fit", "jobs_search_matches", "jobs_draft_application", "jobs_record_submission", "connector_confirm_action")
         if has_w(msg, ("vidora", "summarize video", "video summary", "video notes")):
@@ -503,9 +517,9 @@ class AgentService:
         if has_w(msg, ("task", "tasks", "todo", "todos", "backlog", "kanban", "tracker")):
             _add("list_project_tasks", "create_project_task", "update_project_task")
 
-        # 4d. In-Chat Web Research
-        if has_w(msg, ("research", "look up", "lookup", "compare", "citations", "web search")):
-            _add("research_web", "inspect_web_page")
+        # 4d. In-Chat Web Research & Obscura Headless Engine
+        if has_w(msg, ("research", "look up", "lookup", "compare", "citations", "web search", "obscura", "inspect", "webpage")):
+            _add("research_web", "inspect_web_page", "obscura_browser_status")
 
         # 5. DevPilot workspace tools (only for explicit workspace code generation)
         if has_w(msg, ("devpilot", "scaffold", "generate script", "write a python")):
@@ -1719,7 +1733,8 @@ class AgentService:
         m_res = re.search(r"^(?:please\s+)?(?:web\s+)?research\s+(.+)$", msg, re.IGNORECASE)
         if m_res:
             q = m_res.group(1).strip(" .?!")
-            res = tool_registry.execute_tool("research_web", {"query": q, "limit": 5})
+            deep = "deep" in lower or "obscura" in lower
+            res = tool_registry.execute_tool("research_web", {"query": q, "limit": 5, "deep_read": deep})
             data = _result_dict(res)
             if res.get("success") and data.get("status") == "success":
                 items = data.get("results") or []
@@ -1733,6 +1748,78 @@ class AgentService:
                     {"tool": "research_web", "arguments": {"query": q}, "result": f"{len(items)} results"}
                 ]
             return f"⚠️ **Web Research:** {data.get('error') or res.get('error') or 'Search unavailable right now.'}", []
+
+        # 3b. Obscura Headless Browser Status
+        if re.search(r"^(?:please\s+)?(?:check\s+)?obscura(?:\s+status|\s+browser)?\s*\??$", lower):
+            res = tool_registry.execute_tool("obscura_browser_status", {})
+            data = _result_dict(res)
+            if data.get("installed"):
+                return (
+                    f"🚀 **Obscura Headless Browser:** `{data.get('version', 'installed')}` ({data.get('status')})\n"
+                    f"• **Binary:** `{data.get('binary_path')}`\n"
+                    f"• **Capabilities:** {', '.join(data.get('capabilities') or [])}\n"
+                    f"• **Optional MCP Server:** `{data.get('mcp_command')}`"
+                ), [{"tool": "obscura_browser_status", "arguments": {}, "result": str(data.get("status"))}]
+            return (
+                f"⚠️ **Obscura Headless Browser:** Not installed yet.\n"
+                f"• {data.get('install_hint', 'Run `python scripts/install_obscura.py`.')}"
+            ), [{"tool": "obscura_browser_status", "arguments": {}, "result": "not_installed"}]
+
+        # 3c. Personal Contact Book Save ("save contact Mom +919876543210")
+        m_save_contact = re.search(
+            r"^(?:please\s+)?(?:save|add)\s+(?:whatsapp\s+)?contact\s+([A-Za-z][A-Za-z0-9 _.-]{0,40}?)\s+(\+?[0-9][0-9\s\-()]{7,18})$",
+            msg,
+            re.IGNORECASE,
+        )
+        if m_save_contact:
+            c_name = m_save_contact.group(1).strip()
+            c_phone = m_save_contact.group(2).strip()
+            res = tool_registry.execute_tool("manage_personal_contact", {"action": "save", "name": c_name, "phone": c_phone})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                return f"📇 **{data.get('message')}**", [
+                    {"tool": "manage_personal_contact", "arguments": {"action": "save", "name": c_name}, "result": "saved"}
+                ]
+            return f"⚠️ **Personal Contacts:** {data.get('error') or res.get('error')}", []
+
+        # 3d. Personal WhatsApp Handoff (existing personal WhatsApp Desktop/Web — no Meta Business needed!)
+        m_wa = re.search(
+            r"^(?:please\s+)?(?:send\s+(?:a\s+)?)?whatsapp(?:\s+message)?\s+(?:to\s+)?([^\n:]+?)\s*(?:saying|:|-)\s+(.+)$",
+            msg,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if m_wa:
+            recip = m_wa.group(1).strip()
+            body = m_wa.group(2).strip()
+            res = tool_registry.execute_tool("whatsapp_personal_compose", {"recipient": recip, "message": body})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                phone_tag = f" ({data['phone']})" if data.get("phone") else ""
+                return (
+                    f"💬 **Personal WhatsApp Ready (`{data.get('channel')}`)**\n"
+                    f"• **To:** {data.get('recipient')}{phone_tag}\n"
+                    f"• **Draft:** {data.get('message')}\n"
+                    f"• **Next Step:** {data.get('next_step')}"
+                ), [{"tool": "whatsapp_personal_compose", "arguments": {"recipient": recip}, "result": str(data.get("channel"))}]
+            return f"⚠️ **Personal WhatsApp:** {data.get('error') or res.get('error')}", []
+
+        # 3e. Personal LinkedIn Composer Handoff (existing logged-in LinkedIn browser — no business account needed!)
+        m_li = re.search(
+            r"^(?:please\s+)?(?:draft|compose|open|post)\s+(?:a\s+)?(?:personal\s+)?linkedin(?:\s+post)?\s*(?::|saying|about|-)\s+(.+)$",
+            msg,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if m_li:
+            post_body = m_li.group(1).strip()
+            res = tool_registry.execute_tool("linkedin_personal_compose", {"text": post_body})
+            data = _result_dict(res)
+            if res.get("success") and data.get("status") == "success":
+                return (
+                    f"💼 **Personal LinkedIn Composer Opened**\n"
+                    f"• **Draft ({data.get('char_count')} chars):**\n{data.get('post_text')}\n\n"
+                    f"• **Next Step:** {data.get('next_step')}"
+                ), [{"tool": "linkedin_personal_compose", "arguments": {"char_count": data.get("char_count")}, "result": "opened"}]
+            return f"⚠️ **Personal LinkedIn:** {data.get('error') or res.get('error')}", []
 
         # 4. Local Document Reader ("read document <path>", "read pdf <path>")
         m_doc = re.search(r"^(?:please\s+)?(?:read|extract|open\s+and\s+read)\s+(?:the\s+)?(?:document|doc|pdf|docx|xlsx|spreadsheet|csv)\s+(.+)$", msg, re.IGNORECASE)

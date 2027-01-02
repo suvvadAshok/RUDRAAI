@@ -5,7 +5,7 @@
 
 ## Summary
 - **HTTP Endpoints:** 167 total (`R0`: 84, `R1`: 41, `R2`: 40, `R3`: 2)
-- **Registered Tools:** 138 total (`R0`: 61, `R1`: 35, `R2`: 37, `R3`: 5)
+- **Registered Tools:** 142 total (`R0`: 62, `R1`: 38, `R2`: 37, `R3`: 5)
 
 ### Risk Tier Legend (Blueprint Section 5)
 - **R0 (Read-only):** Authenticated, scoped read access; logged.
@@ -259,6 +259,7 @@
 | `jobs_search_matches` | Personal/Career | Read-only Permitted Public Job Feed Search & Explainable Scoring | `jobs:read` | **R0** |
 | `learn_topic_with_buddy` | Personal | DB Write + LLM | `organizer:write` | **R1** |
 | `linkedin_get_profile` | Personal/Social | Read-only LinkedIn Profile Metadata via Vault | `linkedin:read` | **R0** |
+| `linkedin_personal_compose` | Personal/Social | Opens Pre-Filled Personal LinkedIn Browser Composer + Clipboard Copy (User Posts) | `linkedin:personal` | **R1** |
 | `linkedin_publish_post` | Personal/Social | Approval-Gated LinkedIn Post Publishing | `linkedin:write` | **R2** |
 | `list_alarms` | Personal | Read-only | `organizer:read` | **R0** |
 | `list_directory` | Personal/Files | Read-only Approved Directory Listing | `files:read` | **R0** |
@@ -268,10 +269,12 @@
 | `list_running_applications` | System | Read-only | `apps:read` | **R0** |
 | `list_skills_status` | Local/Skills | Read-only List of Installed & Pending Quarantined Skills | `skills:read` | **R0** |
 | `lock_laptop` | System | Locks Desktop Session | `system:lock` | **R2** |
+| `manage_personal_contact` | Personal/Contacts | Local JSON Personal Contact Nickname Mapping (No Cloud Upload) | `contacts:write` | **R1** |
 | `manage_window` | System/Desktop | Minimizes, Maximizes, Restores, or Snaps Window | `apps:window` | **R1** |
 | `mcp_connect_server` | External/MCP | SSRF-Protected MCP Server Connection & Tool Discovery | `mcp:connect` | **R2** |
 | `mcp_list_servers_and_tools` | System/MCP | Read-only MCP Bridge & Connected Server Status | `mcp:read` | **R0** |
 | `media_control` | System | Sends Media Key | `system:settings` | **R1** |
+| `obscura_browser_status` | System/Browser | Read-only Local Obscura Rust Headless Browser Status | `browser:read` | **R0** |
 | `observe_desktop_state` | Personal/Screen | On-Demand Redacted Desktop Observation | `computer_use:observe` | **R0** |
 | `open_application` | System | Launches Desktop App | `apps:open` | **R1** |
 | `open_approved_project` | Workspace/Project | Verifies/Opens Approved Project Directory | `computer_use:project` | **R1** |
@@ -324,6 +327,7 @@
 | `vidora_get_summary` | External/Media | Read-only Vidora Video Summary Fetch | `vidora:read` | **R0** |
 | `vidora_submit_video` | External/Media | Submits Video URL to Vidora Summarizer | `vidora:write` | **R1** |
 | `whatsapp_draft_message` | Personal/Comms | Prepares Opt-In Verified WhatsApp Business Draft | `whatsapp:draft` | **R1** |
+| `whatsapp_personal_compose` | Personal/Comms | Opens Pre-Filled Personal WhatsApp Desktop/Web/Phone Composer (User Sends) | `whatsapp:personal` | **R1** |
 | `whatsapp_send_message` | Personal/Comms | Approval-Gated WhatsApp Business Cloud Outbound Send | `whatsapp:send` | **R2** |
 | `write_file_content` | Personal/Files | Writes Non-Sensitive Text File within Approved Roots with Diff Preview | `files:write` | **R2** |
 | `write_or_edit_code_file` | Workspace/Code | Modifies Workspace Files | `devpilot:write` | **R2** |

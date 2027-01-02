@@ -365,6 +365,11 @@ TOOL_CLASSIFICATIONS: dict[str, dict[str, str]] = {
     "job_build_or_tailor_resume": {"data": "Personal/Career", "side_effects": "Generates Local ATS Resume Markdown/PDF & Tailored Cover Note", "scope": "jobs:draft", "risk": "R1"},
     "job_prepare_for_role": {"data": "Personal/Career", "side_effects": "Read-only Role-Specific Interview Prep & Pitch Generation", "scope": "jobs:read", "risk": "R0"},
     "job_analyze_my_fit": {"data": "Personal/Career", "side_effects": "Read-only Candidate Readiness & Positioning Analysis", "scope": "jobs:read", "risk": "R0"},
+    # Obscura lightweight browser & personal-account handoff tools
+    "obscura_browser_status": {"data": "System/Browser", "side_effects": "Read-only Local Obscura Rust Headless Browser Status", "scope": "browser:read", "risk": "R0"},
+    "manage_personal_contact": {"data": "Personal/Contacts", "side_effects": "Local JSON Personal Contact Nickname Mapping (No Cloud Upload)", "scope": "contacts:write", "risk": "R1"},
+    "whatsapp_personal_compose": {"data": "Personal/Comms", "side_effects": "Opens Pre-Filled Personal WhatsApp Desktop/Web/Phone Composer (User Sends)", "scope": "whatsapp:personal", "risk": "R1"},
+    "linkedin_personal_compose": {"data": "Personal/Social", "side_effects": "Opens Pre-Filled Personal LinkedIn Browser Composer + Clipboard Copy (User Posts)", "scope": "linkedin:personal", "risk": "R1"},
 }
 
 

@@ -210,6 +210,11 @@ TOOL_POLICY_MAP: dict[str, ToolPolicySpec] = {
     "job_build_or_tailor_resume": ToolPolicySpec(RiskTier.R1, "jobs:draft", 25),
     "job_prepare_for_role": ToolPolicySpec(RiskTier.R0, "jobs:read", 20),
     "job_analyze_my_fit": ToolPolicySpec(RiskTier.R0, "jobs:read", 15),
+    # Obscura lightweight browser & personal-account handoff tools (zero Meta Business / zero password storage)
+    "obscura_browser_status": ToolPolicySpec(RiskTier.R0, "browser:read", 10),
+    "manage_personal_contact": ToolPolicySpec(RiskTier.R1, "contacts:write", 10),
+    "whatsapp_personal_compose": ToolPolicySpec(RiskTier.R1, "whatsapp:personal", 15),
+    "linkedin_personal_compose": ToolPolicySpec(RiskTier.R1, "linkedin:personal", 15),
 }
 
 
